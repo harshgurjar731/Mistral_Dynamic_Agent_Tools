@@ -3,6 +3,7 @@ import {
   BotMessageSquare,
   Building2,
   Cpu,
+  Database,
   GitBranch,
   HardDrive,
   Library,
@@ -131,6 +132,18 @@ const ITEMS: NavItem[] = [
       title: "Connector Registry",
       description: "Manage MCP connectors registered with Mistral.",
       tab: "Connectors",
+    },
+  },
+  {
+    label: "Databases",
+    to: "/databases",
+    group: "integrations",
+    icon: Database,
+    page: {
+      title: "Databases",
+      description:
+        "Your own databases, connected once: agents query them, workflow steps run saved SQL on them.",
+      tab: "Databases",
     },
   },
   {

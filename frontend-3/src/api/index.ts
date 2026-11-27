@@ -62,6 +62,8 @@ export type * from "./industry";
 export type * from "./knowledge";
 export { safetyApi } from "./safety";
 export { vaultApi, vaultToken } from "./vault";
+export { databasesApi } from "./databases";
+export type * from "./databases";
 export type * from "./processes";
 export type * from "./settings";
 export type * from "./observability";

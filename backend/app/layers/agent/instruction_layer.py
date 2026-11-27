@@ -95,12 +95,19 @@ class InstructionAuthoringLayer(AgentDecisionLayer):
             )
             instructions = self._compose(ctx)
 
-        ctx.agent_spec.agent_instructions = instructions
+        ctx.agent_spec.agent_instructions = instructions + self._databases(ctx)
         ctx.agent_spec.rationale["instructions"] = str(data.get("reasoning") or "")
         logger.info("Instructions authored: %d chars", len(instructions))
 
     def fallback(self, ctx: PipelineContext) -> None:
-        ctx.agent_spec.agent_instructions = self._compose(ctx)
+        ctx.agent_spec.agent_instructions = self._compose(ctx) + self._databases(ctx)
+
+    @staticmethod
+    def _databases(ctx: PipelineContext) -> str:
+        """The connections the user settled, their tables and how to query them."""
+        from app.build_prereqs import apply as prerequisite_choices
+
+        return prerequisite_choices.database_instructions(ctx)
 
     # ── Composed fallback ───────────────────────────────────────────────
 

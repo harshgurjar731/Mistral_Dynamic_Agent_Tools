@@ -235,6 +235,7 @@ class Settings(BaseSettings):
     PREREQ_AUTO_USE_VAULT: bool = True
     PREREQ_ASK_WHEN_SATISFIED: bool = False
     PREREQ_ASK_FOR_INFORMATION: bool = True
+    PREREQ_ASK_INTEGRATIONS: bool = True
     PREREQ_UNATTENDED_POLICY: str = "proceed"
     PREREQ_CODE_CHECK: bool = True
     PREREQ_BLOCK_RUN_ON_MISSING: bool = True

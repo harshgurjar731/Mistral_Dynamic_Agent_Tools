@@ -9,12 +9,19 @@
  *                                vault first) · add it later · proceed without
  *                                that service, saying what to do instead
  *   information                  answer it · let the build assume
+ *   integration (an app)         use a connector · register an MCP server (it
+ *                                becomes a connector) · build it as code — then
+ *                                the credentials that code needs are asked
+ *                                underneath · proceed without it
+ *   database                     use a database connection · connect one now
+ *                                (tested, URL stored in the vault) · connect it
+ *                                later · proceed without it
  *
  * Or stops the build. A typed credential goes to `POST /vault/secrets` and the
  * answer carries only the new entry's id: values never travel with the answer,
  * the run's events or its logs.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -22,15 +29,20 @@ import {
   Ban,
   CheckCircle2,
   Clock,
+  Code2,
+  Database,
   KeyRound,
   Loader2,
   MessageSquareText,
+  Plug,
   Plus,
   ServerCog,
   ShieldCheck,
   SkipForward,
 } from "lucide-react";
-import { errorMessage, QK, runsApi, vaultApi } from "@/api";
+import { connectorsApi, databasesApi, errorMessage, QK, runsApi, vaultApi } from "@/api";
+import { RegisterMcpConnectorDialog } from "@/components/connectors/RegisterMcpConnectorDialog";
+import { DatabaseConnectionDialog } from "@/components/databases/DatabaseConnectionDialog";
 import type { PrerequisiteAnswer, PrerequisiteItem, RunDecision } from "@/api/runs";
 import type { VaultSecret } from "@/api/vault";
 import { Button } from "@/components/ui/button";
@@ -46,13 +58,18 @@ type Choice =
   | { action: "text"; text: string }
   | { action: "skip"; instruction: string }
   | { action: "defer" }
-  | { action: "environment" };
+  | { action: "environment" }
+  | { action: "connector"; connector_id: string; connector_name: string }
+  | { action: "code" }
+  | { action: "database"; connection_id: string; connection_name: string };
 
 const CATEGORY_LABEL: Record<string, string> = {
   credential: "Credential",
   endpoint: "Service URL",
   configuration: "Account setting",
   information: "Information",
+  integration: "Integration",
+  database: "Database",
 };
 
 const STAGE_TEXT: Record<string, string> = {
@@ -62,10 +79,25 @@ const STAGE_TEXT: Record<string, string> = {
 };
 
 function inVault(item: PrerequisiteItem) {
-  return item.category !== "information";
+  return !["information", "integration", "database"].includes(item.category);
 }
 
 function initialChoice(item: PrerequisiteItem): Choice | undefined {
+  if (item.status === "connector" && item.connector_id) {
+    return {
+      action: "connector",
+      connector_id: item.connector_id,
+      connector_name: item.connector_name ?? item.connector_id,
+    };
+  }
+  if (item.status === "code") return { action: "code" };
+  if (item.status === "database" && item.connection_id) {
+    return {
+      action: "database",
+      connection_id: item.connection_id,
+      connection_name: item.connection_name ?? item.name,
+    };
+  }
   if (item.status === "vault" && item.secret_id) {
     return {
       action: "vault",
@@ -105,12 +137,27 @@ export function PrerequisitesForm({
   const set = (key: string, choice: Choice | undefined) =>
     setChoices((c) => ({ ...c, [key]: choice }));
 
-  const open = items.filter((i) => !choices[i.key]);
+  // A credential that only code calling an integration needs is asked under
+  // that integration, and only once the user chooses to build it as code.
+  const keys = useMemo(() => new Set(items.map((i) => i.key)), [items]);
+  const linked = (i: PrerequisiteItem) => Boolean(i.integration && keys.has(i.integration));
+  const visible = (i: PrerequisiteItem) => !linked(i) || choices[i.integration!]?.action === "code";
+  const topLevel = items.filter((i) => !linked(i));
+  const childrenOf = (key: string) => items.filter((i) => i.integration === key);
+
+  const open = items.filter((i) => visible(i) && !choices[i.key]);
   const answers = useMemo<PrerequisiteAnswer[]>(
     () =>
       items.flatMap((i): PrerequisiteAnswer[] => {
         const c = choices[i.key];
         if (!c || c.action === "environment") return [];
+        if (i.integration && keys.has(i.integration) && choices[i.integration]?.action !== "code")
+          return [];
+        if (c.action === "connector")
+          return [{ key: i.key, action: "connector", connector_id: c.connector_id }];
+        if (c.action === "code") return [{ key: i.key, action: "code" }];
+        if (c.action === "database")
+          return [{ key: i.key, action: "database", connection_id: c.connection_id }];
         if (c.action === "vault") return [{ key: i.key, action: "vault", secret_id: c.secret_id }];
         if (c.action === "text")
           return c.text.trim() ? [{ key: i.key, action: "text", text: c.text.trim() }] : [];
@@ -124,7 +171,7 @@ export function PrerequisitesForm({
           ];
         return [{ key: i.key, action: "defer" }];
       }),
-    [items, choices],
+    [items, choices, keys],
   );
 
   const onStored = (item: PrerequisiteItem, secret: VaultSecret) =>
@@ -164,18 +211,48 @@ export function PrerequisitesForm({
           </p>
         ) : null}
 
-        {items.map((item) => (
-          <ItemCard
-            key={item.key}
-            item={item}
-            choice={choices[item.key]}
-            onChoose={(c) => set(item.key, c)}
-            onEnter={() => setEntering(item)}
-            vaultEntries={usable}
-            vaultOn={decision.vault?.enabled !== false}
-            disabled={busy}
-          />
-        ))}
+        {topLevel.map((item) => {
+          const card = (i: PrerequisiteItem) => (
+            <ItemCard
+              key={i.key}
+              item={i}
+              choice={choices[i.key]}
+              onChoose={(c) => set(i.key, c)}
+              onEnter={() => setEntering(i)}
+              vaultEntries={usable}
+              vaultOn={decision.vault?.enabled !== false}
+              disabled={busy}
+            />
+          );
+          if (item.category === "integration") {
+            const children = childrenOf(item.key);
+            return (
+              <IntegrationCard
+                key={item.key}
+                item={item}
+                choice={choices[item.key]}
+                onChoose={(c) => set(item.key, c)}
+                credentialCount={children.length}
+                disabled={busy}
+              >
+                {choices[item.key]?.action === "code" ? children.map(card) : null}
+              </IntegrationCard>
+            );
+          }
+          if (item.category === "database") {
+            return (
+              <DatabaseCard
+                key={item.key}
+                item={item}
+                choice={choices[item.key]}
+                onChoose={(c) => set(item.key, c)}
+                runId={decision.run_id ?? runId}
+                disabled={busy}
+              />
+            );
+          }
+          return card(item);
+        })}
       </div>
 
       <DialogFooter className="flex-wrap gap-2 border-t border-border px-6 py-3 sm:space-x-0">
@@ -483,6 +560,340 @@ function ItemCard({
           </p>
         </>
       )}
+    </section>
+  );
+}
+
+function ItemHeader({
+  item,
+  settled,
+  icon: Icon,
+}: {
+  item: PrerequisiteItem;
+  settled: boolean;
+  icon: typeof KeyRound;
+}) {
+  return (
+    <div className="min-w-0">
+      <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-foreground">
+        {settled ? (
+          <CheckCircle2 className="size-3.5 text-emerald" />
+        ) : (
+          <AlertTriangle className="size-3.5 text-amber" />
+        )}
+        <Icon className="size-3.5 text-primary" />
+        {item.label}
+        <span className="rounded border border-border px-1 py-px text-[9px] font-normal text-muted-foreground uppercase">
+          {CATEGORY_LABEL[item.category] ?? item.category}
+        </span>
+        {item.service && item.service !== item.label ? (
+          <span className="text-[10px] font-normal text-muted-foreground">· {item.service}</span>
+        ) : null}
+      </p>
+      {item.why ? <p className="mt-0.5 text-[11px] text-muted-foreground">{item.why}</p> : null}
+      {item.used_by.length ? (
+        <p className="mt-0.5 text-[10px] text-muted-foreground">for {item.used_by.join(", ")}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function IntegrationCard({
+  item,
+  choice,
+  onChoose,
+  credentialCount,
+  disabled,
+  children,
+}: {
+  item: PrerequisiteItem;
+  choice: Choice | undefined;
+  onChoose: (c: Choice | undefined) => void;
+  credentialCount: number;
+  disabled: boolean;
+  children?: ReactNode;
+}) {
+  const [registering, setRegistering] = useState(false);
+  const all = useQuery({ queryKey: QK.connectors(), queryFn: () => connectorsApi.list() });
+  const candidates = item.connectors ?? [];
+  const others = (all.data?.items ?? []).filter(
+    (c) =>
+      c.active !== false && !candidates.some((x) => x.id === c.id) && c.name !== "document_library",
+  );
+  const picked =
+    choice?.action === "connector"
+      ? (all.data?.items ?? []).find((c) => c.id === choice.connector_id)
+      : undefined;
+  const service = item.service || item.label;
+
+  return (
+    <section
+      className={cn(
+        "rounded-xl border bg-background-elevated/40 p-3",
+        choice ? "border-emerald/30" : "border-amber/40",
+      )}
+    >
+      <ItemHeader item={item} settled={Boolean(choice)} icon={Plug} />
+      {item.operations ? (
+        <p className="mt-0.5 text-[11px] text-foreground/80">It will: {item.operations}</p>
+      ) : null}
+      {item.auto && choice?.action === "connector" ? (
+        <p className="mt-2 text-[11px] text-emerald">
+          Already planned through the connector{" "}
+          <code className="font-mono">{choice.connector_name}</code>.
+        </p>
+      ) : null}
+      <div role="radiogroup" className="mt-2 flex flex-wrap gap-1.5">
+        {candidates.slice(0, 3).map((c) => (
+          <Option
+            key={c.id}
+            active={choice?.action === "connector" && choice.connector_id === c.id}
+            onClick={() =>
+              onChoose({ action: "connector", connector_id: c.id, connector_name: c.name })
+            }
+            icon={Plug}
+            label={`Use ${c.title || c.name}`}
+            detail={`${c.is_directory ? "Directory connector" : "Connector / MCP server"}${
+              c.is_authenticated ? "" : " · not signed in yet"
+            }`}
+            disabled={disabled}
+          />
+        ))}
+        <Option
+          active={false}
+          onClick={() => setRegistering(true)}
+          icon={Plus}
+          label="Register an MCP server"
+          detail="Give its URL — it becomes a connector"
+          disabled={disabled}
+        />
+        <Option
+          active={choice?.action === "code"}
+          onClick={() => onChoose({ action: "code" })}
+          icon={Code2}
+          label="Build it as code"
+          detail={`An activity or tool calls ${service}'s API${
+            credentialCount ? ` — ${credentialCount} credential(s) asked below` : ""
+          }`}
+          disabled={disabled}
+        />
+        <Option
+          active={choice?.action === "skip"}
+          onClick={() =>
+            onChoose({
+              action: "skip",
+              instruction: choice?.action === "skip" ? choice.instruction : "",
+            })
+          }
+          icon={SkipForward}
+          label={`Proceed without ${service}`}
+          detail="Do that part another way"
+          disabled={disabled}
+        />
+      </div>
+      {others.length ? (
+        <select
+          aria-label="Use another connector"
+          value={
+            choice?.action === "connector" && others.some((o) => o.id === choice.connector_id)
+              ? choice.connector_id
+              : ""
+          }
+          onChange={(e) => {
+            const c = others.find((o) => o.id === e.target.value);
+            if (c) onChoose({ action: "connector", connector_id: c.id, connector_name: c.name });
+          }}
+          disabled={disabled}
+          className="mt-1.5 h-8 w-full rounded-md border border-input bg-background-elevated px-2 text-[11px] text-foreground focus:outline-none"
+        >
+          <option value="">…or use another connector</option>
+          {others.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.title || c.name}
+              {c.is_authenticated ? "" : " (not signed in)"}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      {picked && !picked.is_authenticated ? (
+        <p className="mt-1.5 text-[11px] text-amber">
+          {picked.name} is not signed in yet — authorise it on the Connectors page before the
+          workflow or agent calls it.
+        </p>
+      ) : null}
+      {choice?.action === "skip" ? (
+        <SkipInstruction
+          item={item}
+          value={choice.instruction}
+          onChange={(t) => onChoose({ action: "skip", instruction: t })}
+          disabled={disabled}
+        />
+      ) : null}
+      {choice?.action === "code" && credentialCount ? (
+        <div className="mt-2 space-y-2 border-l-2 border-primary/30 pl-3">
+          <p className="text-[10px] font-medium text-muted-foreground uppercase">
+            What the code needs to call {service}
+          </p>
+          {children}
+        </div>
+      ) : null}
+      <RegisterMcpConnectorDialog
+        open={registering}
+        onOpenChange={setRegistering}
+        service={service}
+        operations={item.operations}
+        onSaved={(c) =>
+          onChoose({ action: "connector", connector_id: c.id, connector_name: c.name })
+        }
+      />
+    </section>
+  );
+}
+
+function DatabaseCard({
+  item,
+  choice,
+  onChoose,
+  runId,
+  disabled,
+}: {
+  item: PrerequisiteItem;
+  choice: Choice | undefined;
+  onChoose: (c: Choice | undefined) => void;
+  runId: string;
+  disabled: boolean;
+}) {
+  const [connecting, setConnecting] = useState(false);
+  const all = useQuery({ queryKey: QK.databases(), queryFn: databasesApi.overview });
+  const candidates = item.connections ?? [];
+  const others = (all.data?.connections ?? []).filter(
+    (c) => !candidates.some((x) => x.id === c.id),
+  );
+  const access = item.access === "read_write" ? "read and write" : "read";
+  const picked =
+    choice?.action === "database"
+      ? (all.data?.connections ?? []).find((c) => c.id === choice.connection_id)
+      : undefined;
+
+  return (
+    <section
+      className={cn(
+        "rounded-xl border bg-background-elevated/40 p-3",
+        choice ? "border-emerald/30" : "border-amber/40",
+      )}
+    >
+      <ItemHeader item={item} settled={Boolean(choice)} icon={Database} />
+      <p className="mt-0.5 text-[11px] text-foreground/80">
+        The work must {access} it
+        {item.tables?.length ? (
+          <>
+            {" "}
+            — tables: <code className="font-mono">{item.tables.join(", ")}</code>
+          </>
+        ) : null}
+        {item.engine ? ` · ${item.engine}` : ""}.
+      </p>
+      <div role="radiogroup" className="mt-2 flex flex-wrap gap-1.5">
+        {candidates.slice(0, 3).map((c) => (
+          <Option
+            key={c.id}
+            active={choice?.action === "database" && choice.connection_id === c.id}
+            onClick={() =>
+              onChoose({ action: "database", connection_id: c.id, connection_name: c.name })
+            }
+            icon={Database}
+            label={`Use ${c.name}`}
+            detail={`${c.label} · ${c.engine}${c.database ? ` · ${c.database}` : ""} · ${
+              c.access === "read_write" ? "read-write" : "read-only"
+            }${c.status === "ok" ? "" : ` · ${c.status}`}`}
+            disabled={disabled}
+          />
+        ))}
+        <Option
+          active={false}
+          onClick={() => setConnecting(true)}
+          icon={Plus}
+          label="Connect a database"
+          detail="Host, database, user, password — tested first"
+          disabled={disabled || all.data?.vault_enabled === false}
+        />
+        <Option
+          active={choice?.action === "defer"}
+          onClick={() => onChoose({ action: "defer" })}
+          icon={Clock}
+          label="Connect it later"
+          detail={`Build now; queries report a configuration error until ${item.name} is connected`}
+          disabled={disabled}
+        />
+        <Option
+          active={choice?.action === "skip"}
+          onClick={() =>
+            onChoose({
+              action: "skip",
+              instruction: choice?.action === "skip" ? choice.instruction : "",
+            })
+          }
+          icon={SkipForward}
+          label="Proceed without it"
+          detail="e.g. the data comes in the run input"
+          disabled={disabled}
+        />
+      </div>
+      {others.length ? (
+        <select
+          aria-label="Use another database connection"
+          value={
+            choice?.action === "database" && others.some((o) => o.id === choice.connection_id)
+              ? choice.connection_id
+              : ""
+          }
+          onChange={(e) => {
+            const c = others.find((o) => o.id === e.target.value);
+            if (c) onChoose({ action: "database", connection_id: c.id, connection_name: c.name });
+          }}
+          disabled={disabled}
+          className="mt-1.5 h-8 w-full rounded-md border border-input bg-background-elevated px-2 text-[11px] text-foreground focus:outline-none"
+        >
+          <option value="">…or use another connection</option>
+          {others.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name} — {c.label} ({c.engine_label}
+              {c.access === "read_write" ? ", read-write" : ", read-only"})
+            </option>
+          ))}
+        </select>
+      ) : null}
+      {picked && item.access === "read_write" && picked.access !== "read_write" ? (
+        <p className="mt-1.5 text-[11px] text-amber">
+          {picked.name} is read-only but this work changes data — change its access on the Databases
+          page, or connect another.
+        </p>
+      ) : null}
+      {choice?.action === "skip" ? (
+        <SkipInstruction
+          item={item}
+          value={choice.instruction}
+          onChange={(t) => onChoose({ action: "skip", instruction: t })}
+          disabled={disabled}
+        />
+      ) : null}
+      <DatabaseConnectionDialog
+        open={connecting}
+        onOpenChange={setConnecting}
+        preset={{
+          name: item.name,
+          label: item.label,
+          description: item.why,
+          engine: item.engine,
+          access: item.access,
+          tables: item.tables,
+          origin: "build",
+          originRef: runId,
+        }}
+        onSaved={(c) =>
+          onChoose({ action: "database", connection_id: c.id, connection_name: c.name })
+        }
+      />
     </section>
   );
 }

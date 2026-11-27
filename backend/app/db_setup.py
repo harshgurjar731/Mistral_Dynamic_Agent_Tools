@@ -23,6 +23,7 @@ def prepare_database(*, seed_rules: bool = True) -> None:
     import app.process.models
     import app.safety.models
     import app.vault.models
+    import app.db_connections.models  # noqa: F401
     import app.rag.models
     import app.remote_server_model
     import app.rules.models

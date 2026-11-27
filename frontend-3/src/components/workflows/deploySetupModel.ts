@@ -44,6 +44,18 @@ export interface DeploymentManifest {
   uses_knowledge_graph?: boolean;
   graph_library_ids?: string[];
   uses_sql_tools?: boolean;
+  /** The user's database connections the workflow uses; each URL is a setup field. */
+  databases?: Array<{
+    name: string;
+    label: string;
+    engine: string;
+    engine_label: string;
+    database: string;
+    access: "read_only" | "read_write";
+    secret_name: string;
+    used_by: string[];
+    queries: string[];
+  }>;
   setup?: DeploymentSetupField[];
 }
 

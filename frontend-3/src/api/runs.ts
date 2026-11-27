@@ -194,7 +194,15 @@ export const runsApi = {
 /** One thing a build needs from its user (`prerequisites` questions and events). */
 export interface PrerequisiteItem {
   key: string;
-  category: "credential" | "endpoint" | "configuration" | "information";
+  category:
+    | "credential"
+    | "endpoint"
+    | "configuration"
+    | "information"
+    /** An external application: through a connector / MCP server, or by code. */
+    | "integration"
+    /** One of the user's databases: through a database connection. */
+    | "database";
   label: string;
   service: string;
   why: string;
@@ -218,13 +226,55 @@ export interface PrerequisiteItem {
     hint: string;
     score: number;
   }>;
-  status: "pending" | "vault" | "environment" | "answered" | "skipped" | "deferred";
+  status:
+    | "pending"
+    | "vault"
+    | "environment"
+    | "answered"
+    | "skipped"
+    | "deferred"
+    | "connector"
+    | "code"
+    | "database"
+    | "not_needed";
   auto: boolean;
   secret_id: string | null;
   secret_name: string | null;
   /** An information item's answer; always null for a vault category. */
   value: string | null;
   instruction: string;
+  /** A credential needed only if this integration (its key) is built as code. */
+  integration?: string;
+  /** integration: connectors that could serve it, best first. */
+  connectors?: Array<{
+    id: string;
+    name: string;
+    title?: string;
+    description: string;
+    is_authenticated: boolean;
+    is_directory: boolean;
+    match: number;
+  }>;
+  /** integration: what the steps do with the service. */
+  operations?: string;
+  connector_id?: string | null;
+  connector_name?: string | null;
+  /** database */
+  engine?: string;
+  tables?: string[];
+  access?: "read_only" | "read_write";
+  connections?: Array<{
+    id: string;
+    name: string;
+    label: string;
+    engine: string;
+    database: string;
+    access: "read_only" | "read_write";
+    status: string;
+    match: number;
+  }>;
+  connection_id?: string | null;
+  connection_name?: string | null;
 }
 
 /**
@@ -235,7 +285,10 @@ export type PrerequisiteAnswer =
   | { key: string; action: "vault"; secret_id: string }
   | { key: string; action: "text"; text: string }
   | { key: string; action: "skip"; instruction?: string }
-  | { key: string; action: "defer" };
+  | { key: string; action: "defer" }
+  | { key: string; action: "connector"; connector_id: string }
+  | { key: string; action: "code" }
+  | { key: string; action: "database"; connection_id: string };
 
 /** A question a run stopped to ask (`decision_required`). */
 export interface RunDecision {

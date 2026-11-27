@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
+import { Route as DatabasesRouteImport } from './routes/databases'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as IndustryKnowledgeRouteImport } from './routes/industry-knowledge'
@@ -80,6 +81,11 @@ const IndexRoute = IndexRouteImport.update({
 const AccountRoute = AccountRouteImport.update({
   id: '/account',
   path: '/account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DatabasesRoute = DatabasesRouteImport.update({
+  id: '/databases',
+  path: '/databases',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
@@ -394,6 +400,7 @@ const AdminLogsWorkspaceIdTraceIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/databases': typeof DatabasesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/health': typeof HealthRoute
   '/industry-knowledge': typeof IndustryKnowledgeRoute
@@ -458,6 +465,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/databases': typeof DatabasesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/health': typeof HealthRoute
   '/industry-knowledge': typeof IndustryKnowledgeRoute
@@ -522,6 +530,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/databases': typeof DatabasesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/health': typeof HealthRoute
   '/industry-knowledge': typeof IndustryKnowledgeRoute
@@ -588,6 +597,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/account'
+    | '/databases'
     | '/forgot-password'
     | '/health'
     | '/industry-knowledge'
@@ -652,6 +662,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/account'
+    | '/databases'
     | '/forgot-password'
     | '/health'
     | '/industry-knowledge'
@@ -715,6 +726,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/account'
+    | '/databases'
     | '/forgot-password'
     | '/health'
     | '/industry-knowledge'
@@ -780,6 +792,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRoute
+  DatabasesRoute: typeof DatabasesRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   HealthRoute: typeof HealthRoute
   IndustryKnowledgeRoute: typeof IndustryKnowledgeRoute
@@ -854,6 +867,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/account'
       preLoaderRoute: typeof AccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/databases': {
+      id: '/databases'
+      path: '/databases'
+      fullPath: '/databases'
+      preLoaderRoute: typeof DatabasesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/forgot-password': {
@@ -1296,6 +1316,7 @@ const LibrariesRouteWithChildren = LibrariesRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
+  DatabasesRoute: DatabasesRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   HealthRoute: HealthRoute,
   IndustryKnowledgeRoute: IndustryKnowledgeRoute,

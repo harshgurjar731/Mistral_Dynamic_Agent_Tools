@@ -12,6 +12,9 @@ databases its tools need:
       seed/knowledge.json        the agents' knowledge graph and domain
                                  knowledge (app/services/deploy_knowledge.py)
       seed/rules.json            the rules and the agents' rule selections
+      seed/databases.json        the user's database connections the workflow
+                                 uses (no URL or password) and its database
+                                 query activities; each URL is a .env entry
       requirements-tools.txt     third-party packages that code imports, and
                                  the SQL driver
       bootstrap_deploy.py        connectors, agents, knowledge — on every start
@@ -37,6 +40,10 @@ Packaging refuses rather than ships a package that cannot run: a tool the
 workflow uses that is unreachable, unknown, unapproved or without source code
 is a ``PackagingError`` naming each one.
 
+Database connections travel as definitions: their URLs are the operator's,
+asked for in the setup form (group "database") and filled from the vault when
+the operator allows it; bootstrap loads the definitions and checks each one.
+
 Connectors are the one thing this cannot provision: Mistral connector
 credentials are workspace-bound platform state with no export API, so the
 manifest only surfaces a checklist for manual authorization.
@@ -56,6 +63,7 @@ from app.services.mistral_workflows_compiler import compile_workflow_to_python
 from app.services.workflow_engine.models import (
     DeploymentAgentSpec,
     DeploymentConnectorRef,
+    DeploymentDatabaseRef,
     DeploymentDynamicTool,
     DeploymentManifest,
     DeploymentSetup,
@@ -226,6 +234,42 @@ async def _describe_connectors(refs: dict[str, dict]) -> list[DeploymentConnecto
     return out
 
 
+def _describe_databases(uses: dict[str, dict]) -> list[DeploymentDatabaseRef]:
+    """``uses``: connection name → {used_by, queries}."""
+    from app.db_connections import engines, store
+
+    out = []
+    for name in sorted(uses):
+        c = store.find(name)
+        if c is None:
+            raise PackagingError(f"The workflow uses the database connection {name}, which no longer "
+                                 "exists — connect it again on the Databases page.")
+        out.append(DeploymentDatabaseRef(
+            name=c["name"], label=c["label"], engine=c["engine"], engine_label=c["engine_label"],
+            host=c["host"], database=c["database"], access=c["access"], secret_name=c["secret_name"],
+            pip=engines.ENGINES.get(c["engine"], {}).get("pip", ""),
+            used_by=sorted(uses[name]["used_by"]), queries=sorted(uses[name]["queries"])))
+    return out
+
+
+def _database_fields(databases: list[DeploymentDatabaseRef]) -> list[DeploymentSetupField]:
+    fields = []
+    for d in databases:
+        where = ", ".join(d.used_by) or "the workflow"
+        fields.append(DeploymentSetupField(
+            key=d.secret_name, label=f"{d.label or d.name} — connection URL", secret=True,
+            required=True, group="database", in_vault=True,
+            help=(f"{d.engine_label} database {d.database or ''} ({'read-write' if d.access == 'read_write' else 'read-only'}), "
+                  f"used by {where}. A SQLAlchemy URL as reachable from the server, e.g. "
+                  + {"postgresql": "postgresql+psycopg2://user:password@host:5432/db",
+                     "mysql": "mysql+pymysql://user:password@host:3306/db",
+                     "mariadb": "mysql+pymysql://user:password@host:3306/db",
+                     "mssql": "mssql+pymssql://user:password@host:1433/db",
+                     "sqlite": "sqlite:////data/file.db"}.get(d.engine, "engine://user:password@host/db")
+                  + ". The platform's vault holds the one this was built with.")))
+    return fields
+
+
 def _setup_fields(name: str, tools: list[DeploymentDynamicTool],
                   connectors: list[DeploymentConnectorRef], uses_kg: bool) -> list[DeploymentSetupField]:
     fields = [
@@ -298,6 +342,24 @@ async def build_deployment_manifest(workflow_def: WorkflowDefinition, client) ->
     connector_refs: dict[str, dict] = {}
     graph_libraries: set[str] = set()
     uses_kg = False
+    #: database connection name → {used_by, queries}
+    database_uses: dict[str, dict] = {}
+
+    def use_database(conn: str, used_by: str, query: str | None = None) -> None:
+        entry = database_uses.setdefault(conn, {"used_by": set(), "queries": set()})
+        entry["used_by"].add(used_by)
+        if query:
+            entry["queries"].add(query)
+
+    from app.db_connections import queries as database_queries
+    from app.db_connections import store as database_store
+    from app.db_connections.portable import connections_in_text
+    from app.db_connections.tools import TOOL_KEYS as DATABASE_TOOLS
+
+    try:
+        known_connections = [c["name"] for c in database_store.list_connections()]
+    except Exception:  # noqa: BLE001 — no connection table: nothing to find
+        known_connections = []
 
     def want(name: str, pin: int | None, used_by: str) -> None:
         if ":" in name:
@@ -347,13 +409,23 @@ async def build_deployment_manifest(workflow_def: WorkflowDefinition, client) ->
                 functions = _agent_function_names(tool_defs)
                 for name in functions:
                     want(name, None, f"tool of {label}")
+                if set(functions) & set(DATABASE_TOOLS):
+                    named = connections_in_text(agent.get("instructions") or "", known_connections)
+                    for conn in named:
+                        use_database(conn, label)
                 if agent.get("knowledge_graph") or DOMAIN_SEARCH_TOOL in functions:
                     uses_kg = True
                     graph_libraries.update(library_ids_from_tools(raw_tools))
 
         elif step.type == StepType.TOOL:
             tool_name = cfg.get("tool_name", "")
-            if tool_name:
+            if tool_name and database_queries.is_query_tool(tool_name):
+                q = database_queries.get(tool_name)
+                if q is None:
+                    raise PackagingError(f"Step '{step.id}' runs the database query activity "
+                                         f"'{tool_name}', which no longer exists.")
+                use_database(q["connection_name"], f"step '{step.id}'", q["name"])
+            elif tool_name:
                 want(tool_name, cfg.get("tool_version"), f"step '{step.id}'")
 
         elif step.type == StepType.CONNECTOR:
@@ -371,6 +443,7 @@ async def build_deployment_manifest(workflow_def: WorkflowDefinition, client) ->
         for c in spec.connectors:
             c["connector_name"] = by_ref.get(c["connector_id"], c["connector_id"])
     uses_kg = uses_kg or DOMAIN_SEARCH_TOOL in native_tools
+    databases = _describe_databases(database_uses)
     return DeploymentManifest(
         workflow_name=workflow_def.name,
         description=workflow_def.description,
@@ -381,7 +454,9 @@ async def build_deployment_manifest(workflow_def: WorkflowDefinition, client) ->
         uses_knowledge_graph=uses_kg,
         graph_library_ids=sorted(graph_libraries),
         uses_sql_tools=bool(native_tools & _SQL_TOOLS),
-        setup=_setup_fields(workflow_def.name, dynamic_tools, connectors, uses_kg),
+        databases=databases,
+        setup=(_setup_fields(workflow_def.name, dynamic_tools, connectors, uses_kg)
+               + _database_fields(databases)),
         generated_at=datetime.now(timezone.utc).isoformat(),
     )
 
@@ -526,7 +601,8 @@ def _env_values(manifest: DeploymentManifest, sql, setup: DeploymentSetup | None
 
 def _vault_env(manifest: DeploymentManifest, given: dict[str, str]) -> dict[str, str]:
     """Tool secrets the operator left blank, from the vault (audited as a use)."""
-    wanted = [f.key for f in manifest.setup if f.group == "tool" and not given.get(f.key)]
+    wanted = [f.key for f in manifest.setup
+              if (f.group == "tool" or (f.group == "database" and f.in_vault)) and not given.get(f.key)]
     if not wanted:
         return {}
     from app.vault import store as vault
@@ -539,7 +615,7 @@ _GROUP_TITLES = {
     "worker": "Worker",
     "tool": "Secrets the bundled tool code reads",
     "connector": "Connector credentials (applied to the target workspace on start)",
-    "database": "Databases",
+    "database": "Databases (connection URLs of your own databases, and the packaged ones)",
     "other": "Other",
 }
 
@@ -666,6 +742,11 @@ def _render_readme(manifest: DeploymentManifest, sql, knowledge: dict | None) ->
 
         lines.append("- **Knowledge graph**: Neo4j container, loaded on first start with "
                      + (deploy_knowledge.summary(knowledge) if knowledge else "no data"))
+    for d in manifest.databases:
+        lines.append(f"- **Database** `{d.name}` — {d.engine_label} {d.database} "
+                     f"({'read-write' if d.access == 'read_write' else 'read-only'}); URL in "
+                     f"`{d.secret_name}`; used by {', '.join(d.used_by)}"
+                     + (f"; query activities: {', '.join(d.queries)}" if d.queries else ""))
     if sql is not None:
         lines.append("- **SQL database**: " + (
             "PostgreSQL container" + (", seeded from db/seed.sql" if sql.seed_sql else ", empty")
@@ -682,6 +763,12 @@ def _render_readme(manifest: DeploymentManifest, sql, knowledge: dict | None) ->
         "`docker compose -f docker-compose.deploy.yml logs -f backend`. Start runs with that same",
         "deployment name as the worker queue.",
     ]
+    if manifest.databases:
+        lines += ["", ("Databases: put each connection URL in `.env` (the keys under \"Databases\"). "
+                       "The worker must reach those hosts — open the network path and use credentials "
+                       "with the access listed above. Bootstrap checks every connection and says in "
+                       "the log which are reachable; the SQL each step runs is in "
+                       "`backend/seed/databases.json`.")]
     if any(c.auth == "oauth2" for c in manifest.connectors):
         lines += ["", ("OAuth connectors: on first start the log prints an authorization link per "
                        "connector that is not connected yet — open it once to sign in.")]
@@ -714,7 +801,17 @@ def build_package_zip(workflow_def: WorkflowDefinition, manifest: DeploymentMani
     manifest_json = manifest.model_dump_json(
         indent=2, exclude={"dynamic_tools": {"__all__": {"source_code"}}})
     requirements = sorted({r for t in manifest.dynamic_tools for r in t.requirements}
-                          | set(_db_requirements(sql)))
+                          | set(_db_requirements(sql))
+                          | {d.pip for d in manifest.databases if d.pip})
+    database_seed = None
+    if manifest.databases:
+        from app.db_connections import portable
+
+        try:
+            database_seed = portable.export([d.name for d in manifest.databases],
+                                            [q for d in manifest.databases for q in d.queries])
+        except LookupError as e:
+            raise PackagingError(str(e)) from e
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -735,6 +832,8 @@ def build_package_zip(workflow_def: WorkflowDefinition, manifest: DeploymentMani
         # The agents are held to the same rules as on the platform.
         rules = deploy_knowledge.export_rules(a.source_agent_id for a in manifest.agents)
         zf.writestr("backend/seed/rules.json", json.dumps(rules))
+        if database_seed is not None:
+            zf.writestr("backend/seed/databases.json", json.dumps(database_seed, indent=1))
 
         # ── Tool and activity code, verbatim ──────────────────────────────
         for tool in manifest.dynamic_tools:

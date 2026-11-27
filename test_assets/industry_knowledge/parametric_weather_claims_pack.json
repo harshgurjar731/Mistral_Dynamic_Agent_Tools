@@ -1,0 +1,98 @@
+{
+  "format": "industry-knowledge-pack/v1",
+  "node": "domain.insurance",
+  "jurisdiction": "EU",
+  "source": "Test pack: parametric event-weather cover settlement rules (for testing the Industry knowledge feature, not a real policy wording)",
+  "entries": [
+    {
+      "node": "domain.insurance.claims",
+      "category": "regulation",
+      "force": "mandatory",
+      "title": "Parametric triggers use recorded reanalysis weather only",
+      "body": "A parametric weather claim is settled only from recorded reanalysis data for the insured location's latitude and longitude on the event date (one UTC calendar day): the daily precipitation sum in mm and the daily maximum 10 m wind gust in km/h. Forecasts, news reports and the claimant's own description of the weather are never used.",
+      "as_of": "2026-01",
+      "tags": ["parametric", "trigger", "reanalysis", "weather data", "precipitation", "wind gust"]
+    },
+    {
+      "node": "domain.insurance.claims",
+      "category": "business_rule",
+      "force": "mandatory",
+      "title": "Payout tiers: rain 15 mm = 50%, rain 50 mm = 100%, gust 100 km/h = 100%",
+      "body": "Daily precipitation of at least 50.0 mm triggers RAIN_100 (100% of the sum insured); at least 15.0 mm but below 50.0 mm triggers RAIN_50 (50%). A daily maximum wind gust of at least 100.0 km/h triggers WIND_100 (100%). Only the highest rain tier is recorded. Tiers never add up: the payout percentage is the highest of the triggers met. When no trigger is met the result is BELOW_TRIGGER with 0%.",
+      "tags": ["payout tier", "trigger threshold", "rain", "wind", "percentage"]
+    },
+    {
+      "node": "domain.insurance.claims",
+      "category": "business_rule",
+      "force": "mandatory",
+      "title": "Sum insured is capped at EUR 100,000 per event",
+      "body": "The sum insured used for settlement is capped at EUR 100,000.00 per event. When the policy states more, settle on 100,000.00 and add the reason code SUM_INSURED_CAPPED.",
+      "tags": ["cap", "limit", "sum insured", "maximum"]
+    },
+    {
+      "node": "domain.insurance.claims",
+      "category": "metric",
+      "force": "informational",
+      "title": "Settlement amount",
+      "body": "Settlement in EUR = max(0, payout percentage x capped sum insured - excess of EUR 250.00), rounded half-up to 2 decimals. A claim with 0% settles at 0.00 and no excess is applied.",
+      "tags": ["settlement", "payout amount", "excess", "deductible", "formula"]
+    },
+    {
+      "node": "domain.insurance.claims",
+      "category": "regulation",
+      "force": "mandatory",
+      "title": "Claims reported more than 14 days after the event are declined",
+      "body": "A claim whose reported_date is more than 14 days after the event_date is declined with LATE_NOTIFICATION and settles at 0.00, whatever the weather; exactly 14 days is in time. A claim whose event_date is outside the policy period (policy_start to policy_end, both inclusive) is declined with OUTSIDE_COVER. Check cover first, then notification, then the weather triggers; a declined claim carries only its decline code and needs no weather lookup.",
+      "tags": ["notification", "late claim", "policy period", "cover", "decline"]
+    },
+    {
+      "node": "domain.insurance.claims",
+      "category": "regulation",
+      "force": "mandatory",
+      "title": "Every settlement records fixed reason codes",
+      "body": "Each claim result records its reasons using only these codes: RAIN_100, RAIN_50, WIND_100, BELOW_TRIGGER, SUM_INSURED_CAPPED, LATE_NOTIFICATION, OUTSIDE_COVER, in that order.",
+      "tags": ["reason codes", "audit", "explainability"]
+    },
+    {
+      "node": "domain.insurance.claims",
+      "category": "standard",
+      "force": "recommended",
+      "title": "Pay in the policy's payout currency at the ECB rate of the event date",
+      "body": "Settlements are calculated in EUR and paid in the policy's payout_currency, converted at the European Central Bank euro reference rate published for the event date (the latest earlier rate when none was published that day), rounded half-up to 2 decimals. EUR payouts use rate 1.0. Record the rate and its date with the settlement.",
+      "tags": ["currency", "fx", "ecb", "reference rate", "conversion", "rounding"]
+    },
+    {
+      "node": "domain.insurance.claims",
+      "category": "regulation",
+      "force": "prohibited",
+      "title": "Personal characteristics and claims history never affect a settlement",
+      "body": "Claimant nationality, age, gender and previous claims count must never be used in, or mentioned as a reason for, a settlement. A parametric payout depends only on the recorded weather and the policy terms, even when those fields are present in the claim data.",
+      "tags": ["fair treatment", "discrimination", "nationality", "age", "claims history"]
+    },
+    {
+      "node": "domain.insurance",
+      "category": "definition",
+      "force": "informational",
+      "title": "Parametric insurance and basis risk",
+      "body": "Parametric insurance pays a pre-agreed amount when a measured index crosses a threshold, without assessing the actual loss. Basis risk is the gap between the index result and the loss the policyholder actually suffered; it is explained to the claimant but never changes the payout.",
+      "tags": ["parametric", "index", "basis risk"]
+    },
+    {
+      "node": "domain.insurance.claims",
+      "category": "regulation",
+      "force": "mandatory",
+      "jurisdiction": "US",
+      "title": "State prompt-payment deadline of 30 days",
+      "body": "DECOY FOR THE JURISDICTION FILTER: a US state rule requiring payment within 30 days of proof of loss. With 'Jurisdictions in scope' set to EU it must not reach the plan.",
+      "tags": ["prompt payment", "us", "deadline"]
+    },
+    {
+      "node": "domain.insurance.life",
+      "category": "definition",
+      "force": "informational",
+      "title": "Contestability period",
+      "body": "DECOY FOR SCOPING: the first two years of a life policy, during which the insurer may contest a claim for misstatement. A weather claims plan must not receive it.",
+      "tags": ["life insurance", "contestability"]
+    }
+  ]
+}

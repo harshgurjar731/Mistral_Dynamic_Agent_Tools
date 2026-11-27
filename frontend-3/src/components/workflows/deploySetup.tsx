@@ -124,7 +124,25 @@ export function DeploySetupForm({
                 ))
               : null}
 
-            {g.id === "tool" && groupFields.some((f) => f.in_vault) ? (
+            {g.id === "database"
+              ? (manifest.databases ?? []).map((d) => (
+                  <div key={d.name} className="text-[11px]">
+                    <span className="font-mono text-foreground">{d.name}</span>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      · {d.engine_label} {d.database} ·{" "}
+                      {d.access === "read_write" ? "read-write" : "read-only"} · used by{" "}
+                      {d.used_by.join(", ")}
+                      {d.queries.length
+                        ? ` · ${d.queries.length} query activit${d.queries.length === 1 ? "y" : "ies"}`
+                        : ""}{" "}
+                      — the server must reach it; bootstrap checks it on start.
+                    </span>
+                  </div>
+                ))
+              : null}
+
+            {(g.id === "tool" || g.id === "database") && groupFields.some((f) => f.in_vault) ? (
               <label className="flex items-start gap-2 rounded-md border border-primary/30 bg-primary/5 p-2.5 text-[11px]">
                 <Switch
                   checked={value.useVault}

@@ -116,12 +116,25 @@ class ToolSelectionLayer(AgentDecisionLayer):
         ctx.agent_spec.tools = tools
         ctx.agent_spec.rationale["tools"] = str(data.get("reasoning") or "")
         ctx.metadata["facet_tools_justification"] = data.get("per_tool_justification") or {}
-        logger.info("Tool selection: %s", tools)
+        _equip(ctx, tools=True)
+        logger.info("Tool selection: %s", ctx.agent_spec.tools)
 
     def fallback(self, ctx: PipelineContext) -> None:
         # No tools is a working agent that answers from the model's own
         # knowledge. Guessing a tool list here would be worse than none.
         ctx.agent_spec.tools = []
+        _equip(ctx, tools=True)
+
+
+def _equip(ctx: PipelineContext, *, tools: bool = False, connectors: bool = False) -> None:
+    """What the user chose before building — their connectors, their databases'
+    tools — whatever the facet decision picked."""
+    from app.build_prereqs import apply as prerequisite_choices
+
+    added = prerequisite_choices.equip_agent_spec(ctx, ctx.agent_spec, tools=tools,
+                                                  connectors=connectors)
+    if added:
+        logger.info("Added by the prerequisite choices: %s", added)
 
 
 # ── 2. Connectors ───────────────────────────────────────────────────────────
@@ -163,6 +176,7 @@ class ConnectorSelectionLayer(AgentDecisionLayer):
         valid = inv.get("connector_ids", [])
         connectors = _kept(data.get("connectors"), valid, "connector ids")
         ctx.agent_spec.connectors = connectors
+        _equip(ctx, connectors=True)
         ctx.agent_spec.rationale["connectors"] = str(data.get("reasoning") or "")
 
         # The guardrail layer reads this: a connector that can modify external
@@ -179,6 +193,7 @@ class ConnectorSelectionLayer(AgentDecisionLayer):
 
     def fallback(self, ctx: PipelineContext) -> None:
         ctx.agent_spec.connectors = []
+        _equip(ctx, connectors=True)
 
 
 # ── 3. Libraries and knowledge graph ────────────────────────────────────────

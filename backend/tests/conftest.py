@@ -61,7 +61,9 @@ def _signed_in(request, monkeypatch):
 
     user = Principal(kind="user", id="test-user", email="test@example.com", name="Test user",
                      session_id="test-session", permissions=permissions.PERMISSION_KEYS)
-    admin = Principal(kind="admin", id="test-admin", email="admin@example.com",
+    # The same person as the user: an admin cookie grants nothing to someone else
+    # signed in to the app (middleware.admin_for).
+    admin = Principal(kind="admin", id="test-admin", email="test@example.com",
                       name="Test admin", session_id="test-admin-session")
 
     async def _resolve(kind, token):

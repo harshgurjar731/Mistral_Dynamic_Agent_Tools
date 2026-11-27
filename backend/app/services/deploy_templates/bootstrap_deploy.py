@@ -13,6 +13,10 @@ In order:
      re-keyed to the agents' ids here, so they are held to the same rules.
   4. knowledge — the agents' graph and domain knowledge (seed/knowledge.json),
      loaded into this deployment's Neo4j and database.
+  5. databases — the user's database connections and the workflow's database
+     query activities (seed/databases.json); each connection's URL is read
+     from .env under its name, and each is checked — an unreachable one is
+     reported, not fatal (the steps on it fail until it is reachable).
 
 The tool and activity code needs no provisioning: it is bundled into this
 backend (app/bundled_tools/) and runs inside the worker.
@@ -223,6 +227,17 @@ def load_knowledge(agent_ids: dict[str, str]) -> None:
     print(f"  {deploy_knowledge.import_knowledge(data, agent_ids)}")
 
 
+def load_databases() -> None:
+    seed = HERE / "seed" / "databases.json"
+    if not seed.exists():
+        return
+    from app.db_connections import portable
+
+    print("Databases:")
+    for line in portable.import_seed(json.loads(seed.read_text(encoding="utf-8"))):
+        print(f"  {line}")
+
+
 def main() -> None:
     name = manifest["workflow_name"]
     print(f"Bootstrapping '{name}' — queue {env('DEPLOYMENT_NAME') or '(DEPLOYMENT_NAME unset)'}")
@@ -233,6 +248,7 @@ def main() -> None:
     agent_ids = provision_agents(connector_ids)
     load_rules(agent_ids)
     load_knowledge(agent_ids)
+    load_databases()
     tools = manifest.get("dynamic_tools", [])
     if tools:
         print(f"Bundled code: {', '.join(t['name'] for t in tools)}")

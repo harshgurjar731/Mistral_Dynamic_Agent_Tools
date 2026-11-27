@@ -136,6 +136,12 @@ FUNCTION_TOOLS = {
     },
 }
 
+# The user's connected databases (app.db_connections): an agent built for one is
+# given these and told the connection's name and tables.
+from app.db_connections.tools import TOOL_SPECS as _DATABASE_TOOL_SPECS  # noqa: E402
+
+FUNCTION_TOOLS.update(_DATABASE_TOOL_SPECS)
+
 # Combined registry
 ALL_TOOLS = {**BUILTIN_TOOLS, **FUNCTION_TOOLS}
 AVAILABLE_TOOL_KEYS = list(ALL_TOOLS.keys())
@@ -287,6 +293,9 @@ NATIVE_EXECUTORS = {
     "get_database_schema": _execute_get_database_schema,
     DOMAIN_SEARCH_TOOL: _execute_domain_search,
 }
+from app.db_connections.tools import EXECUTORS as _DATABASE_EXECUTORS  # noqa: E402
+
+NATIVE_EXECUTORS.update(_DATABASE_EXECUTORS)
 
 
 # Track which tools are MCP-published (tool_name -> server_name)
@@ -460,6 +469,8 @@ def get_tool_descriptions() -> str:
 def _tool_tier(tool_name: str) -> str:
     if tool_name in NATIVE_EXECUTORS:
         return "native"
+    if str(tool_name or "").startswith("dbq_"):
+        return "database"
     if tool_name in _dynamic_tool_schemas or tool_name not in ALL_TOOLS:
         return "dynamic"
     if ":" in tool_name:
@@ -535,6 +546,14 @@ async def _route_tool(tool_name: str, arguments: dict, version: int | None = Non
         if inspect.isawaitable(result):
             result = await result
         return result
+
+    # Tier 1b: a database query activity (app.db_connections.queries) — a saved
+    # statement the platform runs, here and in a deployment package alike.
+    from app.db_connections import queries as database_queries
+
+    if database_queries.is_query_tool(tool_name):
+        logger.info("Executing database query activity: %s", tool_name)
+        return await asyncio.to_thread(database_queries.execute, tool_name, arguments)
 
     # Tier 2a: a deployment package's own tool and activity code, in-process.
     from app.services import bundled_tools

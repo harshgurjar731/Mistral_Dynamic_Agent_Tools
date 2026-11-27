@@ -291,6 +291,13 @@ RULES: list[Rule] = [
     _r("GET", r"/remote-servers(/.*)?", "perm", "remote_servers.view"),
     _r(WRITE, r"/remote-servers(/.*)?", "perm", "remote_servers.manage"),
 
+    # Database connections (their URLs live in the vault). Testing an unsaved
+    # form stores nothing, so builders may do it while answering a build.
+    _r("GET", r"/databases(/.*)?", "perm", "vault.view", "vault.manage", "workflows.manage",
+       "tools.manage", "connectors.view"),
+    _r("POST", r"/databases/test", "perm", "vault.manage", "workflows.manage", "tools.manage"),
+    _r(WRITE, r"/databases(/.*)?", "perm", "vault.manage"),
+
     # Vault. The master key is the platform's, not a workspace's.
     _r("POST", r"/vault/(rotate-key|generate-key)", ADMIN),
     _r("POST", r"/vault/secrets/[^/]+/reveal", "perm", "vault.reveal"),

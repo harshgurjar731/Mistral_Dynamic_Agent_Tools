@@ -361,6 +361,27 @@ class DeploymentConnectorRef(BaseModel):
     env_keys: dict[str, str] = Field(default_factory=dict)
 
 
+class DeploymentDatabaseRef(BaseModel):
+    """One of the user's databases the workflow reads or writes — through a
+    database query step or an agent's database tools. The package carries its
+    definition and query activities (seed/databases.json); the URL is the
+    operator's, given in .env under ``secret_name``."""
+    name: str
+    label: str = ""
+    engine: str = ""
+    engine_label: str = ""
+    host: str = ""
+    database: str = ""
+    access: str = "read_only"
+    #: The .env key (and vault name) holding the URL.
+    secret_name: str
+    #: The driver the worker needs (pip name); "" for SQLite.
+    pip: str = ""
+    used_by: list[str] = Field(default_factory=list)
+    #: The query activities on it.
+    queries: list[str] = Field(default_factory=list)
+
+
 class DeploymentSetupField(BaseModel):
     """One value the deploy needs from the operator, written to the server's .env."""
     key: str
@@ -393,6 +414,8 @@ class DeploymentManifest(BaseModel):
     graph_library_ids: list[str] = Field(default_factory=list)
     #: An agent uses the SQL tools: the deploy chooses their database.
     uses_sql_tools: bool = False
+    #: The user's database connections the workflow uses (app.db_connections).
+    databases: list[DeploymentDatabaseRef] = Field(default_factory=list)
     #: What the operator is asked for before the package can run.
     setup: list[DeploymentSetupField] = Field(default_factory=list)
     generated_at: str

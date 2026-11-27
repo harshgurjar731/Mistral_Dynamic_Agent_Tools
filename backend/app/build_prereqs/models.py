@@ -6,8 +6,11 @@ from dataclasses import asdict, dataclass, field
 from typing import Optional
 
 #: credential / endpoint / configuration are held in the vault; information is a
-#: fact given in the answer itself.
-CATEGORIES = ("credential", "endpoint", "configuration", "information")
+#: fact given in the answer itself; integration is an external application the
+#: work reaches through a connector / MCP server or through code (the user
+#: chooses); database is one of the user's databases, reached through a
+#: database connection (app.db_connections).
+CATEGORIES = ("credential", "endpoint", "configuration", "information", "integration", "database")
 VAULT_CATEGORIES = ("credential", "endpoint", "configuration")
 
 #: pending   — not settled yet
@@ -16,8 +19,17 @@ VAULT_CATEGORIES = ("credential", "endpoint", "configuration")
 #: skipped   — proceed without it (``instruction``: what to do instead)
 #: environment — the Tool Service's environment supplies it (allow-listed there)
 #: deferred  — build anyway; the code reports a configuration error until it
-#:             is added to the vault under ``secret_name``
-STATUSES = ("pending", "vault", "environment", "answered", "skipped", "deferred")
+#:             is added to the vault under ``secret_name`` (a database: until a
+#:             connection named ``name`` is connected)
+#: connector — integration through a Mistral connector (``connector_id``) — an
+#:             MCP server the user registered counts, it becomes a connector
+#: code      — integration built as activity / tool code calling the service's API;
+#:             the credentials it needs (``integration`` = this key) are asked
+#: database  — a database connection supplies it (``connection_id``/``connection_name``)
+#: not_needed — a credential for an integration that goes through a connector,
+#:             or that the user chose to do without
+STATUSES = ("pending", "vault", "environment", "answered", "skipped", "deferred",
+            "connector", "code", "database", "not_needed")
 
 #: Kept in ``ctx.metadata`` under this key.
 METADATA_KEY = "build_prerequisites"
@@ -44,6 +56,30 @@ class PrereqItem:
     used_by: list[str] = field(default_factory=list)
     #: Vault entries that could satisfy it, best first (see vault.store.candidates).
     candidates: list[dict] = field(default_factory=list)
+    #: A credential / endpoint / setting needed only when the integration with
+    #: this key is built as code.
+    integration: str = ""
+
+    # ── integration items ──
+    #: Connectors that could serve it, best first: {id, name, title, description,
+    #: is_authenticated, is_directory, match}.
+    connectors: list[dict] = field(default_factory=list)
+    #: What the steps do with the service ("read tickets, post comments").
+    operations: str = ""
+    connector_id: Optional[str] = None
+    connector_name: Optional[str] = None
+
+    # ── database items ──
+    #: postgresql | mysql | mariadb | mssql | sqlite | "" (unknown)
+    engine: str = ""
+    #: Tables / entities the work reads or writes, as far as the request says.
+    tables: list[str] = field(default_factory=list)
+    #: read_only | read_write
+    access: str = "read_only"
+    #: Connections that could serve it: {id, name, label, engine, database, access, status, match}.
+    connections: list[dict] = field(default_factory=list)
+    connection_id: Optional[str] = None
+    connection_name: Optional[str] = None
 
     status: str = "pending"
     #: True when resolved without asking (certain vault match).
@@ -61,6 +97,11 @@ class PrereqItem:
     @property
     def settled(self) -> bool:
         return self.status != "pending"
+
+    @property
+    def needed(self) -> bool:
+        """False once the integration it serves no longer needs it."""
+        return self.status != "not_needed"
 
     def as_dict(self) -> dict:
         return asdict(self)

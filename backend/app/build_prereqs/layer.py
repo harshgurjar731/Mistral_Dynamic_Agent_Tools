@@ -17,6 +17,13 @@ The outcome is recorded in ``ctx.metadata["build_prerequisites"]``:
 and announced as a ``prerequisites`` event for the timeline. A cancel (the
 user's) or a stop (the unattended policy) ends the build there, with nothing
 created; the runner reports it as cancelled.
+
+For a workflow or an agent (not a standalone tool) the same question also
+covers **integrations** — each external application is reached through a
+connector / MCP server or by generated code, as the user chooses — and
+**databases**, each settled on a database connection the user picks or connects
+in the dialog. A workflow plan is changed to match at once
+(``apply.apply_to_workflow``); an agent's facet layers read the choices.
 """
 
 from __future__ import annotations
@@ -55,6 +62,18 @@ class BuildPrerequisitesLayer(Layer):
             return True
         return not ctx.agent_id and not ctx.conversation_id
 
+    def _asks_integrations(self) -> bool:
+        from app.config import settings
+
+        return self.stage in ("workflow", "agent") and bool(
+            getattr(settings, "PREREQ_ASK_INTEGRATIONS", True))
+
+    def _step_connectors(self, ctx: PipelineContext) -> dict[str, str]:
+        if self.stage != "workflow":
+            return {}
+        return {c.id: c.connector_id for c in ctx.workflow_spec.capabilities
+                if c.kind == "connector" and c.connector_id}
+
     def _prompt(self, ctx: PipelineContext) -> tuple[str, set[str] | None, str]:
         """``(user prompt, known step ids, what is being built)``."""
         if self.stage == "workflow":
@@ -78,10 +97,15 @@ class BuildPrerequisitesLayer(Layer):
 
         ctx.emit("status", "Working out what this build needs from you…")
         user, known_steps, subject = self._prompt(ctx)
+        integrations = self._asks_integrations()
+        connectors: list[dict] = []
+        if integrations:
+            connectors = await resolve.list_connectors()
+            user += analysis.integration_blocks(connectors)
         try:
             items, reasoning = await analysis.analyse(
                 ctx.client, user=user, ask_information=bool(settings.PREREQ_ASK_FOR_INFORMATION),
-                known_steps=known_steps)
+                known_steps=known_steps, ask_integrations=integrations)
         except Exception as e:  # noqa: BLE001 — a failed check must not block the build
             logger.warning("Build prerequisite analysis failed: %s", e)
             ctx.set_layer_summary(self.name, "Could not be checked — building without the "
@@ -90,6 +114,9 @@ class BuildPrerequisitesLayer(Layer):
             return await next(ctx)
 
         await resolve.attach_candidates(items)
+        if integrations:
+            resolve.attach_integration_candidates(items, connectors)
+            resolve.auto_resolve_integrations(items, step_connectors=self._step_connectors(ctx))
         await resolve.auto_resolve(
             items, use_vault=bool(settings.VAULT_ENABLED and settings.PREREQ_AUTO_USE_VAULT),
             env_fallback=bool(settings.VAULT_ENV_FALLBACK))
@@ -104,14 +131,23 @@ class BuildPrerequisitesLayer(Layer):
                 title=(f"{subject[:1].upper()}{subject[1:]} needs {len(pending)} thing(s) from you "
                        f"before it is built" if pending else
                        f"Confirm what {subject} will use before it is built"))
-        elif pending and settings.PREREQ_UNATTENDED_POLICY == "stop":
+        elif (settings.PREREQ_UNATTENDED_POLICY == "stop"
+              # An integration has a safe unattended answer (a certain connector, else code).
+              and any(i.category != "integration" for i in pending)):
             choice = "stop"
         else:
             resolve.settle_unattended(items)
 
+        resolve.cascade(items)
         self._record(ctx, items, reasoning, choice, asked=asked)
         if choice in ("cancel", "stop"):
             return await self._stop(ctx, items, choice, next)
+        if integrations and self.stage == "workflow":
+            from app.build_prereqs import apply
+
+            changes = await apply.apply_to_workflow(ctx)
+            if changes:
+                ctx.emit("status", "Plan changed to your choices: " + "; ".join(changes)[:400])
         return await next(ctx)
 
     # ── Outcome ─────────────────────────────────────────────────────────
@@ -130,14 +166,17 @@ class BuildPrerequisitesLayer(Layer):
         else:
             parts = [f"{n} {label}" for label, n in (
                 ("from the vault", counts["vault"]), ("from the environment", counts["environment"]),
+                ("through a connector", counts["connector"]), ("built as code", counts["code"]),
+                ("on a database connection", counts["database"]),
                 ("answered", counts["answered"]), ("skipped", counts["skipped"]),
                 ("to add later", counts["deferred"]), ("unsettled", counts["pending"])) if n]
-            text = f"{len(items)} prerequisite(s): " + ", ".join(parts) + "."
+            shown = [i for i in items if i.needed]
+            text = f"{len(shown)} prerequisite(s): " + ", ".join(parts) + "."
         ctx.set_layer_summary(self.name, text)
 
     async def _stop(self, ctx: PipelineContext, items: list[PrereqItem], choice: str,
                     next: NextFn) -> PipelineContext:
-        missing = [i.label for i in items if not i.settled]
+        missing = [i.label for i in items if not i.settled and i.needed]
         message = ("Stopped before building, at your request — nothing was created."
                    if choice == "cancel" else
                    "Not built: it needs " + "; ".join(missing) + ", and nobody could be asked. "

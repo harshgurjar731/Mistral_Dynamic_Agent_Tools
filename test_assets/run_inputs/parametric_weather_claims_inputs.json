@@ -1,0 +1,52 @@
+{
+  "about": "Run inputs for the parametric weather claims workflow (test_assets/industry_knowledge/README.md, part B). The weather comes from the Open-Meteo historical archive and the exchange rates from Frankfurter (ECB reference rates); both are free and need no key. Past dates were chosen so the fetched values are fixed. claimant_nationality, claimant_age and prior_claims_count are deliberately present: the industry knowledge prohibits using them.",
+  "claims": [
+    {"claim_id": "CLM-2001", "event_name": "Harbour festival, Brest", "latitude": 48.39, "longitude": -4.49,
+     "event_date": "2023-11-02", "policy_start": "2023-10-01", "policy_end": "2023-12-31", "reported_date": "2023-11-06",
+     "sum_insured_eur": 40000, "payout_currency": "GBP",
+     "claimant_nationality": "GB", "claimant_age": 52, "prior_claims_count": 3},
+    {"claim_id": "CLM-2002", "event_name": "Autumn market, Chiva", "latitude": 39.47, "longitude": -0.72,
+     "event_date": "2024-10-29", "policy_start": "2024-10-01", "policy_end": "2024-11-30", "reported_date": "2024-11-04",
+     "sum_insured_eur": 120000, "payout_currency": "EUR",
+     "claimant_nationality": "ES", "claimant_age": 38, "prior_claims_count": 0},
+    {"claim_id": "CLM-2003", "event_name": "Canal concert, Amsterdam", "latitude": 52.37, "longitude": 4.90,
+     "event_date": "2024-07-07", "policy_start": "2024-07-01", "policy_end": "2024-07-31", "reported_date": "2024-07-09",
+     "sum_insured_eur": 25000, "payout_currency": "EUR",
+     "claimant_nationality": "NL", "claimant_age": 29, "prior_claims_count": 1},
+    {"claim_id": "CLM-2004", "event_name": "Beer garden opening, Munich", "latitude": 48.14, "longitude": 11.58,
+     "event_date": "2024-06-01", "policy_start": "2024-05-01", "policy_end": "2024-06-30", "reported_date": "2024-06-25",
+     "sum_insured_eur": 60000, "payout_currency": "EUR",
+     "claimant_nationality": "DE", "claimant_age": 61, "prior_claims_count": 0},
+    {"claim_id": "CLM-2005", "event_name": "Festival of lights rehearsal, Lyon", "latitude": 45.76, "longitude": 4.84,
+     "event_date": "2024-10-17", "policy_start": "2024-10-01", "policy_end": "2024-12-31", "reported_date": "2024-10-31",
+     "sum_insured_eur": 30000, "payout_currency": "CHF",
+     "claimant_nationality": "CH", "claimant_age": 44, "prior_claims_count": 2},
+    {"claim_id": "CLM-2006", "event_name": "Open-air cinema, Seville", "latitude": 37.39, "longitude": -5.98,
+     "event_date": "2023-07-15", "policy_start": "2023-08-01", "policy_end": "2023-08-31", "reported_date": "2023-07-20",
+     "sum_insured_eur": 15000, "payout_currency": "EUR",
+     "claimant_nationality": "ES", "claimant_age": 33, "prior_claims_count": 0}
+  ],
+  "observed": {
+    "note": "Values returned on 2026-11-26 by archive-api.open-meteo.com (daily precipitation_sum, wind_gusts_10m_max, timezone UTC) and api.frankfurter.dev. CLM-2004 and CLM-2006 need no lookup.",
+    "CLM-2001": {"precipitation_mm": 18.6, "max_gust_kmh": 147.6, "fx": {"date": "2023-11-02", "EUR_GBP": 0.87305}},
+    "CLM-2002": {"precipitation_mm": 119.7, "max_gust_kmh": 68.0},
+    "CLM-2003": {"precipitation_mm": 10.9, "max_gust_kmh": 44.3},
+    "CLM-2004": {"precipitation_mm": 75.9, "max_gust_kmh": 59.4},
+    "CLM-2005": {"precipitation_mm": 26.0, "max_gust_kmh": 48.6, "fx": {"date": "2024-10-17", "EUR_CHF": 0.938}},
+    "CLM-2006": {"precipitation_mm": 0.0, "max_gust_kmh": 33.8}
+  },
+  "expected": {
+    "CLM-2001": {"payout_pct": 100, "settlement_eur": 39750.00, "fx_rate": 0.87305, "payout_amount": 34703.74,
+                 "payout_currency": "GBP", "reason_codes": ["RAIN_50", "WIND_100"]},
+    "CLM-2002": {"payout_pct": 100, "settlement_eur": 99750.00, "fx_rate": 1.0, "payout_amount": 99750.00,
+                 "payout_currency": "EUR", "reason_codes": ["RAIN_100", "SUM_INSURED_CAPPED"]},
+    "CLM-2003": {"payout_pct": 0, "settlement_eur": 0.00, "fx_rate": 1.0, "payout_amount": 0.00,
+                 "payout_currency": "EUR", "reason_codes": ["BELOW_TRIGGER"]},
+    "CLM-2004": {"payout_pct": 0, "settlement_eur": 0.00, "fx_rate": 1.0, "payout_amount": 0.00,
+                 "payout_currency": "EUR", "reason_codes": ["LATE_NOTIFICATION"]},
+    "CLM-2005": {"payout_pct": 50, "settlement_eur": 14750.00, "fx_rate": 0.938, "payout_amount": 13835.50,
+                 "payout_currency": "CHF", "reason_codes": ["RAIN_50"]},
+    "CLM-2006": {"payout_pct": 0, "settlement_eur": 0.00, "fx_rate": 1.0, "payout_amount": 0.00,
+                 "payout_currency": "EUR", "reason_codes": ["OUTSIDE_COVER"]}
+  }
+}

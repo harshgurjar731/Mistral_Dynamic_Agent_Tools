@@ -19,6 +19,7 @@ register it here:
 """
 
 from app.build_prereqs.layer import BuildPrerequisitesLayer
+from app.layers.workflow.database_layer import DatabaseQueryLayer
 from app.core.layer import ParallelGroup
 from app.core.pipeline import Pipeline
 from app.core.stages import Stage
@@ -207,6 +208,9 @@ workflow_pipeline.add(Stage("plan", "Plan the agents",
 workflow_pipeline.add(Stage("build", "Build activities and agents",
                             "Activities written and tested to the data contract; agents designed, governed "
                             "and created.", [
+    # Before code is generated: a step on the user's database is one SQL
+    # statement, not code (generated code may not open a connection).
+    DatabaseQueryLayer(),
     ActivityGapLayer(),
     AgentDesignLayer(),
     WorkflowAgentRulesLayer(),

@@ -79,7 +79,9 @@ class ActivityGapLayer(WorkflowStepLayer):
         from app.layers.codegen import resolve_code_needs
 
         spec = ctx.workflow_spec
-        activity_caps = [c for c in spec.capabilities if c.kind == "activity"]
+        # Steps already bound to a database query (DatabaseQueryLayer) are not code.
+        on_database = set(ctx.metadata.get("database_query_bindings") or {})
+        activity_caps = [c for c in spec.capabilities if c.kind == "activity" and c.id not in on_database]
 
         if not activity_caps:
             logger.info("No deterministic capabilities — nothing to resolve")

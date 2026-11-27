@@ -9,10 +9,16 @@ continue, ``answers`` says how each item was settled:
     {"key": "info_tax_rate",       "action": "text",  "text": "18%"}
     {"key": "ACME_CRM_BASE_URL",   "action": "skip",  "instruction": "Read the CRM export instead"}
     {"key": "SMTP_PASSWORD",       "action": "defer"}
+    {"key": "integration_jira",    "action": "connector", "connector_id": "…"}
+    {"key": "integration_jira",    "action": "code"}
+    {"key": "CLAIMS_DB",           "action": "database",  "connection_id": "…"}
 
 There is no way to send a value through an answer: a credential the user types
 is stored in the vault first (``POST /vault/secrets``) and the answer names the
-new entry. ``text`` is refused for anything held in the vault.
+new entry. ``text`` is refused for anything held in the vault. Likewise an MCP
+server the user registers from the dialog is created as a connector first
+(``POST /connectors``), and a database they connect is saved first
+(``POST /databases``, its URL in the vault); the answer names what was made.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 KIND = "prerequisites"
 OPTIONS = ["continue", "cancel"]
-ACTIONS = ("vault", "text", "skip", "defer")
+ACTIONS = ("vault", "text", "skip", "defer", "connector", "code", "database")
 #: Times the same question is asked again when an answer could not be used.
 MAX_ROUNDS = 3
 MAX_TEXT = 2000
@@ -71,7 +77,7 @@ async def ask(ctx: Any, items: list[PrereqItem], *, stage: str, title: str, subj
 async def apply_answers(items: list[PrereqItem], answers: Any) -> list[str]:
     """Settle ``items`` from ``answers``. Returns problems the user must fix; an item
     whose answer is a problem stays pending."""
-    from app.build_prereqs.resolve import settle_vault
+    from app.build_prereqs.resolve import cascade, settle_connector, settle_database, settle_vault
     from app.vault import store as vault
 
     by_key = {i.key: i for i in items}
@@ -83,7 +89,41 @@ async def apply_answers(items: list[PrereqItem], answers: Any) -> list[str]:
         action = str(answer.get("action") or "")
         if item is None or action not in ACTIONS:
             continue
-        if action == "vault":
+        if action in ("connector", "code") and item.category != "integration":
+            problems.append(f"{item.label}: only an integration can use a connector or be built as code.")
+            continue
+        if action == "database" and item.category != "database":
+            problems.append(f"{item.label}: only a database item takes a database connection.")
+            continue
+        if item.category in ("integration", "database") and action in ("vault", "text"):
+            problems.append(f"{item.label}: choose "
+                            + ("a connector, or build it as code." if item.category == "integration"
+                               else "a database connection, or connect one."))
+            continue
+        if action == "connector":
+            problem = await _settle_connector(item, str(answer.get("connector_id") or "").strip())
+            if problem:
+                problems.append(problem)
+        elif action == "code":
+            item.status, item.connector_id, item.connector_name = "code", None, None
+        elif action == "database":
+            ref = str(answer.get("connection_id") or "").strip()
+            try:
+                from app.db_connections import store as databases
+
+                entry = await asyncio.to_thread(databases.get, ref) if ref else None
+            except Exception:  # noqa: BLE001 — a vanished connection is a problem to report
+                entry = None
+            if not entry:
+                problems.append(f"{item.label}: the chosen database connection no longer exists.")
+            else:
+                if item.access == "read_write" and entry["access"] != "read_write":
+                    problems.append(f"{item.label}: the work changes data, but {entry['name']} is "
+                                    f"read-only. Change its access on the Databases page, or "
+                                    f"choose another connection.")
+                    continue
+                settle_database(item, entry["id"], entry["name"])
+        elif action == "vault":
             ref = str(answer.get("secret_id") or "").strip()
             try:
                 entry = await asyncio.to_thread(vault.get_secret, ref) if ref else None
@@ -108,11 +148,32 @@ async def apply_answers(items: list[PrereqItem], answers: Any) -> list[str]:
             item.status = "skipped"
             item.instruction = str(answer.get("instruction") or "").strip()[:MAX_TEXT]
         elif action == "defer":
-            if not item.in_vault:
-                problems.append(f"{item.label}: only a credential or URL can be added later.")
+            if item.category == "database":
+                item.status = "deferred"
+            elif not item.in_vault:
+                problems.append(f"{item.label}: only a credential, URL or database can be added later.")
             else:
                 item.status, item.secret_name = "deferred", item.name
+    cascade(items)
     return problems
+
+
+async def _settle_connector(item: PrereqItem, connector_id: str) -> str:
+    """Settle ``item`` on a connector that exists; a problem to report, or ""."""
+    from app.build_prereqs.resolve import settle_connector
+
+    if not connector_id:
+        return f"{item.label}: choose a connector."
+    try:
+        from app.services import connector_service
+
+        connector = await connector_service.get_connector(connector_id)
+    except Exception:  # noqa: BLE001 — a vanished connector is a problem to report
+        connector = None
+    if not connector or not connector.get("id"):
+        return f"{item.label}: the chosen connector no longer exists."
+    settle_connector(item, connector["id"], connector.get("name") or connector["id"])
+    return ""
 
 
 def finish_unanswered(items: list[PrereqItem]) -> None:

@@ -11,8 +11,9 @@ oversight placed, reviews decided.
 | `recommendations/p2p_recommendations_enriched.json` | 5 recommendations in the structured format, each exercising a different path (below) |
 | `process_documents/invoice_extraction_v2.json` | A template-v2 process document with integrations, a connector that needs approval, and exceptions-only review |
 | `run_inputs/invoice_inputs.json` | A clean invoice and an exception invoice to run the built workflow on |
-| `industry_knowledge/` | Industry knowledge in planning and code: a mortgage affordability pack, workflow and agent prompts, no third-party services — see its `README.md` |
+| `industry_knowledge/` | Industry knowledge in planning and code — see its `README.md`: a mortgage affordability pack with workflow and agent prompts and no third-party services (part A), and a parametric weather claims pack whose workflow reads Open-Meteo and Frankfurter and posts to Slack (part B) |
 | `run_inputs/mortgage_affordability_inputs.json` | Three mortgage applications (approve, refer, decline) with exact expected outputs |
+| `run_inputs/parametric_weather_claims_inputs.json` | Six weather claims (paid, capped, below trigger, late, half tier, outside cover) with the fetched weather and rates and exact expected outputs |
 | `scripts/smoke_test.py` | Automated API checks against a running backend |
 
 All files were checked against the backend: the guidance loads, the process document is

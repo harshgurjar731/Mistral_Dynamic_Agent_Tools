@@ -66,6 +66,10 @@ const PAGE_PERMISSIONS: [prefix: string, perms: string[]][] = [
   ["/tools", ["tools.view"]],
   ["/connectors", ["connectors.view"]],
   ["/mcp", ["connectors.view"]],
+  [
+    "/databases",
+    ["vault.view", "vault.manage", "workflows.manage", "tools.manage", "connectors.view"],
+  ],
   ["/rules", ["rules.view"]],
   ["/reviews", ["reviews.view"]],
   ["/logs", ["logs.view"]],

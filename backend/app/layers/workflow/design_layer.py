@@ -244,6 +244,15 @@ class AgentDesignLayer(WorkflowStepLayer):
                 ),
             )
             agent_spec.rationale["design"] = str(data.get("reasoning") or "")
+            # The user's choices before building: their connectors, their databases.
+            from app.build_prereqs import apply as prerequisite_choices
+
+            equipped = prerequisite_choices.equip_agent_spec(ctx, agent_spec, cap.id)
+            if equipped:
+                agent_spec.rationale["prerequisites"] = "Added by your choices: " + ", ".join(equipped)
+            db_text = prerequisite_choices.database_instructions(ctx, cap.id)
+            if db_text and "## Your databases" not in (agent_spec.agent_instructions or ""):
+                agent_spec.agent_instructions = (agent_spec.agent_instructions or "") + db_text
 
             # Why each kept tool is the agent's to call, rather than a step of
             # its own. Only tools that survived validation are explained.

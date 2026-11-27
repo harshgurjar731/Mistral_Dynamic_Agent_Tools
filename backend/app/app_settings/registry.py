@@ -806,6 +806,14 @@ DEFS: list[SettingDef] = [
                "threshold, a recipient address. Off: only credentials and service URLs are "
                "asked for; the build assumes the rest.", type="bool",
                impact=("Build prerequisites",), used_in=("build_prereqs/analysis.py",)),
+    SettingDef("PREREQ_ASK_INTEGRATIONS", "build_prereqs", "Ask how to reach apps and databases",
+               "When a workflow or agent works with an external application (CRM, ticketing, "
+               "chat, email…) ask whether to use a connector / MCP server or build it as code, "
+               "and when it reads or writes your own database ask which database connection to "
+               "use (or connect one). Off: integrations are built as code and no database is "
+               "asked for.", type="bool",
+               impact=("Build prerequisites",), used_in=("build_prereqs/layer.py",
+                                                         "build_prereqs/analysis.py")),
     SettingDef("PREREQ_UNATTENDED_POLICY", "build_prereqs", "When nobody can be asked",
                "A build started without a live page (the plain streaming endpoints, API "
                "clients) cannot ask. Proceed: build anyway — code that needs a missing "
@@ -970,6 +978,10 @@ _ROUTE_JOBS = {
                         "fields earlier steps and the workflow inputs provide, where the names "
                         "differ. Same-name fields are wired without a model call.",
                         "services/workflow_engine/argument_wiring.py"),
+    "database_query": ("Database query steps",
+                       "Writes the one SQL statement a workflow step runs on your connected "
+                       "database, against its real tables, and test-runs it.",
+                       "layers/workflow/database_layer.py"),
     "prerequisite_analysis": ("Build prerequisites",
                               "Works out, before an agent or workflow is built, which "
                               "credentials, service URLs and facts it needs from you.",

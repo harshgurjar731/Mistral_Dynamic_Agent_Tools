@@ -753,9 +753,12 @@ async def _tool_parameters(tool_name: str) -> dict:
     Refreshes once on a miss: the worker runs in its own process and may not
     have loaded dynamic tool schemas yet.
     """
+    from app.db_connections import queries as database_queries
     from app.services.tool_registry import ALL_TOOLS, refresh_dynamic_tools
 
     spec = ALL_TOOLS.get(tool_name)
+    if spec is None and database_queries.is_query_tool(tool_name):
+        spec = await asyncio.to_thread(database_queries.tool_spec, tool_name)
     if spec is None:
         try:
             await refresh_dynamic_tools()

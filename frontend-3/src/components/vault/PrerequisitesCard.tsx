@@ -7,7 +7,10 @@ import { Link } from "@tanstack/react-router";
 import {
   CheckCircle2,
   Clock,
+  Code2,
+  Database,
   KeyRound,
+  Plug,
   MessageSquareText,
   ServerCog,
   ShieldCheck,
@@ -46,14 +49,32 @@ const SETTLED: Record<
   deferred: {
     icon: Clock,
     tone: "text-amber",
-    text: (i) => `add ${i.name} to the vault — it reports a configuration error until then`,
+    text: (i) =>
+      i.category === "database"
+        ? `connect ${i.name} on the Databases page — queries report a configuration error until then`
+        : `add ${i.name} to the vault — it reports a configuration error until then`,
   },
   pending: { icon: Clock, tone: "text-muted-foreground", text: () => "not settled" },
+  connector: {
+    icon: Plug,
+    tone: "text-emerald",
+    text: (i) =>
+      `through the connector ${i.connector_name ?? i.connector_id ?? ""}${i.auto ? " (already planned)" : ""}`,
+  },
+  code: { icon: Code2, tone: "text-emerald", text: () => "built as code calling its API" },
+  database: {
+    icon: Database,
+    tone: "text-emerald",
+    text: (i) =>
+      `database connection ${i.connection_name ?? i.name}${i.auto ? " (matched automatically)" : ""}`,
+  },
+  not_needed: { icon: CheckCircle2, tone: "text-muted-foreground", text: () => "not needed" },
 };
 
 export function PrerequisitesCard({ data }: { data: PrerequisitesEvent }) {
-  const items = data.items ?? [];
-  const deferred = items.filter((i) => i.status === "deferred");
+  const items = (data.items ?? []).filter((i) => i.status !== "not_needed");
+  const deferred = items.filter((i) => i.status === "deferred" && i.category !== "database");
+  const laterDbs = items.filter((i) => i.status === "deferred" && i.category === "database");
   return (
     <div className="mt-2.5 rounded-xl border border-border bg-background-elevated/40 p-4 text-xs">
       <p className="eyebrow mb-2 flex items-center gap-1.5">
@@ -92,6 +113,14 @@ export function PrerequisitesCard({ data }: { data: PrerequisitesEvent }) {
           className="mt-2 inline-block text-[11px] text-primary hover:underline"
         >
           Add {deferred.map((d) => d.name).join(", ")} to the vault →
+        </Link>
+      ) : null}
+      {laterDbs.length ? (
+        <Link
+          to={"/databases" as never}
+          className="mt-2 ml-3 inline-block text-[11px] text-primary hover:underline"
+        >
+          Connect {laterDbs.map((d) => d.name).join(", ")} →
         </Link>
       ) : null}
       {data.reasoning && items.length ? (
