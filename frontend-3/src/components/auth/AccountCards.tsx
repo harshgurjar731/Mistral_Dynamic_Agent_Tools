@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import type { BrowserSession } from "@/api/auth";
 import { errorMessage } from "@/api/client";
 import { Button } from "@/components/ui/button";
+import { reloadAt } from "@/lib/auth";
 import { formatRelative } from "@/lib/status";
 import { FormError, PasswordField, PasswordMatch, TextField } from "./AuthParts";
 
@@ -214,7 +215,9 @@ export function SessionsCard({
   });
   const allM = useMutation({
     mutationFn: () => signOutEverywhere?.() ?? Promise.resolve(),
-    onSettled: () => window.location.assign("/login"),
+    // Waits for the server (it must end every other session), then reloads
+    // without leaving this page in history.
+    onSettled: () => reloadAt("/login"),
   });
   return (
     <Card

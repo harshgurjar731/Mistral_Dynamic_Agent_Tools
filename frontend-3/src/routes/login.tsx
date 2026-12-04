@@ -1,9 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { z } from "zod";
-import { authApi, authKeys } from "@/api/auth";
+import { authApi } from "@/api/auth";
 import { errorMessage } from "@/api/client";
 import {
   AuthLayout,
@@ -13,7 +12,7 @@ import {
   SubmitButton,
   TextField,
 } from "@/components/auth/AuthParts";
-import { safeNext, useAuthSession } from "@/lib/auth";
+import { reloadAt, safeNext, useAuthSession } from "@/lib/auth";
 
 export const Route = createFileRoute("/login")({
   validateSearch: z.object({ next: z.string().optional() }),
@@ -24,7 +23,6 @@ export const Route = createFileRoute("/login")({
 function LoginPage() {
   const { next } = Route.useSearch();
   const navigate = useNavigate();
-  const qc = useQueryClient();
   const { data: session } = useAuthSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -42,12 +40,12 @@ function LoginPage() {
     setBusy(true);
     try {
       await authApi.login(email.trim(), password);
-      await qc.fetchQuery({ queryKey: authKeys.session(), queryFn: authApi.session });
-      await navigate({ to: safeNext(next), replace: true });
+      // A full page load, so nothing cached from before sign-in survives.
+      // Stays busy: the page is leaving.
+      reloadAt(safeNext(next));
     } catch (err) {
       setError(errorMessage(err));
       setPassword("");
-    } finally {
       setBusy(false);
     }
   }

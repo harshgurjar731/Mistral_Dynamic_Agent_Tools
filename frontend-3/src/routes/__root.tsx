@@ -34,7 +34,7 @@ import { AdminShell } from "@/components/admin/AdminShell";
 import { NoAccess, Splash } from "@/components/auth/AuthParts";
 import { LandingPage } from "@/components/landing/LandingPage";
 import { NAV_ITEMS } from "@/components/layout/nav-items";
-import { canOpen, isPublicPath, useAuthSession } from "@/lib/auth";
+import { canOpen, isPublicPath, useAuthSession, useSessionRestoreCheck } from "@/lib/auth";
 import { usePageTransition } from "@/lib/gsap";
 
 // Before any page asks for anything: every request reports live progress.
@@ -185,6 +185,7 @@ function AuthGate() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const href = useRouterState({ select: (s) => s.location.href });
   const session = useAuthSession();
+  useSessionRestoreCheck();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 

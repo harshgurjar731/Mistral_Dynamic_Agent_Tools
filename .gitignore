@@ -126,3 +126,13 @@ agentic-ai-demo-video/
 demo_video_recordings/
 VIDEO_MAKING_GUIDE.md
 replication
+
+# ───────────────────────────────────────────────
+# Google Cloud migration material and spec folders - not committed
+# ───────────────────────────────────────────────
+Mistral_to_Google_Service_Mapping.pdf
+Mistral_to_Google_Service_Mapping.xlsx
+SOLUTION_GALLERY_DESCRIPTION.md
+SOLUTION_GALLERY_DESCRIPTION_SHORT.md
+google_dynamic_solution_md_files/
+mistral_dynamic_solution_md_files/

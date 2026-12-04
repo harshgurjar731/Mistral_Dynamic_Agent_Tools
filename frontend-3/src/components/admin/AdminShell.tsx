@@ -35,7 +35,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { initials } from "@/lib/auth";
+import { initials, signOutAndReload } from "@/lib/auth";
 import { usePageTransition } from "@/lib/gsap";
 import { cn } from "@/lib/utils";
 
@@ -198,8 +198,7 @@ export function AdminShell({ admin, children }: { admin: SessionAdmin; children:
 
 function AdminMenu({ admin }: { admin: SessionAdmin }) {
   const logout = useMutation({
-    mutationFn: adminApi.logout,
-    onSettled: () => window.location.assign("/admin/login"),
+    mutationFn: () => signOutAndReload(adminApi.logout, "/admin/login"),
   });
   return (
     <DropdownMenu>

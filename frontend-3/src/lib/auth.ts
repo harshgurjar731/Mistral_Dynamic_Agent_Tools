@@ -26,6 +26,62 @@ export function useAuthSession() {
   return query;
 }
 
+/** Who a session state is: changes when someone signs in or out, or switches workspace. */
+function sessionIdentity(s: AuthSessionState | undefined): string {
+  return [s?.user?.id ?? "", s?.user?.workspace.id ?? "", s?.admin?.id ?? ""].join("|");
+}
+
+/**
+ * The browser can put a page back from its back/forward cache without asking
+ * the server — e.g. pressing Back after signing out. Ask again who is signed
+ * in, and start the app afresh if it is no longer the same session.
+ * Call once, from the auth gate.
+ */
+export function useSessionRestoreCheck() {
+  const qc = useQueryClient();
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      const before = qc.getQueryData<AuthSessionState>(authKeys.session());
+      qc.fetchQuery({ queryKey: authKeys.session(), queryFn: authApi.session, staleTime: 0 })
+        .then((now) => {
+          if (sessionIdentity(before) !== sessionIdentity(now)) window.location.reload();
+        })
+        .catch(() => window.location.reload());
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, [qc]);
+}
+
+/**
+ * Start the app afresh at `to`: a full page load, so nothing cached from the
+ * previous session survives. Replaces the history entry, so Back does not
+ * return to a page of the session that just ended.
+ */
+export function reloadAt(to: string) {
+  window.location.replace(to);
+}
+
+/** How long sign-out waits for the server before leaving anyway. */
+const SIGN_OUT_WAIT_MS = 5_000;
+
+/**
+ * Sign out, then reload at `to`. The server ends the session; if it is slow
+ * to answer, the page does not wait on it past a few seconds.
+ */
+export async function signOutAndReload(request: () => Promise<unknown>, to: string) {
+  try {
+    await Promise.race([
+      request(),
+      new Promise((resolve) => setTimeout(resolve, SIGN_OUT_WAIT_MS)),
+    ]);
+  } catch {
+    // Leave anyway: the cookie is httpOnly, so the server decides who is signed in.
+  }
+  reloadAt(to);
+}
+
 export function useCurrentUser(): SessionUser | null {
   const { data } = useAuthSession();
   return data?.user ?? null;

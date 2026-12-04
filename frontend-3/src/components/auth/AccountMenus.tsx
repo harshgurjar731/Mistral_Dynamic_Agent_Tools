@@ -20,7 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { initials, useCurrentUser } from "@/lib/auth";
+import { initials, signOutAndReload, useCurrentUser } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 /** Everything cached belongs to the old workspace, so start the app afresh. */
@@ -115,8 +115,7 @@ export function UserMenu({
 }) {
   const user = useCurrentUser();
   const logout = useMutation({
-    mutationFn: authApi.logout,
-    onSettled: () => window.location.assign("/"),
+    mutationFn: () => signOutAndReload(authApi.logout, "/"),
   });
   if (!user) return null;
   const header = variant === "header";
