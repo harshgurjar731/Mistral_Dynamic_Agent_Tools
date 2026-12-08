@@ -13,6 +13,13 @@ jsonschema>=4.20
 # Remote servers: SSH/SFTP deployment of workflow packages to VMs.
 paramiko
 sqlalchemy
+# Database connections (app/db_connections/engines.py): one driver per engine
+# in ENGINES, so every provider works on the VM. SQLite ships with Python.
+# PyMySQL uses `cryptography` (installed with paramiko) for MySQL 8's
+# caching_sha2_password sign-in.
+psycopg2-binary   # PostgreSQL
+pymysql           # MySQL and MariaDB
+pymssql           # Microsoft SQL Server (wheels bundle FreeTDS)
 watchfiles
 # mistralai-workflows[mistralai] — install separately if Temporal worker support is needed
 # pip install mistralai-workflows  (without extras, or resolve conflict manually)
