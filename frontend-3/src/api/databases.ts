@@ -5,7 +5,7 @@
  * A password goes in once (on create, or when changed) and is stored with the
  * full connection URL in the vault (`<NAME>_URL`); nothing here ever returns it.
  */
-import { del, get, patch, post } from "./client";
+import { del, get, patch, post, postForm } from "./client";
 
 export type DatabaseEngine = "postgresql" | "mysql" | "mariadb" | "mssql" | "sqlite";
 export type DatabaseAccess = "read_only" | "read_write";
@@ -136,6 +136,68 @@ export interface DatabasePreview {
   truncated: boolean;
 }
 
+export interface SqlRunOptions {
+  /** Run everything, then undo it: nothing is kept. */
+  dry_run?: boolean;
+  /** Needed for DROP, TRUNCATE, and DELETE/UPDATE without WHERE. */
+  confirm_destructive?: boolean;
+  /** One transaction: a failure undoes the whole run (default true). */
+  atomic?: boolean;
+  /** Rows kept per SELECT result (1–1000, default 200). */
+  max_rows?: number;
+}
+
+export interface SqlStatementResult {
+  index: number;
+  source: string;
+  line: number;
+  kind: "read" | "write" | "ddl" | "copy" | "procedural";
+  sql: string;
+  duration_ms?: number;
+  rows_affected?: number;
+  columns?: string[];
+  rows?: Record<string, unknown>[];
+  row_count?: number;
+  truncated?: boolean;
+  error?: string;
+}
+
+export interface SqlDestructiveStatement {
+  source: string;
+  line: number;
+  sql: string;
+}
+
+export interface SqlRunResult {
+  ok: boolean;
+  connection: string;
+  sources: string[];
+  statements_total: number;
+  /** psql commands and (in one-transaction mode) the script's own BEGIN/COMMIT. */
+  skipped: { source: string; line: number; text: string; why: string }[];
+  skipped_count: number;
+  /** Set when DROP/TRUNCATE/unbounded DELETE must be confirmed first; nothing ran. */
+  needs_confirmation?: boolean;
+  destructive?: SqlDestructiveStatement[];
+  destructive_count?: number;
+  engine?: string;
+  atomic?: boolean;
+  dry_run?: boolean;
+  read_only?: boolean;
+  committed?: boolean;
+  statements_kept?: number;
+  statements_run?: number;
+  rows_affected?: number;
+  duration_ms?: number;
+  statements?: SqlStatementResult[];
+  statements_truncated?: boolean;
+  result_sets?: number;
+  /** The statement that failed, with the database's message. */
+  error?: SqlStatementResult;
+  schema_refreshed?: boolean;
+  table_count?: number;
+}
+
 export const databasesApi = {
   overview: () => get<DatabasesOverview>("/api/databases"),
   test: (form: DatabaseForm) => post<DatabaseTestResult>("/api/databases/test", form),
@@ -148,6 +210,16 @@ export const databasesApi = {
     post<DatabaseConnection>(`/api/databases/${encodeURIComponent(ref)}/test`),
   preview: (ref: string, sql: string, params: Record<string, unknown> = {}) =>
     post<DatabasePreview>(`/api/databases/${encodeURIComponent(ref)}/preview`, { sql, params }),
+  /** Run typed SQL (any number of statements) on the connection. */
+  runSql: (ref: string, sql: string, opts: SqlRunOptions = {}) =>
+    post<SqlRunResult>(`/api/databases/${encodeURIComponent(ref)}/sql`, { sql, ...opts }),
+  /** Run uploaded .sql files, in the order given, as one script. */
+  runSqlFiles: (ref: string, files: File[], opts: SqlRunOptions = {}) => {
+    const form = new FormData();
+    for (const f of files) form.append("files", f, f.name);
+    for (const [k, v] of Object.entries(opts)) if (v !== undefined) form.append(k, String(v));
+    return postForm<SqlRunResult>(`/api/databases/${encodeURIComponent(ref)}/sql/files`, form);
+  },
   queries: (connection?: string) =>
     get<{ queries: DatabaseQueryActivity[] }>(
       "/api/databases/queries",

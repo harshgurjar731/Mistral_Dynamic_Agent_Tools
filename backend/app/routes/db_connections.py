@@ -10,12 +10,16 @@ Database connection routes — the Databases page, and the build dialog's
     DELETE /databases/{ref}                 remove it and its vault entry          (admin)
     POST   /databases/{ref}/test            test again, refresh the schema
     POST   /databases/{ref}/preview         run one read-only SELECT (≤ 50 rows)
+    POST   /databases/{ref}/sql             run typed SQL: a whole script          (execute)
+    POST   /databases/{ref}/sql/files       run uploaded .sql files, in order      (execute)
     GET    /databases/queries               saved query activities (``?connection=``)
     PATCH  /databases/queries/{name}        edit a query activity's SQL           (admin)
     DELETE /databases/queries/{name}        remove one                            (admin)
 
 "(admin)" routes need ``X-Vault-Token`` when ``VAULT_ADMIN_TOKEN`` is set, as
-vault writes do: they write the vault.
+vault writes do: they write the vault. "(execute)" routes need the
+``databases.execute`` permission (app/auth/permissions.py); what they may change
+is still bounded by the connection's access (app/db_connections/console.py).
 """
 
 from __future__ import annotations
@@ -23,10 +27,10 @@ from __future__ import annotations
 import asyncio
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
-from app.db_connections import engines, queries, store
+from app.db_connections import console, engines, queries, scripts, store
 from app.vault import guard
 from app.vault import store as vault
 
@@ -87,6 +91,17 @@ class ConnectionPatch(BaseModel):
 class Preview(BaseModel):
     sql: str = Field(..., min_length=1, max_length=20000)
     params: dict = Field(default_factory=dict)
+
+
+class SqlRun(BaseModel):
+    sql: str = Field(..., min_length=1, max_length=console.MAX_SQL_CHARS)
+    #: Run everything, then roll it all back.
+    dry_run: bool = False
+    #: Needed when the script drops or empties tables.
+    confirm_destructive: bool = False
+    #: One transaction (undone at the first error). Off: each statement is kept as it runs.
+    atomic: bool = True
+    max_rows: int = Field(default=scripts.DEFAULT_RESULT_ROWS, ge=1, le=scripts.HARD_RESULT_ROWS)
 
 
 class QueryPatch(BaseModel):
@@ -166,3 +181,36 @@ def _preview(ref: str, sql: str, params: dict) -> dict:
 @router.post("/{ref}/preview")
 async def preview(ref: str, body: Preview):
     return await _call(_preview, ref, body.sql, body.params)
+
+
+@router.post("/{ref}/sql")
+async def run_sql(ref: str, body: SqlRun):
+    return await _call(console.run, ref, [("console", body.sql)], dry_run=body.dry_run,
+                       confirm_destructive=body.confirm_destructive, atomic=body.atomic,
+                       max_rows=body.max_rows)
+
+
+@router.post("/{ref}/sql/files")
+async def run_sql_files(ref: str, files: list[UploadFile] = File(...),
+                        dry_run: bool = Form(False), confirm_destructive: bool = Form(False),
+                        atomic: bool = Form(True),
+                        max_rows: int = Form(scripts.DEFAULT_RESULT_ROWS)):
+    """Uploaded files run in the order sent, as one run (one transaction by default)."""
+    sources: list[tuple[str, str]] = []
+    size = 0
+    for f in files:
+        data = await f.read()
+        size += len(data)
+        if size > console.MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=(
+                f"The files come to more than {console.MAX_UPLOAD_BYTES // (1024 * 1024)} MB; "
+                "upload them in several runs."))
+        try:
+            sources.append((f.filename or "upload.sql", console.decode_upload(f.filename or "", data)))
+        except store.DatabaseConnectionError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+    if not sources:
+        raise HTTPException(status_code=422, detail="Choose at least one .sql file.")
+    max_rows = max(1, min(int(max_rows), scripts.HARD_RESULT_ROWS))
+    return await _call(console.run, ref, sources, dry_run=dry_run,
+                       confirm_destructive=confirm_destructive, atomic=atomic, max_rows=max_rows)

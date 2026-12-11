@@ -56,6 +56,10 @@ PERMISSIONS: list[Permission] = [
                "See connectors, MCP servers and their tools."),
     Permission("connectors.manage", "Integrations", "Manage connectors and MCP servers",
                "Register, configure, authorize and call connectors and MCP servers."),
+    Permission("databases.execute", "Integrations", "Run SQL on connected databases",
+               "Run typed SQL and uploaded .sql files on a database connection from the "
+               "Databases page: create tables, load data. A read-only connection still runs "
+               "SELECTs only."),
     Permission("remote_servers.view", "Integrations", "View remote servers",
                "See remote servers, provider accounts and deployments."),
     Permission("remote_servers.manage", "Integrations", "Manage remote servers",
@@ -123,7 +127,7 @@ SYSTEM_ROLES: list[SystemRole] = [
         frozenset(_VIEW | {
             "orchestrator.use", "chat.use", "agents.manage", "tools.manage",
             "workflows.run", "workflows.manage", "connectors.manage",
-            "knowledge.manage", "vault.manage",
+            "knowledge.manage", "vault.manage", "databases.execute",
         }),
     ),
     SystemRole(
@@ -296,6 +300,9 @@ RULES: list[Rule] = [
     _r("GET", r"/databases(/.*)?", "perm", "vault.view", "vault.manage", "workflows.manage",
        "tools.manage", "connectors.view"),
     _r("POST", r"/databases/test", "perm", "vault.manage", "workflows.manage", "tools.manage"),
+    # Running SQL scripts and uploaded .sql files: its own permission, because it
+    # changes the database itself, not the vault. The connection's access still applies.
+    _r("POST", r"/databases/[^/]+/sql(/files)?", "perm", "databases.execute", admin_ok=True),
     _r(WRITE, r"/databases(/.*)?", "perm", "vault.manage"),
 
     # Vault. The master key is the platform's, not a workspace's.

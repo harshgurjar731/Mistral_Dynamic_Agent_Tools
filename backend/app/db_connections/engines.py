@@ -163,22 +163,22 @@ def engine_of(url: str) -> str:
     return {"postgres": "postgresql"}.get(scheme, scheme)
 
 
-def _connect_args(url: str) -> dict:
+def _connect_args(url: str, statement_timeout: Optional[int] = None) -> dict:
     engine = engine_of(url)
+    limit = int(statement_timeout or STATEMENT_TIMEOUT_SECONDS)
     if engine == "sqlite":
         return {"check_same_thread": False, "timeout": CONNECT_TIMEOUT_SECONDS}
     if engine == "postgresql":
         return {"connect_timeout": CONNECT_TIMEOUT_SECONDS,
-                "options": f"-c statement_timeout={STATEMENT_TIMEOUT_SECONDS * 1000}"}
+                "options": f"-c statement_timeout={limit * 1000}"}
     if engine in ("mysql", "mariadb"):
         args: dict[str, Any] = {"connect_timeout": CONNECT_TIMEOUT_SECONDS,
-                                "read_timeout": STATEMENT_TIMEOUT_SECONDS,
-                                "write_timeout": STATEMENT_TIMEOUT_SECONDS}
+                                "read_timeout": limit, "write_timeout": limit}
         if "ssl=true" in url:
             args["ssl"] = {"check_hostname": False}
         return args
     if engine == "mssql":
-        return {"login_timeout": CONNECT_TIMEOUT_SECONDS, "timeout": STATEMENT_TIMEOUT_SECONDS}
+        return {"login_timeout": CONNECT_TIMEOUT_SECONDS, "timeout": limit}
     return {}
 
 
@@ -187,7 +187,9 @@ def _strip_flags(url: str) -> str:
     return re.sub(r"([?&])ssl=true(&|$)", lambda m: m.group(1) if m.group(2) else "", url).rstrip("?&")
 
 
-def _engine(url: str):
+def _engine(url: str, *, statement_timeout: Optional[int] = None):
+    """A throwaway engine for one operation. ``statement_timeout`` (seconds) lifts
+    the per-statement limit, for SQL scripts run from the Databases page."""
     engine = engine_of(url)
     spec = ENGINES.get(engine)
     if not spec:
@@ -198,7 +200,8 @@ def _engine(url: str):
     from sqlalchemy import create_engine
     from sqlalchemy.pool import NullPool
 
-    return create_engine(_strip_flags(url), connect_args=_connect_args(url), poolclass=NullPool,
+    return create_engine(_strip_flags(url), connect_args=_connect_args(url, statement_timeout),
+                         poolclass=NullPool,
                          pool_pre_ping=False)
 
 

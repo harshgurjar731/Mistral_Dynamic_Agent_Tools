@@ -3,8 +3,10 @@
  * and workflows built for them.
  *
  * Each connection shows its status, tables and columns, the query activities
- * workflow steps run on it (their SQL can be edited), and a read-only preview
- * box. Connecting one here is the same form a build opens when it needs one.
+ * workflow steps run on it (their SQL can be edited), a read-only preview
+ * box, and a SQL console that runs typed SQL or uploaded .sql files (schema
+ * scripts, seed data) for those allowed to. Connecting one here is the same
+ * form a build opens when it needs one.
  */
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -26,6 +28,7 @@ import {
 import { databasesApi, errorMessage, QK } from "@/api";
 import type { DatabaseConnection, DatabasePreview, DatabaseQueryActivity } from "@/api/databases";
 import { DatabaseConnectionDialog } from "@/components/databases/DatabaseConnectionDialog";
+import { SqlConsole } from "@/components/databases/SqlConsole";
 import { GlassPanel } from "@/components/glass/GlassPanel";
 import { FeatureDescription, FeatureTitle } from "@/components/layout/FeatureText";
 import { Button } from "@/components/ui/button";
@@ -169,6 +172,7 @@ function ConnectionDetail({
   onDeleted: () => void;
 }) {
   const qc = useQueryClient();
+  const canRunSql = useCanCall("POST", `/api/databases/${encodeURIComponent(name)}/sql`);
   const detail = useQuery({ queryKey: QK.database(name), queryFn: () => databasesApi.get(name) });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: QK.database(name) });
@@ -311,6 +315,14 @@ function ConnectionDetail({
         </GlassPanel>
         <PreviewPanel name={c.name} />
       </div>
+
+      {canRunSql ? (
+        <SqlConsole
+          name={c.name}
+          readOnly={c.access !== "read_write"}
+          engineLabel={c.engine_label}
+        />
+      ) : null}
 
       <GlassPanel inset>
         <p className="eyebrow mb-2">Query activities ({c.queries?.length ?? 0})</p>
