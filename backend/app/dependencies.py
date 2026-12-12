@@ -80,6 +80,38 @@ class MistralKeyAuth(httpx.Auth):
         yield request
 
 
+#: The header the Tool Service reads the caller's workspace key from
+#: (tool-service/app/workspace_key.py).
+TOOL_SERVICE_KEY_HEADER = "X-Mistral-Api-Key"
+
+
+def tool_service_key_headers() -> dict[str, str]:
+    """Headers for a Tool Service call that may reach Mistral on the caller's behalf.
+
+    Inside a workspace (a user's request, a run it started, a per-workspace
+    worker) the Tool Service is handed that workspace's key, so the tools it
+    builds and the model answers it gives are billed to the caller's Mistral
+    workspace. Outside one (admin console, boot tasks) nothing is sent, and
+    the Tool Service uses its own platform key.
+    """
+    from app.auth.context import current_workspace_id
+
+    if not current_workspace_id():
+        return {}
+    return {TOOL_SERVICE_KEY_HEADER: current_mistral_api_key()}
+
+
+class ToolServiceKeyAuth(httpx.Auth):
+    """httpx auth that adds :func:`tool_service_key_headers` to every request.
+
+    Evaluated per request, so one module-level client serves every workspace.
+    """
+
+    def auth_flow(self, request):
+        request.headers.update(tool_service_key_headers())
+        yield request
+
+
 def forget_workspace_client(workspace_id: str) -> None:
     with _lock:
         _workspace_clients.pop(workspace_id, None)

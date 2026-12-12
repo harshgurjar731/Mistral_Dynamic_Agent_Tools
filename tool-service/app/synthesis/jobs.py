@@ -44,6 +44,11 @@ class _Job:
     result: Optional[dict] = None
     done: threading.Event = field(default_factory=threading.Event)
     created: float = field(default_factory=time.time)
+    #: The submitting workspace's Mistral key (None: this service's own).
+    #: Memory only — never persisted, never returned.
+    api_key: Optional[str] = field(default=None, repr=False)
+    #: What identical in-flight requests are matched on: spec and workspace.
+    flight: str = ""
 
 
 class JobManager:
@@ -83,20 +88,30 @@ class JobManager:
     # ── submission ──────────────────────────────────────────────────────
 
     def submit(self, spec: SynthesisSpec) -> tuple[str, bool]:
-        """Queue ``spec``. Returns ``(job_id, joined_existing)``."""
+        """Queue ``spec``. Returns ``(job_id, joined_existing)``.
+
+        Runs with the caller's Mistral key (``app.workspace_key``), captured
+        here because the job outlives the request. Identical specs from two
+        workspaces do not share a job: each is billed to its own workspace.
+        """
+        from app.workspace_key import fingerprint, request_key
+
         spec_hash = spec.content_hash()
+        api_key = request_key()
+        flight = f"{spec_hash}:{fingerprint(api_key)}"
         with self._lock:
             # Finished jobs stay readable from the database; memory keeps an hour.
             cutoff = time.time() - 3600
             for old in [j for j in self._jobs.values() if j.done.is_set() and j.created < cutoff]:
                 del self._jobs[old.id]
-            existing = self._in_flight.get(spec_hash)
+            existing = self._in_flight.get(flight)
             if existing and existing in self._jobs and not self._jobs[existing].done.is_set():
                 return existing, True
 
-            job = _Job(id=uuid.uuid4().hex, spec_hash=spec_hash, name=spec.name, purpose=spec.purpose)
+            job = _Job(id=uuid.uuid4().hex, spec_hash=spec_hash, name=spec.name, purpose=spec.purpose,
+                       api_key=api_key, flight=flight)
             self._jobs[job.id] = job
-            self._in_flight[spec_hash] = job.id
+            self._in_flight[flight] = job.id
 
         db = self._session_factory()
         try:
@@ -111,11 +126,14 @@ class JobManager:
         return job.id, False
 
     def _run(self, job: _Job, spec: SynthesisSpec) -> None:
+        from app.workspace_key import use_api_key
+
         self._set_status(job, "running")
         try:
-            result = self._runner(spec, self._session_factory,
-                                  emit=lambda stage, msg, data: self._emit(job, stage, msg, data),
-                                  job_id=job.id)
+            with use_api_key(job.api_key):
+                result = self._runner(spec, self._session_factory,
+                                      emit=lambda stage, msg, data: self._emit(job, stage, msg, data),
+                                      job_id=job.id)
         except Exception as e:  # noqa: BLE001 — run_synthesis already guards; belt and braces
             logger.exception("job %s crashed", job.id)
             result = {"status": "failed", "tool_name": spec.name, "message": f"job crashed: {e}",
@@ -125,8 +143,8 @@ class JobManager:
         self._emit(job, "done", result.get("message", ""), {"status": result.get("status")})
         self._set_status(job, result.get("status", "failed"), result)
         with self._lock:
-            if self._in_flight.get(job.spec_hash) == job.id:
-                del self._in_flight[job.spec_hash]
+            if self._in_flight.get(job.flight) == job.id:
+                del self._in_flight[job.flight]
         job.done.set()
 
     # ── state ───────────────────────────────────────────────────────────

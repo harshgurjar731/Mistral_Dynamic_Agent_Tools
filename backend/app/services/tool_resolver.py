@@ -47,7 +47,7 @@ class ToolResolver:
 
     def __init__(self, base_url: str = None):
         self.base_url = base_url or settings.TOOL_SERVICE_URL
-        self._client = httpx.AsyncClient(base_url=self.base_url, timeout=180.0)
+        self._client = self._new_client(self.base_url)
         #: Tool name → the secret names it declares, learned from the Tool Service.
         self._secret_names: dict[str, list[str]] = {}
 
@@ -55,7 +55,16 @@ class ToolResolver:
         """Point at a new Tool Service URL (saved on the Settings page)."""
         if base_url and base_url != self.base_url:
             self.base_url = base_url
-            self._client = httpx.AsyncClient(base_url=base_url, timeout=180.0)
+            self._client = self._new_client(base_url)
+
+    @staticmethod
+    def _new_client(base_url: str) -> httpx.AsyncClient:
+        """Every request carries the caller's workspace key, so model calls the
+        Tool Service makes for it (synthesis, fallbacks, connector registration)
+        land in the caller's Mistral workspace, not the platform's."""
+        from app.dependencies import ToolServiceKeyAuth
+
+        return httpx.AsyncClient(base_url=base_url, timeout=180.0, auth=ToolServiceKeyAuth())
 
     async def _send(self, method: str, url: str, *, wait: float | None = None,
                     read_only: bool = False, **kwargs) -> httpx.Response:

@@ -24,6 +24,7 @@ import time
 from typing import Any, Optional
 
 import concurrent.futures
+import contextvars
 
 from app import metrics
 from app.config import settings
@@ -124,7 +125,10 @@ def _client(timeout_ms: int):
     # the SDK importable just to load.
     from mistralai.client import Mistral
 
-    return Mistral(api_key=settings.MISTRAL_API_KEY, timeout_ms=timeout_ms)
+    from app.workspace_key import current_api_key
+
+    # The caller's workspace key when the backend sent one (app/workspace_key.py).
+    return Mistral(api_key=current_api_key(), timeout_ms=timeout_ms)
 
 
 def _call(route: ModelRoute, model: str, messages: list[dict], *,
@@ -220,13 +224,15 @@ def complete(role: str, messages: list[dict], *, json_mode: bool = False) -> tup
         # Race: the first model gets a head start; if it has not answered by then,
         # the second is asked too and the first good answer is used.
         started = time.monotonic()
-        future = _POOL.submit(ask, first)
+        # Each pool thread gets its own copy of the caller's context, so the
+        # hedged call uses the caller's workspace key too.
+        future = _POOL.submit(contextvars.copy_context().run, ask, first)
         try:
             return done(first, *future.result(timeout=hedge))
         except concurrent.futures.TimeoutError:
             logger.warning("%s: %s has not answered after %.0fs — also asking %s",
                            role, first, hedge, second)
-            other = _POOL.submit(ask, second)
+            other = _POOL.submit(contextvars.copy_context().run, ask, second)
             pending = {future: first, other: second}
             while pending:
                 finished, _ = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)

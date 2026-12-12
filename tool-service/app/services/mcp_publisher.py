@@ -5,8 +5,6 @@ MCP Publisher — Deploys tool code to remote MCP servers and registers Mistral 
 import logging
 import httpx
 
-from app.config import settings
-
 logger = logging.getLogger(__name__)
 
 
@@ -43,13 +41,18 @@ async def ensure_connector_registered(server_url: str, server_name: str) -> str:
       POST /v1/connectors/{id}/organization/activate
     Returns the connector_id.
     """
-    if not settings.MISTRAL_API_KEY:
+    from app.workspace_key import current_api_key
+
+    # The caller's workspace key: a connector exists only in the Mistral
+    # workspace that registered it, so it must be the one whose agents use it.
+    api_key = current_api_key()
+    if not api_key:
         logger.warning("No MISTRAL_API_KEY — skipping connector registration")
         return ""
 
     from mistralai.client import Mistral
 
-    client = Mistral(api_key=settings.MISTRAL_API_KEY)
+    client = Mistral(api_key=api_key)
 
     # Check if connector already exists by listing
     try:

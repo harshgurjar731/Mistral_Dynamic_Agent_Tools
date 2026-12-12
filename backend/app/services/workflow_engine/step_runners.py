@@ -812,9 +812,11 @@ def _execute_tool_via_service(tool_name: str, arguments: dict) -> Any:
     """
     import httpx
     from app.config import settings
+    from app.dependencies import tool_service_key_headers
     url = f"{settings.TOOL_SERVICE_URL}/execute/{tool_name}"
     try:
-        resp = httpx.post(url, json={"arguments": arguments}, timeout=30.0)
+        resp = httpx.post(url, json={"arguments": arguments}, timeout=30.0,
+                          headers=tool_service_key_headers())
         if resp.status_code == 200:
             data = resp.json()
             return data.get("result", data)

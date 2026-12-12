@@ -68,6 +68,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# The calling workspace's Mistral key, for every model call made for it.
+from app.workspace_key import WorkspaceKeyMiddleware  # noqa: E402
+
+app.add_middleware(WorkspaceKeyMiddleware)
+
 # ── Routes ──────────────────────────────────────────────────────────────────
 
 app.include_router(synthesis.router)
