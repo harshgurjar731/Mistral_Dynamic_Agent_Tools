@@ -315,7 +315,7 @@ class Attempt:
     cases_passed: int = 0
     cases_total: int = 0
     model: str = ""
-    mode: str = "generate"  # generate | repair | fresh
+    mode: str = "generate"  # generate | repair | fresh | recheck | agent (5.6 session)
 
 
 @dataclass

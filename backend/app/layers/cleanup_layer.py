@@ -5,7 +5,8 @@ Runs as a post-processing step: it calls ``next(ctx)`` first (so downstream
 layers execute), then cleans up in a ``finally`` block.
 """
 
-import asyncio
+
+from app.services import mistral_async
 import logging
 
 from app.core.context import PipelineContext
@@ -35,10 +36,23 @@ class CleanupLayer(Layer):
         finally:
             if ctx.cleanup_agent and ctx.created_agent_id:
                 try:
-                    await asyncio.to_thread(
-                        ctx.client.beta.agents.delete, agent_id=ctx.created_agent_id
-                    )
+                    import asyncio
+
+                    from app.agents_runtime import definitions as agent_definitions, serving
+
+                    # Only a served agent exists on Mistral; a designed one
+                    # (agents_runtime.serving) is only its local definition.
+                    target = await asyncio.to_thread(serving.target, ctx.created_agent_id)
+                    if target is not None:
+                        await mistral_async.call(ctx.client.beta.agents.delete, agent_id=target)
                     logger.info("Cleaned up dynamic agent: %s", ctx.created_agent_id)
+                    try:  # and its local definition and local chats
+                        from app.services import local_conversations
+
+                        await asyncio.to_thread(agent_definitions.forget, ctx.created_agent_id)
+                        await asyncio.to_thread(local_conversations.forget_agent, ctx.created_agent_id)
+                    except Exception as e:
+                        logger.debug("No local definition dropped for %s: %s", ctx.created_agent_id, e)
                     # Update result to reflect that the agent was deleted
                     if ctx.result and "agent_id" in ctx.result:
                         ctx.result["agent_id"] = None

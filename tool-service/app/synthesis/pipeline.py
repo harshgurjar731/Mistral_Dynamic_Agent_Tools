@@ -5,6 +5,7 @@ The code-generation pipeline — G1 to G10, assembled.
     G2  IdentityLayer     reuse a version built from this exact spec
     G3  TestPlanLayer     decide what the code will be held to
     G4–G7 BuildLoopLayer  generate → verify → diagnose/repair (→ arbitrate)
+    G7b LiveSandboxLayer  advisory live run of an HTTP tool (SYNTHESIS_LIVE_SANDBOX)
     G8  ReviewGateLayer   auto-approve or hold for a person
     G9  RegisterLayer     atomic, versioned install
     G10 PublishLayer      the result
@@ -31,6 +32,7 @@ from app.synthesis.layers import (
     SynthesisContext,
     TestPlanLayer,
 )
+from app.synthesis.live_sandbox import LiveSandboxLayer
 from app.synthesis.profiles import get_profile
 from app.synthesis.spec import SynthesisSpec
 
@@ -41,6 +43,7 @@ code_pipeline = Pipeline([
     IdentityLayer(),
     TestPlanLayer(),
     BuildLoopLayer(),
+    LiveSandboxLayer(),
     ReviewGateLayer(),
     RegisterLayer(),
     PublishLayer(),

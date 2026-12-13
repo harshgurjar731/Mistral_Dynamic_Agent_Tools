@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, Search, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, KeyRound, Search, Sparkles } from "lucide-react";
 import type {
   CatalogIssue,
   CatalogModel,
@@ -298,5 +298,50 @@ export function RefreshReportCard({
         <p className="text-emerald">Every configured model is available and current.</p>
       )}
     </div>
+  );
+}
+
+const PROVIDER_NAME: Record<string, string> = {
+  mistral: "Mistral",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+};
+
+/**
+ * Which model providers agents can use in this workspace. Mistral always; OpenAI
+ * and Anthropic once the workspace's vault holds their key (allowed for the
+ * "agents" consumer). Their models then appear in every model list with a
+ * provider prefix, e.g. "openai:gpt-5", and run on the Agents SDK.
+ */
+export function ModelProvidersList({
+  providers,
+}: {
+  providers: { provider: string; secret: string | null; usable: boolean; reason: string }[];
+}) {
+  return (
+    <ul className="space-y-1.5">
+      {providers.map((p) => (
+        <li
+          key={p.provider}
+          className="flex items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-xs"
+        >
+          {p.usable ? (
+            <CheckCircle2 className="size-3.5 text-emerald" />
+          ) : (
+            <KeyRound className="size-3.5 text-muted-foreground" />
+          )}
+          <span className="font-medium text-foreground">
+            {PROVIDER_NAME[p.provider] ?? p.provider}
+          </span>
+          <span className="ml-auto text-[11px] text-muted-foreground">
+            {p.provider === "mistral"
+              ? "The workspace's Mistral key"
+              : p.usable
+                ? `Key ${p.secret} in the vault — models usable as "${p.provider}:<model>"`
+                : `Add ${p.secret} to the vault (Settings → Vault), allowed for "agents"`}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }

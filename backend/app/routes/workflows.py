@@ -13,11 +13,11 @@ import os
 import time
 from collections import Counter
 from typing import Optional
-import httpx
 from fastapi import APIRouter, HTTPException, BackgroundTasks, File, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.agents_runtime import providers
 from app.config import settings
 from app.dependencies import current_mistral_api_key
 from app.dependencies import get_mistral_client
@@ -32,7 +32,7 @@ from app.services.workflow_engine.engine import (
     save_workflow, get_workflow, list_workflows, execute_workflow,
 )
 from app.services.workflow_engine.validation import validate_workflow, format_errors
-from app.services import remote_workflows, workflow_planner
+from app.services import http_pool, remote_workflows, workflow_planner
 from app.services.mistral_workflows_compiler import (
     WorkflowCompileError,
     compile_workflow_to_python,
@@ -62,16 +62,18 @@ def _mistral_headers() -> dict:
 
 
 def _mistral_get(path: str, timeout: float = 8.0):
+    # One pooled client (app.services.http_pool): keep-alive instead of a new
+    # TLS handshake per call. The headers still carry the caller's key.
     try:
-        return httpx.get(f"https://api.mistral.ai{path}", headers=_mistral_headers(), timeout=timeout)
+        return http_pool.mistral_sync().get(path, headers=_mistral_headers(), timeout=timeout)
     except Exception:
         return None
 
 
 def _mistral_post(path: str, body: dict, timeout: float = 30.0):
     try:
-        return httpx.post(
-            f"https://api.mistral.ai{path}",
+        return http_pool.mistral_sync().post(
+            path,
             headers={**_mistral_headers(), "Content-Type": "application/json"},
             json=body,
             timeout=timeout,
@@ -90,7 +92,7 @@ def _mistral_put(path: str, body: dict | None = None, timeout: float = 30.0):
             kwargs["headers"]["Content-Type"] = "application/json"
             kwargs["json"] = body
             
-        return httpx.put(f"https://api.mistral.ai{path}", **kwargs)
+        return http_pool.mistral_sync().put(path, **kwargs)
     except Exception:
         return None
 
@@ -401,17 +403,105 @@ async def get_workflow_script(workflow_name: str):
     )
 
 
+def unserved_agents(workflow) -> list[dict]:
+    """The agents a workflow's steps use that are not served anywhere
+    (agents_runtime.serving): designed here, running from their definitions."""
+    from app.agents_runtime import definitions
+    from app.services.workflow_engine.models import StepType
+
+    out: dict[str, dict] = {}
+    try:
+        rows = definitions.list_definitions()
+    except Exception as e:  # noqa: BLE001 — no definitions: every agent is on Mistral
+        logger.debug("Agent definitions unavailable: %s", e)
+        return []
+    by_ref: dict[str, dict] = {}
+    for row in rows:
+        for ref in (row["agent_id"], row["local_id"], row.get("mistral_id"), *row.get("aliases", [])):
+            if ref:
+                by_ref[ref] = row
+        by_ref.setdefault(f"name:{(row.get('name') or '').strip().lower()}", row)
+    for step in workflow.steps:
+        if step.type != StepType.AGENT:
+            continue
+        ref = str((step.config or {}).get("agent_id") or "")
+        row = by_ref.get(ref) or by_ref.get(f"name:{ref.strip().lower()}")
+        if row is None or row["serve_mode"] or row["agent_id"] in out:
+            continue
+        out[row["agent_id"]] = {
+            "agent_id": row["agent_id"], "name": row["name"], "provider": row["provider"],
+            "model": row["model"], "runtime": row["runtime"], "steps": [],
+            "can_serve_on_mistral": (row.get("provider") or "mistral") == "mistral",
+        }
+    for step in workflow.steps:
+        ref = str((step.config or {}).get("agent_id") or "")
+        row = by_ref.get(ref) or by_ref.get(f"name:{ref.strip().lower()}")
+        if row is not None and row["agent_id"] in out:
+            out[row["agent_id"]]["steps"].append(step.id)
+    return list(out.values())
+
+
+class PublishRequest(BaseModel):
+    """What to do with agents that are not served (see ``unserved_agents``):
+    ``serve`` serves each where its runtime decides (Mistral for a Mistral agent,
+    the Agents SDK in the backend otherwise); ``local`` leaves them unserved and
+    the workflow worker runs them from their stored definitions."""
+    unserved_agents: Optional[str] = None
+
+
+@router.get("/workflows/{workflow_name}/publish/agents")
+async def publish_agents(workflow_name: str):
+    """Before publishing: the workflow's agents that are not served, and the question to ask."""
+    workflow = get_workflow(workflow_name)
+    if not workflow:
+        raise HTTPException(status_code=404, detail=f"Workflow '{workflow_name}' not found")
+    agents = await asyncio.to_thread(unserved_agents, workflow)
+    return {"unserved": agents, "question": _publish_question(agents) if agents else None}
+
+
+def _publish_question(agents: list[dict]) -> str:
+    names = ", ".join(a["name"] for a in agents)
+    return (f"{len(agents)} agent(s) in this workflow are not served: {names}. Serve them now "
+            f"(Mistral-model agents on Mistral, others on the Agents SDK), or keep them local — "
+            f"the workflow worker then runs them from their stored definitions?")
+
+
 @router.post("/workflows/{workflow_name}/publish")
-async def publish_workflow(workflow_name: str):
+async def publish_workflow(workflow_name: str, request: Optional[PublishRequest] = None):
     """Compile, deploy and register a saved workflow on Mistral.
 
     This is the explicit promotion step: saving keeps edits local, publishing
     makes them live. On success the definition's ``published_hash`` is stamped
     so subsequent edits are detectable as unpublished.
+
+    A workflow whose agents are not all served is not published until the
+    caller says what to do with them (``unserved_agents``: ``serve`` or
+    ``local``); without that answer the reply is 409 with the agents listed.
     """
     workflow = get_workflow(workflow_name)
     if not workflow:
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_name}' not found")
+
+    decision = (request.unserved_agents if request else None) or None
+    pending_agents = await asyncio.to_thread(unserved_agents, workflow)
+    if pending_agents and decision not in ("serve", "local"):
+        raise HTTPException(status_code=409, detail={
+            "code": "unserved_agents", "agents": pending_agents,
+            "message": _publish_question(pending_agents),
+            "choices": ["serve", "local"],
+        })
+    served_now: list[dict] = []
+    if pending_agents and decision == "serve":
+        from app.agents_runtime import serving
+
+        client = get_mistral_client()
+        for agent in pending_agents:
+            try:
+                row = await serving.serve(client, agent["agent_id"])
+                served_now.append({"agent_id": agent["agent_id"], "serve_mode": row["serve_mode"]})
+            except serving.ServingError as e:
+                raise HTTPException(status_code=getattr(e, "status_code", 400),
+                                    detail=f"Agent '{agent['name']}' could not be served: {e}")
 
     # Publishing is the gate that matters — a workflow rule set to "block"
     # must not reach a deployed worker, even if it was saved as a draft while
@@ -444,6 +534,18 @@ async def publish_workflow(workflow_name: str):
     published = get_workflow(workflow_name) or workflow
     pending = action == "pending_worker"
 
+    # Phase 7: a stored schedule goes live with the workflow.
+    schedule = None
+    if not pending:
+        from app.services import workflow_triggers
+
+        try:
+            if await asyncio.to_thread(workflow_triggers.get_schedule, workflow_name):
+                schedule = await asyncio.to_thread(workflow_triggers.apply_schedule,
+                                                   get_mistral_client(), workflow_name)
+        except Exception as e:  # noqa: BLE001 — publishing succeeded; the schedule is reported
+            logger.warning("Schedule of '%s' not applied: %s", workflow_name, e)
+
     logger.info(
         "Workflow '%s' published (action=%s, hash=%s)",
         workflow_name, action, (published.published_hash or "")[:12],
@@ -457,6 +559,9 @@ async def publish_workflow(workflow_name: str):
             else "Workflow published"
         ),
         "registration_pending": pending,
+        "agents_served": served_now,
+        "schedule": schedule,
+        "agents_local": [a["agent_id"] for a in pending_agents] if decision == "local" else [],
         "published_hash": published.published_hash,
         "has_unpublished_changes": False,
         "warnings": [i.model_dump() for i in result.issues if i.severity == "warning"],
@@ -632,7 +737,7 @@ async def get_builder_catalog():
         activities=sorted(activities, key=lambda t: t.name.lower()),
         connectors=sorted(connectors, key=lambda c: c.name.lower()),
         domains=sorted(domains, key=lambda d: d.label.lower()),
-        models=settings.agent_model_choices,
+        models=providers.usable_choices(settings.agent_model_choices),
         tiers=["foundation", "domain", "use_case"],
     )
 
@@ -761,6 +866,14 @@ async def delete_workflow_endpoint(workflow_name: str):
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_name}' not found")
 
     delete_workflow(workflow_name)
+    # Its schedule (on Mistral too) and webhooks go with it.
+    try:
+        from app.services import workflow_triggers
+
+        await asyncio.to_thread(workflow_triggers.remove_schedule, get_mistral_client(), workflow_name)
+        await asyncio.to_thread(workflow_triggers.forget_workflow, workflow_name)
+    except Exception as e:  # noqa: BLE001 — never blocks the delete
+        logger.warning("Triggers of '%s' not removed: %s", workflow_name, e)
     # Its revision history goes with it, so a workflow planned again under
     # the same name starts clean.
     from app.workflow_revisions import store as revision_store
@@ -916,25 +1029,21 @@ async def mistral_execute(workflow_name: str, inputs: dict, deployment: str,
     """
     body: dict = {
         "input": {"variables": inputs},
-        # Send all known field-name variants for worker task-queue routing.
-        # The Mistral API field name has changed across versions; sending
-        # all three is safe (unknown fields are silently ignored server-side).
-        "worker_deployment": deployment,   # current API field name
-        "worker_identifier": deployment,   # older API field name
-        "deployment_name":   deployment,   # alias in some versions
+        # The documented routing field (it replaced task_queue). Without it
+        # Mistral picks the only active deployment and refuses when several
+        # are active, which is the case with one deployment per workspace.
+        "deployment_name": deployment,
     }
     if execution_id:
         body["execution_id"] = execution_id
 
     logger.info("Executing '%s' on Mistral server — worker_deployment='%s'", workflow_name, deployment)
     dispatched_at = time.time_ns()
-    resp = await asyncio.to_thread(
-        lambda: httpx.post(
-            f"https://api.mistral.ai/v1/workflows/{workflow_name}/execute",
-            headers={**_mistral_headers(), "Content-Type": "application/json"},
-            json=body,
-            timeout=30.0,
-        )
+    resp = await http_pool.mistral_async().post(
+        f"/v1/workflows/{workflow_name}/execute",
+        headers={**_mistral_headers(), "Content-Type": "application/json"},
+        json=body,
+        timeout=30.0,
     )
     logger.info("Mistral execute response: status=%d body=%.300s", resp.status_code, resp.text)
     if resp.status_code not in (200, 201):
@@ -981,8 +1090,7 @@ async def execute_workflow_endpoint(workflow_name: str, request: ExecuteWorkflow
 
     Strategy:
       1. If is_deployed → call Mistral server (POST /v1/workflows/{name}/execute)
-         with worker_identifier so Temporal routes the task to our worker's
-         task queue (WORKER_DEPLOYMENT = 'default').
+         with deployment_name, so the run goes to this workspace's worker.
       2. On server failure or if not deployed → fall back to local DAG engine.
     """
     workflow = get_workflow(workflow_name)
@@ -997,16 +1105,16 @@ async def execute_workflow_endpoint(workflow_name: str, request: ExecuteWorkflow
         await _require_prerequisites(workflow)
 
     # ── Always try Mistral server first via direct HTTP ──────────────────
-    # We use httpx directly so we can pass worker routing fields that the
-    # SDK wrapper does not expose. We send all known field-name variants
-    # for the worker routing hint — the server ignores unknown fields.
+    # httpx directly, so the request carries deployment_name exactly as the
+    # API documents it (see mistral_execute).
     try:
         data = await mistral_execute(workflow_name, request.input or {}, worker_deployment(),
                                      request.execution_id)
         exec_id = data.get("execution_id", data.get("id", ""))
-        status_raw = str(data.get("status", "RUNNING")).upper()
-
+        from app.services.workflow_engine.executions import normalise_status
         from app.services.workflow_engine.models import WorkflowStatus
+
+        status_raw = normalise_status(data.get("status") or "RUNNING")
         try:
             status = WorkflowStatus(status_raw)
         except ValueError:
@@ -1156,21 +1264,13 @@ def _find_remote_workflow(workflow_name: str) -> dict | None:
 
 
 def _sync_remote_metadata(remote_id: str, workflow: WorkflowDefinition) -> None:
-    """Push description to Mistral. Best effort — never fatal.
+    """Set the registered workflow's display name and description. Best effort — never fatal.
 
-    WorkflowUpdateRequest accepts only display_name, description and
-    available_in_chat_assistant; routing hints sent here would be ignored.
+    The compiled module carries only the name (SDK v4 dropped display name and
+    description from ``@workflow.define``), so this PUT is what labels it.
     """
-    if not workflow.description:
-        return
-
-    resp = _mistral_put(f"/v1/workflows/{remote_id}", {"description": workflow.description})
-    if resp is None or resp.status_code not in (200, 201, 204):
-        status = resp.status_code if resp else "no response"
-        detail = resp.text[:200] if resp else ""
-        logger.warning("Metadata sync for '%s' returned %s: %s", workflow.name, status, detail)
-    else:
-        logger.info("Synced metadata for workflow '%s'", workflow.name)
+    remote_workflows.sync_metadata(remote_id, workflow.name, workflow.description,
+                                   available_in_chat=workflow.available_in_chat)
 
 
 async def _await_worker_registration(workflow_name: str, timeout_s: float) -> dict | None:
@@ -1199,6 +1299,12 @@ async def register_workflow_on_mistral(workflow_name: str, wait_seconds: float |
     workflow = get_workflow(workflow_name)
     if not workflow:
         raise HTTPException(status_code=404, detail=f"Workflow '{workflow_name}' not found")
+
+    # Record the version of every agent the workflow uses (agent_versions):
+    # it travels in the compiled module, so a run can be held to it.
+    from app.services.workflow_engine import agent_versions
+
+    await asyncio.to_thread(agent_versions.pin, workflow)
 
     # ── Step 1: write compiled file for local worker hot-reload ──────────
     # A module that fails to compile is never written: the worker would fail

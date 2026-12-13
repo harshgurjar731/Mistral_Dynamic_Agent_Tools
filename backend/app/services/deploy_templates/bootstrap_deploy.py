@@ -8,7 +8,9 @@ In order:
   1. connectors — found by name; a custom one missing on the target is
      created; credentials from .env are stored; each is activated. One that
      still needs an OAuth sign-in prints its authorization link.
-  2. agents — created if missing, with their connectors attached by name.
+  2. agents — created if missing, with their connectors attached by name;
+     an agent the platform runs on the Agents SDK runtime (or with another
+     model provider) gets the same choice recorded here (agent_definitions).
   3. rules — the platform's rules and the agents' selections (seed/rules.json),
      re-keyed to the agents' ids here, so they are held to the same rules.
   4. knowledge — the agents' graph and domain knowledge (seed/knowledge.json),
@@ -159,13 +161,16 @@ def setup_connectors() -> dict[str, str]:
 def existing_agents() -> dict[str, str]:
     """name → id, for every agent already on this workspace."""
     found: dict[str, str] = {}
-    page = 0
-    while True:
-        batch = items(api("GET", "/v1/agents", "listing agents", params={"page": page, "page_size": 100}))
-        found.update({a["name"]: a["id"] for a in batch if a.get("name") and a.get("id")})
-        if len(batch) < 100:
-            return found
-        page += 1
+    token = None
+    # Cursor listing: the page-numbered GET /v1/agents is deprecated.
+    for _ in range(100):
+        params = {"page_size": 100, **({"page_token": token} if token else {})}
+        data = api("GET", "/v1/agents/pages", "listing agents", params=params)
+        found.update({a["name"]: a["id"] for a in items(data) if a.get("name") and a.get("id")})
+        token = data.get("next_page_token") if isinstance(data, dict) else None
+        if not token:
+            break
+    return found
 
 
 def provision_agents(connector_ids: dict[str, str]) -> dict[str, str]:
@@ -178,6 +183,13 @@ def provision_agents(connector_ids: dict[str, str]) -> dict[str, str]:
     mapping: dict[str, str] = {}
     for spec in agents:
         name = spec["name"]
+        if (spec.get("provider") or "mistral") != "mistral":
+            # Mistral hosts Mistral models only: an OpenAI or Anthropic agent is
+            # kept as a local definition and runs on the Agents SDK here.
+            local_id = design_external(spec)
+            if local_id:
+                mapping[spec["source_agent_id"]] = local_id
+            continue
         if name in existing:
             print(f"  [reuse]  agent '{name}' -> {existing[name]}")
             mapping[spec["source_agent_id"]] = existing[name]
@@ -201,6 +213,58 @@ def provision_agents(connector_ids: dict[str, str]) -> dict[str, str]:
         print(f"  [create] agent '{name}' -> {created.get('id')}")
         mapping[spec["source_agent_id"]] = created.get("id")
     return mapping
+
+
+def design_external(spec: dict) -> str | None:
+    """A local definition (agents_runtime.definitions) for an agent on another
+    provider's model; returns its local id, or None when it cannot be stored."""
+    try:
+        from app.agents_runtime import definitions
+        from app.db_setup import prepare_database
+
+        prepare_database(seed_rules=False)
+        _provider, _, model = str(spec.get("model") or "").partition(":")
+        row = definitions.create_design(
+            spec["name"], model=model or spec.get("model") or "", provider=spec.get("provider") or "openai",
+            runtime="sdk", origin="package", description=spec.get("description") or "",
+            spec={"instructions": spec.get("instructions") or "",
+                  "tools": list(spec.get("tool_defs") or [])})
+        print(f"  [local]  agent '{spec['name']}' -> {row['local_id']} "
+              f"({spec.get('provider')}, Agents SDK)")
+        return row["local_id"]
+    except Exception as e:  # noqa: BLE001
+        print(f"  WARNING: agent '{spec.get('name')}' could not be stored ({type(e).__name__}: {e}); "
+              "its steps will fail")
+        return None
+
+
+def record_runtimes(agent_ids: dict[str, str]) -> None:
+    """Record the runtime and provider of every agent that does not run Mistral-hosted.
+
+    Agents without a row run Mistral-hosted (beta_api), as on the platform,
+    so only the others need one. A failure here leaves the agent Mistral-hosted.
+    """
+    # Agents on another provider were stored by design_external already.
+    moved = [a for a in manifest.get("agents", [])
+             if (a.get("runtime") or "beta_api") != "beta_api" and (a.get("provider") or "mistral") == "mistral"]
+    if not moved:
+        return
+    try:
+        from app.agents_runtime import definitions
+        from app.db_setup import prepare_database
+
+        prepare_database(seed_rules=False)
+        for spec in moved:
+            agent_id = agent_ids.get(spec["source_agent_id"])
+            if not agent_id:
+                continue
+            definitions.record(agent_id, spec["name"], model=spec.get("model") or "", origin="package",
+                               runtime=spec.get("runtime") or "beta_api",
+                               provider=spec.get("provider") or "mistral")
+            print(f"  [runtime] agent '{spec['name']}' -> {spec.get('runtime')} ({spec.get('provider')})")
+    except Exception as e:  # noqa: BLE001 — the agents still run, Mistral-hosted
+        print(f"  WARNING: agent runtimes not recorded ({type(e).__name__}: {e}); "
+              "those agents run Mistral-hosted")
 
 
 # ── 3. Rules and knowledge ───────────────────────────────────────────────
@@ -246,6 +310,7 @@ def main() -> None:
     connector_ids = setup_connectors()
     print("Agents:")
     agent_ids = provision_agents(connector_ids)
+    record_runtimes(agent_ids)
     load_rules(agent_ids)
     load_knowledge(agent_ids)
     load_databases()

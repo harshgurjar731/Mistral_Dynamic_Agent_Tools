@@ -1,0 +1,8 @@
+# Mistral Agents SDK: the optional "sdk" agent runtime (app/agents_runtime/sdk.py).
+# Without it every agent runs on Mistral-hosted agents (the beta_api runtime)
+# whatever AGENT_RUNTIME_DEFAULT says. Installed by the backend image when
+# WITH_AGENTS_SDK=true, and by hand for local development.
+#
+# 1.x is a public preview (alpha). It needs Python 3.12+, the Workflows SDK v4
+# (requirements-workflows.txt) and temporalio>=1.37, which v4's <1.38 allows.
+mistralai-agents>=1.2.1,<2

@@ -78,6 +78,47 @@ DEFS: list[SettingDef] = [
                "correct the example (and report it) instead of failing the spec.",
                type="bool", impact=("Activity synthesis accuracy",),
                used_in=("app/synthesis/layers/build.py",)),
+    SettingDef("STRUCTURED_OUTPUTS", "ts_synthesis", "Schema-checked JSON answers",
+               "Ask the model for the test plan in a JSON schema built from the tool's own "
+               "inputs, so every generated case has the right shape. Off: plain JSON mode, "
+               "and cases that break the schema are dropped afterwards.",
+               type="bool", impact=_BUILD,
+               used_in=("app/llm/client.py — complete_json", "app/synthesis/layers/planning.py")),
+    SettingDef("PROMPT_REGISTRY_ALIAS", "ts_synthesis", "Prompts registry alias",
+               "Take the test-plan, reference-implementation and shared code-writing prompts "
+               "from Mistral's prompts registry, at this alias (for example production or "
+               "staging), so they can be changed and rolled back without a deploy. Empty: the "
+               "prompts built into the Tool Service. A prompt missing from the registry, or a "
+               "registry that cannot be reached, falls back to the built-in text.",
+               type="string", impact=_BUILD,
+               used_in=("app/prompt_registry.py", "app/synthesis/layers/planning.py",
+                        "app/synthesis/layers/build.py", "app/synthesis/prompts/common.py")),
+    SettingDef("SYNTHESIS_AGENT_LOOP", "ts_synthesis", "Agent build session",
+               "Build each tool as one agent session: the model gets verify and run_cases tools "
+               "and tests its own module before handing it in. The verifier stays the gate, and "
+               "the usual repair loop carries on from the session's code when it fails. "
+               "Experimental: compare synthesis.agent_loop.* metrics before leaving it on.",
+               type="bool", impact=_BUILD,
+               used_in=("app/synthesis/agent_loop.py", "app/synthesis/layers/build.py")),
+    SettingDef("SYNTHESIS_AGENT_LOOP_TURNS", "ts_synthesis", "Agent session turns",
+               "Model turns one agent build session may take (each may call verify or "
+               "run_cases) before it must hand in its module.",
+               type="int", minimum=2, maximum=30, unit="turns", impact=_BUILD,
+               used_in=("app/synthesis/agent_loop.py",)),
+    SettingDef("SYNTHESIS_LIVE_SANDBOX", "ts_synthesis", "Live run of HTTP tools",
+               "After an HTTP tool passes the network-blocked sandbox, run it once more in a "
+               "throw-away Docker container with the network on and its libraries installed, "
+               "and add the outcome to the build report. Advisory: it never fails a build and "
+               "gets no credentials. Empty: off; docker: on (needs Docker on the host).",
+               type="string", impact=_BUILD,
+               used_in=("app/synthesis/live_sandbox.py", "app/synthesis/pipeline.py")),
+    SettingDef("SYNTHESIS_LIVE_SANDBOX_IMAGE", "ts_synthesis", "Live run image",
+               "The container image the live run uses (it needs python and pip).",
+               type="string", impact=_BUILD, used_in=("app/synthesis/live_sandbox.py",)),
+    SettingDef("SYNTHESIS_LIVE_SANDBOX_TIMEOUT", "ts_synthesis", "Live run time limit",
+               "Seconds one live run may take, installing its libraries included.",
+               type="int", minimum=30, maximum=1800, unit="seconds", impact=_BUILD,
+               used_in=("app/synthesis/live_sandbox.py",)),
     SettingDef("AUTO_APPROVE_DYNAMIC_TOOLS", "ts_synthesis", "Auto-approve new tools",
                "Activate synthesised tools as soon as they pass verification. Off: each new tool "
                "waits for approval on the Tools page.", type="bool",
@@ -142,6 +183,15 @@ _ROUTE_JOBS = {
 #: shown on the backend's Settings page with the default, minimum and maximum.
 #: Every int and float setting must have one (tests/test_rebuild_directives.py).
 EFFECTS: dict[str, tuple[str, str]] = {
+    "SYNTHESIS_AGENT_LOOP_TURNS": (
+        "2 turns — one draft and one check; most sessions hand in untested code and the "
+        "classic repair loop does the work.",
+        "30 turns — the model may verify and rewrite for a long time (and tokens) before the "
+        "gate judges it."),
+    "SYNTHESIS_LIVE_SANDBOX_TIMEOUT": (
+        "30 seconds — installing third-party packages often does not finish; many live checks "
+        "report a timeout.",
+        "30 minutes — a hanging tool holds a build open that long (the check is advisory)."),
     "TOOL_MODEL_MAX_ATTEMPTS": (
         "One try per model call; a brief network error goes straight to the fallback model.",
         "Up to 10 tries per call — a model outage is waited out for a long time."),

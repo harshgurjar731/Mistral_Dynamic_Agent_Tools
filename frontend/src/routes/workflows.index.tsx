@@ -12,6 +12,7 @@ import { BulkActionBar, SelectableItem } from "@/components/shared/BulkSelection
 import { useBulkDelete, useBulkSelection } from "@/lib/bulkSelection";
 import { WorkflowHistoryPanel } from "@/components/workflows/HistoryPanel";
 import { DeployPackageModal } from "@/components/workflows/DeployPackageModal";
+import { usePublishWorkflow } from "@/components/workflows/PublishAgentsDialog";
 import { WorkflowClassificationModal } from "@/components/workflows/WorkflowClassificationModal";
 import { WorkflowExecutionModal } from "@/components/workflows/WorkflowExecutionModal";
 import { DomainFilterDropdown } from "@/components/ontology/DomainFilterDropdown";
@@ -97,14 +98,7 @@ function WorkflowsIndexPage() {
   const tree = useMemo(() => buildDomainTree(domainConcepts), [domainConcepts]);
   const matchSet = useMemo(() => expandedMatchSet(tree, selectedDomains), [tree, selectedDomains]);
 
-  const publish = useMutation({
-    mutationFn: (name: string) => workflowsApi.publish(name),
-    onSuccess: (res) => {
-      toast.success(String(res["message"] ?? "Workflow published"));
-      qc.invalidateQueries({ queryKey: QK.workflows() });
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
+  const publish = usePublishWorkflow();
 
   const archive = useMutation({
     mutationFn: (name: string) => workflowsApi.archive(name),
@@ -348,6 +342,8 @@ function WorkflowsIndexPage() {
         open={historyFor !== null}
         onOpenChange={(v) => !v && setHistoryFor(null)}
       />
+
+      {publish.dialog}
 
       {packageFor && (
         <DeployPackageModal

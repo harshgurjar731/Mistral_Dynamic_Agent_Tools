@@ -221,6 +221,9 @@ async def _purge_agents() -> dict[str, Any]:
     result = await _delete_each(
         [a["id"] for a in agents], lambda i: _mistral_delete(f"/v1/agents/{i}")
     )
+    from app.services import agent_listing
+
+    agent_listing.invalidate_all()
     with _engine().begin() as conn:
         if _existing(["rule_assignments"]):
             stmt = text(

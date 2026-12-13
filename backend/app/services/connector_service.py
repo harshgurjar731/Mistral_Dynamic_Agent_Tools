@@ -20,6 +20,8 @@ several ``client.beta.connectors.*`` signatures do not match the documented
 request bodies.
 """
 
+import json
+import re
 import logging
 from typing import Any, Literal
 
@@ -27,6 +29,7 @@ import httpx
 
 from app.config import settings
 from app.dependencies import MistralKeyAuth
+from app.services.http_pool import LoopLocalAsyncClient
 from app.exceptions import MistralAPIError
 
 logger = logging.getLogger(__name__)
@@ -37,7 +40,10 @@ Scope = Literal["organization", "workspace", "user"]
 # broadest to narrowest, which is also the order the platform resolves them in.
 SCOPES: tuple[Scope, ...] = ("organization", "workspace", "user")
 
-_http_client = httpx.AsyncClient(
+# Loop-local (app.services.http_pool): this module-level client is used from
+# the server's loop and from the worker's, and an httpx.AsyncClient's pooled
+# connections belong to the loop that opened them.
+_http_client = LoopLocalAsyncClient(
     base_url="https://api.mistral.ai",
     # The calling workspace's key, per request (app.dependencies).
     auth=MistralKeyAuth(),
@@ -237,6 +243,85 @@ async def create_connector(data: dict) -> dict:
     return connector
 
 
+class OpenAPIProblem(ValueError):
+    """The URL given for an HTTP connector does not serve an OpenAPI 3.x document."""
+
+
+async def fetch_openapi(url: str) -> dict:
+    """The OpenAPI 3.x document at ``url`` (JSON or YAML). Raises :class:`OpenAPIProblem`."""
+    import httpx
+
+    if not str(url or "").lower().startswith(("https://", "http://")):
+        raise OpenAPIProblem("Give the http(s) URL of the API's OpenAPI document.")
+    try:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+            response = await client.get(url)
+            response.raise_for_status()
+    except httpx.HTTPError as e:
+        raise OpenAPIProblem(f"Could not fetch {url}: {e}") from e
+    text = response.text
+    try:
+        document = json.loads(text)
+    except ValueError:
+        try:
+            import yaml
+
+            document = yaml.safe_load(text)
+        except Exception as e:  # noqa: BLE001 — neither JSON nor YAML
+            raise OpenAPIProblem(f"{url} is neither JSON nor YAML") from e
+    if not isinstance(document, dict):
+        raise OpenAPIProblem(f"{url} is not an OpenAPI document")
+    version = str(document.get("openapi") or "")
+    if not version.startswith("3."):
+        found = f"Swagger {document['swagger']}" if document.get("swagger") else (version or "no version")
+        raise OpenAPIProblem(f"HTTP connectors need OpenAPI 3.x; {url} is {found}")
+    if not document.get("paths"):
+        raise OpenAPIProblem(f"{url} describes no operations (no paths)")
+    return document
+
+
+def _connector_name(text: str) -> str:
+    """Mistral's rule: at most 64 characters, letters, digits, _ and -."""
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", text or "").strip("_")
+    return (name or "http_api")[:64]
+
+
+async def create_http_connector(data: dict) -> dict:
+    """5.10 — register an API that publishes an OpenAPI 3.x document as an HTTP
+    connector (``protocol: "http"``), so agents and connector steps call the API
+    from its document instead of from generated code.
+
+    ``data``: ``name``, ``openapi_url`` (checked: it must serve OpenAPI 3.x with
+    operations), optional ``description`` and ``headers`` (e.g. an API key
+    header; Mistral keeps secret values encrypted). Mistral private preview:
+    refused unless ``HTTP_CONNECTORS_ENABLED`` is on.
+    """
+    if not getattr(settings, "HTTP_CONNECTORS_ENABLED", False):
+        raise OpenAPIProblem("HTTP connectors are off (Settings → HTTP connectors).")
+    url = str(data.get("openapi_url") or "").strip()
+    document = await fetch_openapi(url)
+    info = document.get("info") or {}
+    body: dict[str, Any] = {
+        "protocol": "http",
+        "name": _connector_name(data.get("name") or info.get("title") or ""),
+        "description": (data.get("description") or info.get("description")
+                        or info.get("title") or "HTTP API")[:1000],
+        "server": url,
+    }
+    if info.get("title"):
+        body["title"] = str(info["title"])[:200]
+    if data.get("headers"):
+        body["headers"] = data["headers"]
+    payload = await _request("POST", "/v1/connectors", "create HTTP connector", json=body)
+    connector = _normalise(payload or {})
+    connector["operations"] = sum(len(v) for v in (document.get("paths") or {}).values()
+                                  if isinstance(v, dict))
+    logger.info("Created HTTP connector '%s' (id=%s) from %s", connector.get("name"),
+                connector.get("id"), url)
+    _annotate_connector(connector.get("id"), data.get("domains"))
+    return connector
+
+
 async def update_connector(connector_id: str, data: dict) -> dict:
     """Patch a custom connector. Directory connectors reject this upstream."""
     body = {
@@ -287,11 +372,33 @@ async def call_connector_tool(
     arguments: dict,
     credentials_name: str | None = None,
 ) -> dict:
-    """Invoke a connector tool directly, outside any agent or conversation.
+    """Invoke one connector tool outside any agent.
 
     This is what a workflow connector step uses on the local execution path, and
-    what the UI's "test tool" button calls.
+    what the UI's "test tool" button calls. ``settings.CONNECTOR_CALL_MODE``
+    picks the path: ``direct`` (Mistral's tool-call endpoint, deprecated by
+    Mistral) or ``conversation`` (:func:`_call_via_conversation`). A call that
+    names a credentials set stays on ``direct``: a conversation cannot choose
+    one, and silently using another account's credentials would be worse than
+    the deprecated endpoint.
     """
+    mode = str(getattr(settings, "CONNECTOR_CALL_MODE", "direct") or "direct").lower()
+    if mode == "conversation" and not credentials_name:
+        return await _call_via_conversation(connector_id, tool_name, arguments)
+    return await _call_direct(connector_id, tool_name, arguments, credentials_name)
+
+
+_DIRECT_WARNED = False
+
+
+async def _call_direct(connector_id: str, tool_name: str, arguments: dict,
+                       credentials_name: str | None) -> dict:
+    """``POST /v1/connectors/{id}/tools/{tool}/call``: deprecated by Mistral, still served."""
+    global _DIRECT_WARNED
+    if not _DIRECT_WARNED:
+        _DIRECT_WARNED = True
+        logger.warning("Connector tools are called through Mistral's deprecated tool-call endpoint; "
+                       "set CONNECTOR_CALL_MODE=conversation to use the supported path.")
     params = {"credentials_name": credentials_name} if credentials_name else None
     payload = await _request(
         "POST",
@@ -301,6 +408,69 @@ async def call_connector_tool(
         params=params,
     )
     return payload if isinstance(payload, dict) else {"content": payload}
+
+
+def _conversation_prompt(tool_name: str, arguments: dict) -> str:
+    return (
+        f"Call the tool `{tool_name}` exactly once, with exactly these arguments and nothing "
+        f"else changed:\n{json.dumps(arguments or {}, ensure_ascii=False)}\n"
+        "Then answer with the tool's result only, verbatim, with no commentary."
+    )
+
+
+async def _call_via_conversation(connector_id: str, tool_name: str, arguments: dict) -> dict:
+    """Run one connector tool through a conversation that Mistral executes.
+
+    The connector is attached with only ``tool_name`` enabled, the model is
+    told to pass the arguments unchanged, and the conversation is not stored.
+    The result is returned in the MCP shape the direct call returns
+    (``{"content": [{"type": "text", ...}]}``) so callers cannot tell the paths
+    apart; ``via`` and ``tool_execution`` say which path ran and what Mistral
+    reported about the call.
+    """
+    body = {
+        "model": getattr(settings, "CONNECTOR_CALL_MODEL", "") or "mistral-medium-latest",
+        "inputs": _conversation_prompt(tool_name, arguments),
+        "tools": [{
+            "type": "connector",
+            "connector_id": connector_id,
+            "tool_configuration": {"include": [tool_name]},
+        }],
+        "completion_args": {"temperature": 0, "tool_choice": "any"},
+        "store": False,
+    }
+    payload = await _request("POST", "/v1/conversations",
+                             f"call tool '{tool_name}' through a conversation", json=body)
+    outputs = (payload or {}).get("outputs") if isinstance(payload, dict) else None
+    return conversation_tool_result(outputs or [], tool_name)
+
+
+def conversation_tool_result(outputs: list, tool_name: str) -> dict:
+    """The tool's result out of a conversation's ``outputs`` entries.
+
+    Raises when the model never ran the tool: an answer it made up without
+    calling the tool must not pass for the tool's result.
+    """
+    executions = [o for o in outputs if isinstance(o, dict) and o.get("type") == "tool.execution"]
+    ran = [o for o in executions if str(o.get("name") or "").endswith(tool_name)] or executions
+    if not ran:
+        raise MistralAPIError(f"The model did not call connector tool '{tool_name}'")
+    texts: list[str] = []
+    for entry in outputs:
+        if not isinstance(entry, dict) or entry.get("type") != "message.output":
+            continue
+        content = entry.get("content")
+        if isinstance(content, str):
+            texts.append(content)
+        elif isinstance(content, list):
+            texts.extend(str(c.get("text", "")) for c in content
+                         if isinstance(c, dict) and c.get("type") == "text")
+    text = "\n".join(t for t in texts if t).strip()
+    return {
+        "content": [{"type": "text", "text": text}],
+        "via": "conversation",
+        "tool_execution": {k: ran[-1].get(k) for k in ("name", "arguments", "info") if k in ran[-1]},
+    }
 
 
 def flatten_tool_result(result: dict) -> Any:

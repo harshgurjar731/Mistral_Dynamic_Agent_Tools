@@ -47,6 +47,8 @@ def display_address(provider_id: str, config: dict) -> str:
     if provider.get("transport") == "ssh":
         port = config.get("port") or 22
         return f"ssh://{config.get('username') or ''}@{config.get('host') or ''}:{port}"
+    if provider.get("transport") == "mistral":
+        return f"https://github.com/{(config.get('github_repo') or '').strip()}"
     return (config.get("url") or "").strip()
 
 
@@ -160,6 +162,11 @@ def normalise(provider_id: str, purpose: str, config: dict, secrets: dict, *, st
 
     if provider.get("provisioned"):
         pass  # host and key are filled in by provisioning, after the first save
+    elif provider["transport"] == "mistral":
+        import re
+
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", clean.get("github_repo") or ""):
+            raise ValidationError("GitHub repository must be owner/name")
     elif provider["transport"] == "ssh":
         method = clean.get("auth_method") or "private_key"
         if method == "password" and not merged_secrets.get("password"):

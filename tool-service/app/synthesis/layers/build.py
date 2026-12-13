@@ -22,7 +22,7 @@ from __future__ import annotations
 import time
 from typing import Any, Optional
 
-from app import llm, metrics
+from app import llm, metrics, prompt_registry
 from app.config import settings
 from app.llm.client import strip_fences
 from app.synthesis.layers.base import Layer, NextFn, SynthesisContext
@@ -51,8 +51,28 @@ class BuildLoopLayer(Layer):
         last_signature = None
         budget = max(1, int(settings.TOOL_SYNTHESIS_MAX_ATTEMPTS))
         out_of_time = False
+        first_attempt = 1
 
-        for attempt in range(1, budget + 1):
+        if getattr(settings, "SYNTHESIS_AGENT_LOOP", False):
+            # 5.6: the model writes and tests the module itself; its answer is
+            # attempt 1, judged by the same gate. Failing that, the classic
+            # loop repairs from it.
+            seeded = self._agent_session(ctx, system["content"], task)
+            if seeded is not None:
+                verdict = seeded
+                if verdict.ok:
+                    metrics.observe("synthesis.attempts", 1)
+                    ctx.verdict = verdict
+                    return next(ctx)
+                first_attempt = 2
+                mode = "repair"
+                last_signature = verdict.signature()
+                messages = messages + [
+                    {"role": "assistant", "content": ctx.candidate.code},
+                    {"role": "user", "content": repair_prompt.repair_request(spec, verdict)},
+                ]
+
+        for attempt in range(first_attempt, budget + 1):
             # A first failure always gets its repair: one slow model call can use
             # the whole budget, and a build was failed after a single attempt
             # whose fix needed only one more pass.
@@ -161,6 +181,43 @@ class BuildLoopLayer(Layer):
 
     # ── helpers ─────────────────────────────────────────────────────────
 
+    def _agent_session(self, ctx: SynthesisContext, system: str, task: str) -> Optional[Verdict]:
+        """Run the agent session (app/synthesis/agent_loop.py) and verify what it
+        hands in. Returns that verdict, or None when the session gave no code
+        or could not run (the classic loop then starts from scratch)."""
+        from app.synthesis import agent_loop
+
+        spec, profile, plan = ctx.spec, ctx.profile, ctx.plan
+        ctx.emit("agent", "agent session: the model writes the module and runs the tests itself")
+        try:
+            result = agent_loop.run_session(
+                system=system, task=task,
+                verify=agent_loop.verify_tool(spec, profile, plan),
+                run_cases=agent_loop.run_cases_tool(),
+                emit=ctx.emit)
+        except Exception as e:  # noqa: BLE001 — an option; the classic loop still runs
+            metrics.incr("synthesis.agent_loop.error")
+            ctx.emit("agent", f"agent session unavailable ({type(e).__name__}): classic loop")
+            ctx.warnings.append(f"agent session failed: {str(e)[:200]}")
+            return None
+        if result is None:
+            agent_loop.record(None, False)
+            ctx.emit("agent", "agent session returned no code: classic loop")
+            return None
+        started = time.monotonic()
+        verdict = verify_candidate(spec, profile, plan, result.code)
+        metrics.observe("synthesis.verify.seconds", time.monotonic() - started)
+        agent_loop.record(result, verdict.ok)
+        ctx.candidate.code = verdict.repaired_code or result.code
+        ctx.candidate.model_used = result.model
+        ctx.candidate.record(1, verdict, "agent")
+        self._track_best(ctx, verdict)
+        ctx.emit("verify", _summary(verdict) + f" (agent session, {result.turns} turn(s), "
+                                               f"{result.verify_calls} self-check(s))",
+                 {"attempt": 1, "stage": verdict.stage, "ok": verdict.ok, "fault": verdict.fault,
+                  "passed": verdict.cases_passed, "total": len(verdict.cases), "agent": True})
+        return verdict
+
     @staticmethod
     def _track_best(ctx: SynthesisContext, verdict: Verdict) -> None:
         best = ctx.best_verdict
@@ -241,7 +298,7 @@ class BuildLoopLayer(Layer):
                               "reference implementation to decide which is wrong")
         try:
             text, model = llm.complete("arbiter", [
-                {"role": "system", "content": oracle_prompt.SYSTEM},
+                {"role": "system", "content": prompt_registry.text("oracle.system", oracle_prompt.SYSTEM)},
                 {"role": "user", "content": oracle_prompt.user(ctx.spec)},
             ])
         except Exception as e:  # noqa: BLE001
@@ -329,6 +386,7 @@ def _report(ctx: SynthesisContext) -> dict:
         # the same request is recognised and reused later.
         "request_hash": ctx.spec_hash,
         "warnings": list(ctx.warnings),
+        **({"live_check": ctx.live_check} if getattr(ctx, "live_check", None) else {}),
         "elapsed_seconds": round(time.monotonic() - ctx.started, 1),
     }
 

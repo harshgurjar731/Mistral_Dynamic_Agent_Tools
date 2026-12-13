@@ -23,8 +23,8 @@ import asyncio
 import json
 import logging
 import os
+import time
 
-import httpx
 
 from app.core.context import PipelineContext
 from app.dependencies import current_mistral_api_key
@@ -339,8 +339,26 @@ class WorkflowPersistenceLayer(WorkflowStepLayer):
                                                 f"{lib['field']} inputs")
                 ctx.emit("input_library", json.dumps(lib))
 
+        # Phase 7: "every Monday at 9" in the request becomes a suggested
+        # schedule — stored switched off; a person turns it on.
+        suggested = None
+        try:
+            from app.services import workflow_triggers
+
+            goal = spec.goal or ctx.query or ""
+            suggested = workflow_triggers.suggest_schedule(goal)
+            if suggested and not await asyncio.to_thread(workflow_triggers.get_schedule, workflow_name):
+                await asyncio.to_thread(workflow_triggers.set_schedule, workflow_name,
+                                        cron=suggested["cron"], time_zone=suggested["time_zone"],
+                                        enabled=False, suggested_from=goal)
+                ctx.emit("status", f"Suggested schedule: {suggested['cron']} ({suggested['time_zone']}) "
+                                   "— switched off until you turn it on")
+        except Exception as e:  # noqa: BLE001 — a suggestion never fails a plan
+            logger.debug("Schedule suggestion skipped: %s", e)
+
         ctx.emit("workflow_ready", json.dumps({
             "workflow_name": workflow_name,
+            "suggested_schedule": suggested,
             "description": spec.definition.description or spec.goal,
             "step_count": len(spec.definition.steps),
             "entry_step": spec.definition.entry_step,
@@ -396,6 +414,11 @@ async def compile_to_disk(definition, workflow_name: str) -> dict:
     from app.services.mistral_workflows_compiler import compile_workflow_to_python
 
     try:
+        # The version of every agent the workflow uses travels in the module
+        # (agent_versions), so a run can be held to it.
+        from app.services.workflow_engine import agent_versions
+
+        await asyncio.to_thread(agent_versions.pin, definition)
         workflows_dir = os.path.abspath(os.path.join(os.getcwd(), settings.MISTRAL_WORKFLOWS_DIR))
         os.makedirs(workflows_dir, exist_ok=True)
         python_code = compile_workflow_to_python(definition)
@@ -411,6 +434,10 @@ async def compile_to_disk(definition, workflow_name: str) -> dict:
     except Exception as e:
         logger.error("Workflow compilation failed: %s", e)
         return {"workflow_name": workflow_name, "error": str(e)}
+
+
+#: How often registration looks for the record the worker creates.
+REGISTRATION_POLL_SECONDS = 1.5
 
 
 class WorkflowRegistrationLayer(WorkflowStepLayer):
@@ -474,67 +501,41 @@ class WorkflowRegistrationLayer(WorkflowStepLayer):
         workflow_name = spec.workflow_name
         definition = spec.definition
 
-        def _register() -> str | None:
-            headers = {
-                "Authorization": f"Bearer {current_mistral_api_key()}",
-                "Content-Type": "application/json",
-            }
+        # The worker registers the workflow itself when it loads the module the
+        # compilation stage wrote; Mistral routes its runs to that worker's
+        # deployment. This stage only finds the record and labels it
+        # (display name and description, which the v4 module no longer
+        # carries). It never creates or deletes a workflow record: the old
+        # POST with a worker_deployment body is not part of the API, and its
+        # delete-and-recreate fallback threw away the run history.
+        from app.services import remote_workflows
 
-            # By name, then across every page of the listing — the first page
-            # alone holds only the 50 oldest workflows.
-            from app.services.remote_workflows import find_remote_workflow
+        api_key = current_mistral_api_key()
 
-            existing = find_remote_workflow(workflow_name, api_key=current_mistral_api_key())
-            existing_id = existing.get("id") if existing else None
+        def _find() -> dict | None:
+            return remote_workflows.find_remote_workflow(workflow_name, api_key=api_key)
 
-            # worker_deployment is what makes the Mistral server route execution
-            # tasks to our worker's queue.
-            body = {
-                "name": workflow_name,
-                "worker_deployment": worker_deployment,
-                "worker_identifier": worker_deployment,
-            }
-            if definition.description:
-                body["description"] = definition.description
-
-            if existing_id:
-                for method, fn in (("PUT", httpx.put), ("PATCH", httpx.patch)):
-                    try:
-                        resp = fn(
-                            f"https://api.mistral.ai/v1/workflows/{existing_id}",
-                            headers=headers, json=body, timeout=15.0,
-                        )
-                        if resp.status_code in (200, 201, 204):
-                            logger.info("%s /v1/workflows/%s → %d", method, existing_id, resp.status_code)
-                            return existing_id
-                        logger.warning("%s returned %d: %s", method, resp.status_code, resp.text[:100])
-                    except Exception as e:
-                        logger.warning("%s failed: %s", method, e)
-
-                # Last resort: delete and recreate.
-                try:
-                    httpx.delete(
-                        f"https://api.mistral.ai/v1/workflows/{existing_id}",
-                        headers={"Authorization": f"Bearer {current_mistral_api_key()}"},
-                        timeout=15.0,
-                    )
-                except Exception:
-                    pass
-
-            resp = httpx.post(
-                "https://api.mistral.ai/v1/workflows",
-                headers=headers, json=body, timeout=15.0,
-            )
-            if resp.status_code in (200, 201):
-                return resp.json().get("id")
-            logger.warning(
-                "POST /v1/workflows returned %d: %s", resp.status_code, resp.text[:200]
-            )
+        async def _await_registration() -> dict | None:
+            remote = await asyncio.to_thread(_find)
+            if remote or not settings.MISTRAL_WORKER_ENABLED:
+                return remote
+            ctx.emit("status", "Waiting for the worker to register the workflow…")
+            deadline = time.monotonic() + float(settings.WORKFLOW_REGISTRATION_WAIT)
+            while time.monotonic() < deadline:
+                await asyncio.sleep(REGISTRATION_POLL_SECONDS)
+                remote = await asyncio.to_thread(_find)
+                if remote:
+                    return remote
             return None
 
         mistral_workflow_id = None
         try:
-            mistral_workflow_id = await asyncio.to_thread(_register)
+            remote = await _await_registration()
+            if remote and remote.get("id"):
+                mistral_workflow_id = remote["id"]
+                await asyncio.to_thread(remote_workflows.sync_metadata, mistral_workflow_id,
+                                        workflow_name, definition.description, api_key,
+                                        available_in_chat=definition.available_in_chat)
         except Exception as e:
             logger.error("Workflow registration failed: %s", e)
 

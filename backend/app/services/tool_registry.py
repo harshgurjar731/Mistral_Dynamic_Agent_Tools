@@ -524,7 +524,7 @@ async def _route_tool(tool_name: str, arguments: dict, version: int | None = Non
     """
     3-tier tool execution router:
     1. Native tool → execute locally
-    2. Dynamic tool → proxy to Docker Tool Service
+    2. Dynamic tool → approved code in-process (local_tools), else the Docker Tool Service
     3. MCP tool → proxy via Docker Tool Service to MCP server
     """
     # Rules in force for the running agent (read-only database, blocked
@@ -565,8 +565,17 @@ async def _route_tool(tool_name: str, arguments: dict, version: int | None = Non
             return f"Error: {result['error']}"
         return json.dumps(result.get("result", result))
 
-    # Tier 2: Dynamic tools (Docker Tool Service)
+    # Tier 2: Dynamic tools — approved code runs in this process when it can
+    # (app/services/local_tools.py), else in the Docker Tool Service.
     if tool_name in _dynamic_tool_schemas or tool_name not in ALL_TOOLS:
+        if ":" not in tool_name:
+            from app.services import local_tools
+
+            result = await local_tools.execute(tool_name, arguments, version)
+            if result is not None:
+                if "error" in result:
+                    return f"Error: {result['error']}"
+                return json.dumps(result.get("result", result))
         logger.info("Proxying dynamic tool to Docker Tool Service: %s", tool_name)
         from app.services.tool_resolver import tool_resolver
         result = await tool_resolver.execute_tool(tool_name, arguments, version=version)

@@ -12,11 +12,14 @@ before it becomes an API error.
 """
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 from functools import partial
 
 from app.core.context import PipelineContext
+from app.agents_runtime import definitions as agent_definitions, serving
 from app.core.layer import Layer, NextFn
 from app.layers.agent import archetype
 
@@ -167,10 +170,15 @@ class AgentAssemblyLayer(Layer):
             len(instructions), bool(create_kwargs.get("guardrails")),
         )
 
-        agent = await asyncio.to_thread(partial(ctx.client.beta.agents.create, **create_kwargs))
+        # Designed, not served (AGENT_SERVE_ON_CREATE off): the agent is kept
+        # here and its chat runs locally until someone serves it
+        # (agents_runtime.serving). The model may name another provider.
+        create_kwargs["model"] = config["model"] if ":" in str(config["model"]) else create_kwargs["model"]
+        agent = await serving.create(ctx.client, create_kwargs, origin="planner")
         ctx.created_agent_id = agent.id
         spec.agent_id = agent.id
-        logger.info("Dynamic agent created: %s (%s)", agent.id, config["agent_name"])
+        logger.info("Dynamic agent %s: %s (%s)", "created" if agent.served else "designed",
+                    agent.id, config["agent_name"])
 
         rule_summary = rules_apply.finish_agent(
             agent.id, prepared, config.get("rules") or [], default_source="ai"

@@ -42,6 +42,8 @@ import {
 } from "lucide-react";
 import { connectorsApi, databasesApi, errorMessage, QK, runsApi, vaultApi } from "@/api";
 import { RegisterMcpConnectorDialog } from "@/components/connectors/RegisterMcpConnectorDialog";
+import { RegisterHttpConnectorDialog } from "@/components/connectors/RegisterHttpConnectorDialog";
+import { useHttpConnectors } from "@/lib/features";
 import { DatabaseConnectionDialog } from "@/components/databases/DatabaseConnectionDialog";
 import type { PrerequisiteAnswer, PrerequisiteItem, RunDecision } from "@/api/runs";
 import type { VaultSecret } from "@/api/vault";
@@ -614,6 +616,8 @@ function IntegrationCard({
   children?: ReactNode;
 }) {
   const [registering, setRegistering] = useState(false);
+  const [registeringHttp, setRegisteringHttp] = useState(false);
+  const httpConnectors = useHttpConnectors();
   const all = useQuery({ queryKey: QK.connectors(), queryFn: () => connectorsApi.list() });
   const candidates = item.connectors ?? [];
   const others = (all.data?.items ?? []).filter(
@@ -667,6 +671,20 @@ function IntegrationCard({
           detail="Give its URL — it becomes a connector"
           disabled={disabled}
         />
+        {httpConnectors ? (
+          <Option
+            active={false}
+            onClick={() => setRegisteringHttp(true)}
+            icon={Plus}
+            label="Register an HTTP connector"
+            detail={
+              item.openapi_url
+                ? "From its OpenAPI document (suggested) — no code"
+                : "From the API's OpenAPI 3.x document — no code"
+            }
+            disabled={disabled}
+          />
+        ) : null}
         <Option
           active={choice?.action === "code"}
           onClick={() => onChoose({ action: "code" })}
@@ -736,6 +754,17 @@ function IntegrationCard({
           </p>
           {children}
         </div>
+      ) : null}
+      {httpConnectors ? (
+        <RegisterHttpConnectorDialog
+          open={registeringHttp}
+          onOpenChange={setRegisteringHttp}
+          service={service}
+          openapiUrl={item.openapi_url}
+          onSaved={(c) =>
+            onChoose({ action: "connector", connector_id: c.id, connector_name: c.name })
+          }
+        />
       ) : null}
       <RegisterMcpConnectorDialog
         open={registering}

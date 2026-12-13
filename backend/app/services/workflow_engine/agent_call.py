@@ -33,6 +33,8 @@ Which model answered is written to ``trace`` and logged — never silent.
 from __future__ import annotations
 
 import asyncio
+
+from app.services import mistral_async
 import logging
 import random
 import threading
@@ -76,15 +78,17 @@ def fallback_model(model: str) -> Optional[str]:
     return small if small and small != model else None
 
 
-def _fetch_profile(agent_id: str) -> dict:
-    """The agent's definition as Mistral holds it (raw JSON)."""
+def _fetch_profile(agent_id: str, version: Optional[int] = None) -> dict:
+    """The agent's definition as Mistral holds it (raw JSON); ``version`` for an older one."""
     from app.services import agent_service
 
-    resp = agent_service._http_client.get(f"/v1/agents/{agent_id}")
+    params = {"agent_version": version} if version is not None else None
+    resp = agent_service._http_client.get(f"/v1/agents/{agent_id}", params=params)
     resp.raise_for_status()
     raw = resp.json()
     tools = [t for t in raw.get("tools") or [] if isinstance(t, dict)]
     return {
+        "version": raw.get("version"),
         "model": raw.get("model") or "",
         "instructions": raw.get("instructions") or "",
         "tools": tools,
@@ -95,26 +99,53 @@ def _fetch_profile(agent_id: str) -> dict:
     }
 
 
-def profile(agent_id: str) -> Optional[dict]:
-    """The agent's definition, cached briefly; None when it cannot be read."""
+class LocalAgentNeedsConversations(RuntimeError):
+    """An unserved agent with Mistral built-in tools: only the Conversations API
+    (with ``model=``) runs those, so the step takes its conversation path.
+    The message carries the marker ``step_runners.needs_conversations`` looks for."""
+
+
+def profile(agent_id: str, version: Optional[int] = None) -> Optional[dict]:
+    """The agent's definition, cached briefly; None when it cannot be read.
+
+    ``version``: that numbered version instead of the live one. A numbered
+    version never changes, but it is cached for the same short time anyway.
+    An agent that is not served on Mistral (``agents_runtime.serving``) is
+    read from its stored definition; a served one by its Mistral id.
+    """
+    from app.agents_runtime import serving
+
+    target = serving.target(agent_id)
+    if target is None:
+        local = serving.profile(agent_id)
+        if local is None:
+            logger.warning("Agent %s is not served and has no stored definition", agent_id)
+        return local
+    if target != agent_id:
+        return profile(target, version)
     now = time.monotonic()
+    key = agent_id if version is None else f"{agent_id}@{version}"
     with _lock:
-        hit = _profiles.get(agent_id)
+        hit = _profiles.get(key)
         if hit and now - hit[0] < _PROFILE_TTL:
             return hit[1]
     try:
-        value = _fetch_profile(agent_id)
+        value = _fetch_profile(agent_id, version)
     except Exception as e:  # noqa: BLE001 — no profile means no fallback, not a failed step
-        logger.warning("Agent %s: its definition could not be read (%s) — no fallback model", agent_id, e)
+        logger.warning("Agent %s: its definition could not be read (%s) — no fallback model", key, e)
         return None
     with _lock:
-        _profiles[agent_id] = (now, value)
+        _profiles[key] = (now, value)
     return value
 
 
 def forget(agent_id: Optional[str] = None) -> None:
     with _lock:
-        _profiles.clear() if agent_id is None else _profiles.pop(agent_id, None)
+        if agent_id is None:
+            _profiles.clear()
+            return
+        for key in [k for k in _profiles if k == agent_id or k.startswith(f"{agent_id}@")]:
+            _profiles.pop(key, None)
 
 
 _SAMPLING = ("temperature", "top_p", "max_tokens", "random_seed", "frequency_penalty",
@@ -158,29 +189,86 @@ async def _with_rate_limit_backoff(call, step_id: str, label: str):
 
 
 def _quiet(task: "asyncio.Future") -> None:
-    """A call whose answer is no longer needed: let its thread finish, swallow its outcome."""
+    """A call whose answer is no longer needed: let it finish on its own, swallow its outcome."""
     task.add_done_callback(lambda t: t.cancelled() or t.exception())
 
 
+async def _pinned_profile(agent_id: str, agent_version: Optional[int], step_id: str,
+                          extra: dict, trace: dict) -> Optional[dict]:
+    """The pinned definition to run instead of the live agent, or None to run the live agent.
+
+    ``agents.complete`` always runs the live agent, so a pinned version runs as
+    its own definition through ``chat.complete`` — possible only for an agent
+    whose tools are all function tools (the same rule as the fallback model).
+    """
+    if agent_version is None or extra.get("conversation_id"):
+        return None
+    live = await asyncio.to_thread(profile, agent_id)
+    if live is not None and live.get("version") == agent_version:
+        return None
+    pinned = await asyncio.to_thread(profile, agent_id, agent_version)
+    if pinned is None:
+        logger.warning("Step '%s' — agent %s version %s could not be read; running the live agent",
+                       step_id, agent_id, agent_version)
+        return None
+    if not pinned.get("portable"):
+        logger.warning("Step '%s' — agent %s is pinned to version %s, but that version uses tools "
+                       "only Mistral's agent runtime runs; running the live agent",
+                       step_id, agent_id, agent_version)
+        return None
+    trace["agent_version"] = agent_version
+    return pinned
+
+
 async def complete(client: Any, agent_id: str, messages: list, step_id: str, *,
-                   extra: Optional[dict] = None, trace: Optional[dict] = None):
+                   extra: Optional[dict] = None, trace: Optional[dict] = None,
+                   agent_version: Optional[int] = None):
     """One agent completion that survives a slow or unavailable model.
 
     ``extra``: further arguments for ``agents.complete`` (e.g. a conversation id).
     ``trace``: filled with ``model`` (the one that answered), ``fallback`` (bool)
     and ``why`` when the agent's own model did not answer.
+    ``agent_version``: hold the call to that version of the agent
+    (``agent_versions``); None runs the live agent.
     """
     from app.core import model_speed
+
+    from app.agents_runtime import serving
 
     s = _settings()
     timeout_ms = int(max(20, float(getattr(s, "AGENT_CALL_TIMEOUT_SECONDS", 180) or 180)) * 1000)
     hedge = float(getattr(s, "AGENT_HEDGE_SECONDS", 0) or 0)
     trace = trace if trace is not None else {}
-    extra = {k: v for k, v in (extra or {}).items() if k != "agent_id"}
+    extra = {k: v for k, v in (extra or {}).items() if k not in ("agent_id", "agent_version")}
+    target = await asyncio.to_thread(serving.target, agent_id)
+    if target is None:
+        # Not served: run the stored definition on its model (chat.complete),
+        # as a pinned version runs. Nothing is created on Mistral.
+        pinned = await asyncio.to_thread(serving.profile, agent_id)
+        if pinned is None:
+            raise RuntimeError(f"Agent '{agent_id}' is not served and has no stored definition")
+        if (pinned.get("provider") or "mistral") != "mistral":
+            raise RuntimeError(f"Agent '{agent_id}' runs on a {pinned['provider']} model, which only "
+                               f"the Agents SDK runs: install requirements-agents.txt and check the "
+                               f"provider's key is in the vault")
+        if not pinned.get("portable"):
+            raise LocalAgentNeedsConversations(
+                f"invalid_tools: agent '{agent_id}' is not served and its built-in connector is "
+                f"not supported on the completion endpoint")
+        trace["served"] = False
+        extra = {k: v for k, v in extra.items() if k != "conversation_id"}
+    else:
+        agent_id = target
+        pinned = await _pinned_profile(agent_id, agent_version, step_id, extra, trace)
 
     async def own() -> Any:
+        if pinned is not None:
+            kwargs = fallback_kwargs(pinned, pinned.get("model") or "", messages, timeout_ms)
+            return await _with_rate_limit_backoff(
+                lambda: mistral_async.call(client.chat.complete, **kwargs),
+                step_id, f"the agent's version {agent_version}")
         return await _with_rate_limit_backoff(
-            lambda: asyncio.to_thread(client.agents.complete, agent_id=agent_id, messages=messages,
+            lambda: mistral_async.call(client.agents.complete, agent_id=agent_id, messages=messages,
                                       timeout_ms=timeout_ms, **extra),
             step_id, "the agent's model")
 
@@ -189,7 +277,7 @@ async def complete(client: Any, agent_id: str, messages: list, step_id: str, *,
     state: dict = {"prof": None, "alt": None, "model": None}
     wants_fallback = str(getattr(s, "AGENT_FALLBACK_MODEL", "") or "").strip().lower() not in ("", "none", "off")
     if wants_fallback:
-        prof = await asyncio.to_thread(profile, agent_id)
+        prof = pinned or await asyncio.to_thread(profile, agent_id)
         if prof:
             state["model"] = prof.get("model") or None
             if prof.get("portable") and not extra.get("conversation_id"):
@@ -202,7 +290,7 @@ async def complete(client: Any, agent_id: str, messages: list, step_id: str, *,
         kwargs = fallback_kwargs(state["prof"], state["alt"], messages, timeout_ms)
         started = time.monotonic()
         result = await _with_rate_limit_backoff(
-            lambda: asyncio.to_thread(client.chat.complete, **kwargs), step_id, state["alt"])
+            lambda: mistral_async.call(client.chat.complete, **kwargs), step_id, state["alt"])
         model_speed.record(state["alt"], time.monotonic() - started)
         return result
 

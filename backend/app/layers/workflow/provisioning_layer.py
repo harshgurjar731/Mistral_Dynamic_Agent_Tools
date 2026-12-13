@@ -11,6 +11,8 @@ was created just now or years ago.
 """
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 from functools import partial
@@ -222,9 +224,15 @@ class AgentProvisioningLayer(WorkflowStepLayer):
                         if guardrails:
                             create_kwargs["guardrails"] = guardrails
 
-                    agent_obj = await asyncio.to_thread(
-                        partial(ctx.client.beta.agents.create, **create_kwargs)
-                    )
+                    # Designed, not served: the agent is stored here and runs
+                    # from its definition until it is served — on its own
+                    # page, or when the workflow is published to Mistral.
+                    from app.agents_runtime import definitions as agent_definitions, serving
+
+                    if ":" in str(config["model"]):
+                        create_kwargs["model"] = config["model"]
+                    agent_obj = await serving.create(ctx.client, create_kwargs,
+                                                     origin="planner")
 
                     try:
                         # The tier already went into Mistral's metadata above, but
@@ -250,8 +258,10 @@ class AgentProvisioningLayer(WorkflowStepLayer):
                         # Half-made: remove it, so a retry does not leave a
                         # duplicate behind.
                         try:
-                            await asyncio.to_thread(ctx.client.beta.agents.delete,
-                                                    agent_id=agent_obj.id)
+                            await asyncio.to_thread(agent_definitions.forget, agent_obj.id)
+                            if agent_obj.served:
+                                await mistral_async.call(ctx.client.beta.agents.delete,
+                                                        agent_id=agent_obj.id)
                         except Exception as e:  # noqa: BLE001
                             logger.warning("Could not remove half-made agent %s: %s",
                                            agent_obj.id, e)

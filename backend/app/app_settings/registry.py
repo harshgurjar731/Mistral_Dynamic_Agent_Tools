@@ -257,6 +257,17 @@ DEFS: list[SettingDef] = [
                type="float", minimum=0, maximum=900, unit="seconds",
                impact=("Workflow runs during a Tool Service restart", "Tool calls"),
                used_in=("services/tool_resolver.py — _send",)),
+    SettingDef("TOOL_EXECUTION_IN_BACKEND", "tool_connection", "Run approved tools in the backend",
+               "Approved tool and activity code runs inside the backend: its source is fetched "
+               "from the Tool Service once and cached, and each call skips the round trip to the "
+               "Tool Service. Same rules as the Tool Service (argument coercion, schema checks, "
+               "vault secrets, masked results). A tool still goes to the Tool Service when it "
+               "imports a package the backend lacks, needs a secret the vault cannot supply, "
+               "writes documents, or when the Tool Service's LLM fallback is on. Off: every call "
+               "goes to the Tool Service.",
+               type="bool", impact=("Tool execution in chats and workflows", "Tool call latency"),
+               used_in=("services/local_tools.py — execute",
+                        "services/tool_registry.py — _route_tool")),
 
     # ── Orchestration ──────────────────────────────────────────────────
     SettingDef("DECISION_CONCURRENCY", "orchestration", "Decision concurrency",
@@ -398,6 +409,115 @@ DEFS: list[SettingDef] = [
                type="bool", apply="restart",
                impact=("Running workflows", "Workflow publishing"),
                used_in=("main.py — lifespan", "remote_servers/deployers.py")),
+    SettingDef("WORKER_STOP_GRACE_SECONDS", "workflows", "Worker drain time",
+               "How long a stopping or reloading worker may let its running activities finish "
+               "before it is killed. The Workflows SDK v4 drains for up to 25 seconds; a shorter "
+               "value cuts running steps off, and they time out and retry.",
+               type="float", minimum=0, maximum=300, unit="seconds", apply="restart",
+               low_effect="Lower: a reload or stop cuts running steps off sooner; they time out "
+                          "and are retried.",
+               high_effect="Higher: running steps get longer to finish, but a reload after "
+                           "publishing takes up to this long.",
+               impact=("Running workflows", "Workflow publishing"),
+               used_in=("services/mistral_worker.py — _kill_process",
+                        "services/workflow_packager.py — compose stop_grace_period")),
+    SettingDef("PACKAGE_PIN_VERSIONS", "workflows", "Pin package versions in deployments",
+               "A deployment package lists the exact version of every Python package this "
+               "platform runs (constraints.txt) and installs those, so a deployment gets what the "
+               "workflow was built and tested with rather than whatever is newest that day. If "
+               "the pinned set cannot be installed on the target, the install falls back to the "
+               "newest compatible versions and says so. Off: packages install the newest "
+               "compatible versions.",
+               type="bool", impact=("Deployment packages",),
+               used_in=("services/workflow_packager.py — build_package_zip",
+                        "services/deploy_templates/Dockerfile", "services/deploy_templates/run.sh")),
+    SettingDef("WORKFLOW_PIN_AGENT_VERSIONS", "workflows", "Hold workflows to their agent versions",
+               "Publishing a workflow records the version of every agent it uses. On: a run uses "
+               "those versions even after the agents are edited (re-publish to take the edits). "
+               "Off: runs use each agent as it is now.",
+               type="bool", impact=("Running workflows", "Agent editing"),
+               used_in=("services/workflow_engine/agent_versions.py",
+                        "services/workflow_engine/agent_call.py — complete")),
+    SettingDef("AGENT_RUNTIME_DEFAULT", "workflows", "Default agent runtime",
+               "Which runtime runs an agent step when neither the step nor the agent names one. "
+               "Mistral-hosted runs the agent on Mistral, as always. Agents SDK builds the agent "
+               "in this process with the Mistral Agents SDK (needs mistralai-agents installed); an "
+               "agent that uses Mistral built-in tools, connectors, handoffs, moderation guardrails "
+               "or file inputs stays Mistral-hosted whatever this says.",
+               type="enum", options=("beta_api", "sdk"),
+               option_labels=(("beta_api", "Mistral-hosted agents (current)"),
+                              ("sdk", "Agents SDK where the agent allows it")),
+               impact=("Running workflows", "Agent editing"),
+               used_in=("agents_runtime/registry.py — choose",
+                        "services/workflow_engine/step_runners.py — run_agent_step")),
+    SettingDef("AGENT_SERVE_ON_CREATE", "workflows", "Serve new agents on Mistral at once",
+               "Off: an agent the planner or the Create Agent form makes is only designed — kept "
+               "here and run locally (its chats stored in this backend) until someone presses "
+               "Serve on its page. On: an agent on a Mistral model is created on Mistral straight "
+               "away, as before. OpenAI and Anthropic agents are never created on Mistral.",
+               type="bool", impact=("Agent creation", "Workflow planning", "Agents page"),
+               used_in=("agents_runtime/serving.py — create",)),
+    SettingDef("AGENT_SDK_WORKERS_ENABLED", "workflows", "Restart SDK agent workers",
+               "Start an `agents serve` worker on backend start for every agent served as an "
+               "Agents SDK worker, so it stays reachable in Mistral Studio.",
+               type="bool", apply="restart", impact=("Agents served on the SDK",),
+               used_in=("agents_runtime/sdk_serving.py — restore", "main.py — lifespan")),
+    SettingDef("AGENT_SERVE_DIR", "workflows", "SDK agent project folder",
+               "Where the generated `agents serve` project of each SDK-worker agent is written "
+               "(relative to the backend folder).",
+               type="string", apply="restart", impact=("Agents served on the SDK",),
+               used_in=("agents_runtime/sdk_serving.py — serve_dir",)),
+    SettingDef("LOCAL_CHAT_MAX_ENTRIES", "workflows", "Local chat history kept verbatim",
+               "A chat with an agent that is not served is replayed to the model on every turn. "
+               "Past this many entries the older part is summarised and only the recent half is "
+               "replayed.",
+               type="int", minimum=6, maximum=400, unit="entries",
+               low_effect="Lower: cheaper, faster turns; older details survive only as a summary.",
+               high_effect="Higher: more of the chat reaches the model word for word; each turn "
+                           "costs more tokens.",
+               impact=("Chats with unserved agents",),
+               used_in=("services/local_conversations.py — history",)),
+    SettingDef("LOCAL_CHAT_SUMMARY_MODEL", "workflows", "Local chat summary model",
+               "The model that summarises the older part of a long local chat. Empty: the default "
+               "agent model.",
+               type="model", capability="chat", impact=("Chats with unserved agents",),
+               used_in=("services/local_conversations.py — history",)),
+    SettingDef("TOOLS_VIA_MCP_CONNECTOR", "workflows", "Tool Service as a connector",
+               "Agents served on Mistral get this platform's tools through a custom connector to "
+               "the Tool Service, so Mistral runs them itself instead of handing each call back "
+               "here. Needs the Tool Service reachable from the internet (its public MCP URL) "
+               "and its MCP token in the environment. Tools that need vault secrets, and agents "
+               "that run locally, keep the usual path.",
+               type="bool", impact=("Served agents", "Tools"),
+               used_in=("services/tool_service_connector.py", "agents_runtime/serving.py")),
+    SettingDef("HTTP_CONNECTORS_ENABLED", "workflows", "HTTP connectors (preview)",
+               "Offer an HTTP connector for an integration whose API publishes an OpenAPI 3.x "
+               "document: Mistral calls the API from the document, and no code is written for "
+               "it. A Mistral private-preview feature — leave off unless the workspace has it.",
+               type="bool", impact=("Workflow planning (integrations)", "Connectors"),
+               used_in=("services/connector_service.py — create_http_connector",
+                        "build_prereqs/analysis.py", "routes/connectors.py")),
+    SettingDef("TOOL_SERVICE_PUBLIC_MCP_URL", "workflows", "Tool Service public MCP URL",
+               "Where Mistral reaches the Tool Service's MCP endpoint, for example "
+               "https://tools.example.com/mcp-server.",
+               type="string", impact=("Served agents",),
+               used_in=("services/tool_service_connector.py",)),
+    SettingDef("CONNECTOR_CALL_MODE", "workflows", "Connector call path",
+               "How a connector step run here (and the connector page's test button) calls the "
+               "tool. Direct uses Mistral's tool-call endpoint, which Mistral has deprecated. "
+               "Conversation asks Mistral to run the one tool inside a conversation, the "
+               "supported path; the model passes the step's arguments on unchanged. Deployed "
+               "workflows always call connectors through the Workflows SDK.",
+               type="enum", options=("direct", "conversation"),
+               option_labels=(("direct", "Direct — tool-call endpoint (deprecated by Mistral)"),
+                              ("conversation", "Conversation — Mistral runs the tool")),
+               impact=("Running workflows", "Connectors"),
+               used_in=("services/connector_service.py — call_connector_tool",)),
+    SettingDef("CONNECTOR_CALL_MODEL", "workflows", "Connector call model",
+               "The model that makes the tool call when the connector call path is Conversation.",
+               type="model", capability="function_calling",
+               impact=("Running workflows", "Connectors"),
+               used_in=("services/connector_service.py — call_connector_tool",)),
     SettingDef("DEPLOYMENT_NAME", "workflows", "Worker deployment name",
                "Deployment the local worker registers workflows under on Mistral.",
                type="string", apply="restart",

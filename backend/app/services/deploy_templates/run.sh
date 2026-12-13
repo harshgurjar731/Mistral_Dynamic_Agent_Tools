@@ -16,8 +16,16 @@ fi
 set -a; . ./.env; set +a
 
 [ -d .venv ] || python3 -m venv .venv
-.venv/bin/pip install -q --disable-pip-version-check \
-  -r backend/requirements.txt -r backend/requirements-tools.txt mistralai-workflows
+REQS="-r backend/requirements.txt -r backend/requirements-workflows.txt -r backend/requirements-tools.txt"
+# backend/constraints.txt: the versions the platform runs. When that set cannot
+# be installed here, the newest compatible versions are used instead.
+if [ -f backend/constraints.txt ]; then
+  .venv/bin/pip install -q --disable-pip-version-check -c backend/constraints.txt $REQS \
+    || { echo "WARNING: the platform's pinned versions could not be installed; installing the newest compatible versions";
+         .venv/bin/pip install -q --disable-pip-version-check $REQS; }
+else
+  .venv/bin/pip install -q --disable-pip-version-check $REQS
+fi
 
 cd backend
 ../.venv/bin/python bootstrap_deploy.py

@@ -4,12 +4,37 @@ G3 Test planning — decide what the code will be held to before it exists.
 
 from __future__ import annotations
 
-from app import llm
+from app import llm, prompt_registry
 from app.synthesis.layers.base import Layer, NextFn, SynthesisContext
 from app.synthesis.prompts import testplan as testplan_prompt
 from app.synthesis.testplan import validate_input
 
 MAX_LLM_CASES = 3
+
+
+def cases_schema(input_schema: dict) -> dict:
+    """The JSON schema of the test-plan answer: ``{"cases": [{"input", "note"}]}``.
+
+    ``input`` is the tool's own input schema, so a structured answer arrives
+    with arguments of the right names and types. The answer is still checked
+    case by case (``validate_input``): the schema is a request, not a promise.
+    """
+    inputs = dict(input_schema or {"type": "object", "properties": {}})
+    inputs.setdefault("type", "object")
+    return {
+        "type": "object",
+        "properties": {
+            "cases": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"input": inputs, "note": {"type": "string"}},
+                    "required": ["input"],
+                },
+            },
+        },
+        "required": ["cases"],
+    }
 
 
 class TestPlanLayer(Layer):
@@ -38,9 +63,9 @@ class TestPlanLayer(Layer):
     def _realistic_inputs(self, ctx: SynthesisContext) -> list[dict]:
         try:
             data, _model = llm.complete_json("testplan", [
-                {"role": "system", "content": testplan_prompt.SYSTEM},
+                {"role": "system", "content": prompt_registry.text("testplan.system", testplan_prompt.SYSTEM)},
                 {"role": "user", "content": testplan_prompt.user(ctx.spec)},
-            ])
+            ], schema=cases_schema(ctx.spec.input_schema), schema_name="test_plan")
         except Exception as e:  # noqa: BLE001 — the plan degrades, the job continues
             ctx.warnings.append(f"realistic test inputs unavailable ({type(e).__name__}); "
                                 f"using schema samples only")

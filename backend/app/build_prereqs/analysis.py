@@ -114,13 +114,33 @@ _INTEGRATION_FIELDS = """,
    "connection_match": "<database only: a catalogue connection name, or null>\""""
 
 
+#: 5.10, with HTTP_CONNECTORS_ENABLED: integrations may name an OpenAPI document.
+_OPENAPI_RULE = """
+- openapi_url (integration items): when the integration's system publishes an
+  OpenAPI 3.x document at a URL you are sure of (its official developer site),
+  set "openapi_url" to it: the user may then register an HTTP connector from it
+  instead of having code written. Never guess a URL; use null when unsure."""
+
+_OPENAPI_FIELD = """,
+   "openapi_url": "<integration only: the official OpenAPI 3.x document URL, or null>\""""
+
+
+def _http_connectors_on() -> bool:
+    from app.config import settings
+
+    return bool(getattr(settings, "HTTP_CONNECTORS_ENABLED", False))
+
+
 def system_prompt(*, ask_information: bool, ask_integrations: bool = False) -> str:
+    openapi = ask_integrations and _http_connectors_on()
     return _SYSTEM.format(
         information_rule=_INFORMATION_RULE if ask_information else "",
         information_category=' | "information"' if ask_information else "",
-        integration_rule=_INTEGRATION_RULE if ask_integrations else "",
+        integration_rule=(_INTEGRATION_RULE + (_OPENAPI_RULE if openapi else "")
+                          if ask_integrations else ""),
         integration_category=' | "integration" | "database"' if ask_integrations else "",
-        integration_fields=_INTEGRATION_FIELDS if ask_integrations else "",
+        integration_fields=(_INTEGRATION_FIELDS + (_OPENAPI_FIELD if openapi else "")
+                            if ask_integrations else ""),
         connector_step_rule=(" (its integration is still listed, with connector_match set to that "
                              "connector)" if ask_integrations else ""),
         max_items=MAX_ITEMS,
@@ -234,6 +254,10 @@ def parse_items(raw: Any, *, ask_information: bool,
             key = "integration_" + (slug or f"item_{len(items)}")
             extra = {"operations": str(entry.get("operations") or "").strip()[:400],
                      "connector_id": str(entry.get("connector_match") or "").strip() or None}
+            openapi = str(entry.get("openapi_url") or "").strip()
+            if openapi.lower().startswith("https://") and _http_connectors_on():
+                # 5.10: a suggestion only — checked when the user registers it.
+                extra["openapi_url"] = openapi[:500]
         elif category == "database":
             match = databases.normalise_name(entry.get("connection_match") or "")
             name = match or databases.normalise_name(entry.get("name") or entry.get("key") or label)

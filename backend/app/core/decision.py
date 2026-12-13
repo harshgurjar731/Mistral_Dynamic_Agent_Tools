@@ -13,6 +13,8 @@ which was the only caller that already got both right.
 from __future__ import annotations
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 import random
@@ -317,11 +319,11 @@ async def _complete(client: Any, model: str, system: str, user: str, temperature
         """One model, with the effort when it accepts it; records how long it took."""
         started = time.monotonic()
         try:
-            result = await asyncio.to_thread(client.chat.complete, **_kwargs(m, True))
+            result = await mistral_async.call(client.chat.complete, **_kwargs(m, True))
         except Exception as e:
             if not (effort and rejects_effort(e)):
                 raise
-            result = await asyncio.to_thread(client.chat.complete, **_kwargs(m, False))
+            result = await mistral_async.call(client.chat.complete, **_kwargs(m, False))
         model_speed.record(m, time.monotonic() - started)
         return result
 

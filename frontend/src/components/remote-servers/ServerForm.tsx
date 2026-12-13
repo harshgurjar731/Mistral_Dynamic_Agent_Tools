@@ -439,10 +439,16 @@ export function ServerForm({
           <CheckReportView report={report} />
         ) : (
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Checks DNS, the port,{" "}
-            {provider.transport === "ssh"
-              ? "SSH login and what the host has installed"
-              : "TLS, the health endpoint and the deploy route"}
+            {provider.transport === "mistral" ? (
+              "Checks that the mistral CLI and git are installed here and that the token can push to the repository"
+            ) : (
+              <>
+                Checks DNS, the port,{" "}
+                {provider.transport === "ssh"
+                  ? "SSH login and what the host has installed"
+                  : "TLS, the health endpoint and the deploy route"}
+              </>
+            )}
             . Optional — nothing is saved until you click {editing ? "Save" : "Add server"}.
           </p>
         )}
@@ -647,7 +653,11 @@ export function ServerForm({
                         <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
                           <span className="truncate">{p.label}</span>
                           <span className="shrink-0 rounded border border-border/60 px-1 font-mono text-[9px] font-normal text-muted-foreground">
-                            {p.transport === "ssh" ? "SSH" : "HTTPS"}
+                            {p.transport === "ssh"
+                              ? "SSH"
+                              : p.transport === "mistral"
+                                ? "MISTRAL"
+                                : "HTTPS"}
                           </span>
                         </p>
                         <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">

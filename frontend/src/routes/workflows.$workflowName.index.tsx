@@ -33,9 +33,11 @@ import { DeployBadge, SourceBadge } from "@/components/workflows/WorkflowCard";
 import { WorkflowHistoryPanel } from "@/components/workflows/HistoryPanel";
 import { IssueList, ValidationSummary } from "@/components/workflows/ValidationPanel";
 import { DeployPackageModal } from "@/components/workflows/DeployPackageModal";
+import { usePublishWorkflow } from "@/components/workflows/PublishAgentsDialog";
 import { WorkflowClassificationModal } from "@/components/workflows/WorkflowClassificationModal";
 import { StepDetailsDialog } from "@/components/workflows/StepDetailsDialog";
 import { WorkflowPrerequisites } from "@/components/workflows/WorkflowPrerequisites";
+import { WorkflowTriggersPanel } from "@/components/workflows/WorkflowTriggersPanel";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -149,15 +151,7 @@ function WorkflowDetailPage() {
     queryFn: () => executionsApi.list({ workflow_identifier: workflowName, page_size: 8 }),
   });
 
-  const publish = useMutation({
-    mutationFn: () => workflowsApi.publish(workflowName),
-    onSuccess: (res) => {
-      toast.success(String(res["message"] ?? "Workflow published"));
-      qc.invalidateQueries({ queryKey: QK.workflow(workflowName) });
-      qc.invalidateQueries({ queryKey: QK.workflows() });
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
+  const publish = usePublishWorkflow();
 
   const exportMutation = useMutation({
     mutationFn: () => workflowsApi.exportToMistral(workflowName),
@@ -293,7 +287,7 @@ function WorkflowDetailPage() {
                 <button
                   type="button"
                   className={secondaryButton}
-                  onClick={() => publish.mutate()}
+                  onClick={() => publish.mutate(workflowName)}
                   disabled={publish.isPending}
                 >
                   {publish.isPending ? (
@@ -352,6 +346,9 @@ function WorkflowDetailPage() {
               {validation.data && validation.data.issues.length > 0
                 ? ` (${validation.data.issues.length})`
                 : ""}
+            </TabsTrigger>
+            <TabsTrigger value="triggers" className={tabTrigger}>
+              Triggers
             </TabsTrigger>
           </TabsList>
 
@@ -527,6 +524,16 @@ function WorkflowDetailPage() {
               </Section>
             </div>
           </TabsContent>
+
+          <TabsContent value="triggers" className="mt-4">
+            <Section
+              icon={Activity}
+              title="Triggers"
+              description="Start this workflow on a schedule, from a webhook or from Le Chat."
+            >
+              <WorkflowTriggersPanel workflowName={workflowName} />
+            </Section>
+          </TabsContent>
         </Tabs>
       )}
 
@@ -583,6 +590,7 @@ function WorkflowDetailPage() {
         open={historyOpen}
         onOpenChange={setHistoryOpen}
       />
+      {publish.dialog}
       {definition && (
         <>
           <DeployPackageModal

@@ -108,3 +108,51 @@ def find_remote_workflow(
     except (httpx.HTTPError, ValueError) as e:
         logger.warning("Could not list Mistral workflows: %s", e)
     return None
+
+
+# ── Metadata ─────────────────────────────────────────────────────────────────
+#
+# The worker registers a workflow when it loads the module; the module carries
+# only the name (Workflows SDK v4 removed display name and description from
+# @workflow.define). What people see is set here, on the registered record.
+
+
+def display_name(workflow_name: str) -> str:
+    """The title shown for a workflow on Mistral: ``invoice_triage`` → ``Invoice Triage``."""
+    return workflow_name.replace("_", " ").title()
+
+
+def metadata_body(workflow_name: str, description: str | None,
+                  available_in_chat: bool | None = None) -> dict:
+    """``PUT /v1/workflows/{id}`` body. The endpoint accepts only ``display_name``,
+    ``description`` and ``available_in_chat_assistant``; routing fields are ignored.
+    ``available_in_chat`` None leaves the flag as it is on Mistral."""
+    title = display_name(workflow_name)
+    body = {"display_name": title, "description": description or title}
+    if available_in_chat is not None:
+        body["available_in_chat_assistant"] = bool(available_in_chat)
+    return body
+
+
+def sync_metadata(remote_id: str, workflow_name: str, description: str | None,
+                  api_key: str | None = None, timeout: float = 15.0,
+                  available_in_chat: bool | None = None) -> bool:
+    """Set the display name and description of a registered workflow.
+
+    Best effort: returns whether Mistral accepted it, never raises. A failure
+    leaves the workflow registered and runnable, only less well labelled.
+    """
+    try:
+        resp = httpx.put(
+            f"{MISTRAL_API}/v1/workflows/{quote(remote_id, safe='')}",
+            headers={**_headers(api_key), "Content-Type": "application/json"},
+            json=metadata_body(workflow_name, description, available_in_chat), timeout=timeout,
+        )
+    except httpx.HTTPError as e:
+        logger.warning("Metadata sync for '%s' failed: %s", workflow_name, e)
+        return False
+    if resp.status_code in (200, 201, 204):
+        logger.info("Synced metadata for workflow '%s'", workflow_name)
+        return True
+    logger.warning("Metadata sync for '%s' returned %d: %s", workflow_name, resp.status_code, resp.text[:200])
+    return False

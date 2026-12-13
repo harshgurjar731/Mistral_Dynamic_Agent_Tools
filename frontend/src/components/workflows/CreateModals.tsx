@@ -26,6 +26,7 @@ import { RuleSelector } from "@/components/rules/RuleSelector";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { modelLabel, useModelConfig } from "@/lib/models";
+import { ServeNowToggle } from "@/components/agents/AgentServing";
 import {
   Dialog,
   DialogContent,
@@ -86,6 +87,7 @@ export function CreateAgentModal({
   const [selectedConnectors, setSelectedConnectors] = useState<string[]>([]);
   const [libraryIds, setLibraryIds] = useState<string[]>([]);
   const [knowledgeGraph, setKnowledgeGraph] = useState(false);
+  const [serveNow, setServeNow] = useState(false);
   const [toolQuery, setToolQuery] = useState("");
   const [synthesizing, setSynthesizing] = useState(false);
   // Sampling — null leaves the model default
@@ -111,6 +113,7 @@ export function CreateAgentModal({
 
   const reset = () => {
     setTab("basics");
+    setServeNow(false);
     setName("");
     setDescription("");
     setInstructions("");
@@ -168,6 +171,7 @@ export function CreateAgentModal({
         ...samplingArgs,
         ...(guardrails ? { guardrails } : {}),
         ...(rules.length ? { rules } : {}),
+        ...(serveNow && !model.includes(":") ? { serve: true } : {}),
       });
       const createdName = name.trim();
       onOpenChange(false);
@@ -278,6 +282,8 @@ export function CreateAgentModal({
                   </select>
                 </div>
               </div>
+
+              <ServeNowToggle model={model} checked={serveNow} onChange={setServeNow} />
 
               <div>
                 <label className="eyebrow mb-1 block">Description</label>

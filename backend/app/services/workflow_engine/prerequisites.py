@@ -21,6 +21,8 @@ but may not do what is expected) · ``info``.
 from __future__ import annotations
 
 import asyncio
+
+from app.services import mistral_async
 import logging
 from typing import Any, Optional
 
@@ -306,7 +308,7 @@ async def _agent_items(step: WorkflowStep, client: Any, builder: dict) -> list[d
                                     "an existing one,", "then bind it to the step in the builder."],
                       action=builder)]
     try:
-        agent = await asyncio.to_thread(client.beta.agents.get, agent_id=agent_id)
+        agent = await mistral_async.call(client.beta.agents.get, agent_id=agent_id)
     except Exception as e:  # noqa: BLE001
         missing = "404" in str(e) or "not found" in str(e).lower()
         return [_item(key, "agent", title, "unmet", step_id=step.id,

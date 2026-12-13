@@ -13,7 +13,7 @@ backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../backen
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
-from app.services.workflow_engine.step_runners import run_step
+from app.services.workflow_engine.step_runners import open_mistral_review, run_step
 from app.services.workflow_engine.models import WorkflowStep, StepType
 
 class DynamicInput(BaseModel):
@@ -122,7 +122,7 @@ async def run_personal_loan_decision_letter_risk_scoring(variables: Dict[str, An
 )
 async def run_personal_loan_decision_letter_underwriting_decision(variables: Dict[str, Any]) -> Any:
     """Activity for step: underwriting_decision (agent)"""
-    step_def = WorkflowStep.model_validate(json.loads('{"id": "underwriting_decision", "type": "agent", "tier": "use_case", "config": {"agent_id": "ag_01a0de6c5e987479a6b27b8522909188", "query_template": "You are an underwriter reviewing a personal loan application. The applicant\'s notes (with personal data masked) are: \'{{step_personal_data_masking_output.masked_notes}}\'. The debt-to-income ratio category is \'{{step_debt_to_income_assessment_output.dti_category}}\', and the risk band is \'{{step_risk_scoring_output.risk_band}}\'.\\n\\nDecision rules:\\n- If the risk band is \'D\' or the DTI category is \'very_high\', decline the application.\\n- If the risk band is \'C\', refer the application unless the notes provide strong mitigating reasons.\\n- Otherwise, approve the application.\\n\\nRespond with a JSON object containing two fields: \'decision\' (one of \'approve\', \'refer\', \'decline\') and \'justification\' (1-3 sentences explaining the decision).", "guardrail_policy": "Restrict the agent to read-only access to domain knowledge and enforce PII redaction on all outputs."}, "next_steps": ["decision_letter_generation"], "description": "Reviews the masked notes, DTI category, and risk band to decide approve, refer, or decline with justification.", "parallel_group": null}'))
+    step_def = WorkflowStep.model_validate(json.loads('{"id": "underwriting_decision", "type": "agent", "tier": "use_case", "config": {"agent_id": "ag_01a0de6c5e987479a6b27b8522909188", "query_template": "You are an underwriter reviewing a personal loan application. The applicant\'s notes (with personal data masked) are: \'{{step_personal_data_masking_output.masked_notes}}\'. The debt-to-income ratio category is \'{{step_debt_to_income_assessment_output.dti_category}}\', and the risk band is \'{{step_risk_scoring_output.risk_band}}\'.\\n\\nDecision rules:\\n- If the risk band is \'D\' or the DTI category is \'very_high\', decline the application.\\n- If the risk band is \'C\', refer the application unless the notes provide strong mitigating reasons.\\n- Otherwise, approve the application.\\n\\nRespond with a JSON object containing two fields: \'decision\' (one of \'approve\', \'refer\', \'decline\') and \'justification\' (1-3 sentences explaining the decision).", "guardrail_policy": "Restrict the agent to read-only access to domain knowledge and enforce PII redaction on all outputs.", "output_fields": ["decision", "justification"]}, "next_steps": ["decision_letter_generation"], "description": "Reviews the masked notes, DTI category, and risk band to decide approve, refer, or decline with justification.", "parallel_group": null}'))
     result = await run_step(step_def, variables)
     if result.status == "failed":
         raise Exception(result.error or 'Step underwriting_decision failed')
@@ -134,7 +134,7 @@ async def run_personal_loan_decision_letter_underwriting_decision(variables: Dic
 )
 async def run_personal_loan_decision_letter_decision_letter_generation(variables: Dict[str, Any]) -> Any:
     """Activity for step: decision_letter_generation (agent)"""
-    step_def = WorkflowStep.model_validate(json.loads('{"id": "decision_letter_generation", "type": "agent", "tier": "use_case", "config": {"agent_id": "ag_01a0de6c5e9970a5ad9fc0c417fff3b3", "query_template": "Draft a decision letter for the applicant \'{{applicant_name}}\'. The loan terms are:\\n- EMI: \\u00a3{{step_loan_repayment_calculation_output.monthly_instalment}}\\n- Total payment: \\u00a3{{step_loan_repayment_calculation_output.total_payment}}\\n- Total interest: \\u00a3{{step_loan_repayment_calculation_output.total_interest}}\\n- GBP amount: \\u00a3{{step_currency_conversion_output.amount}} (converted from {{loan_currency}} at a rate of {{step_currency_conversion_output.rate}} on {{step_currency_conversion_output.date}})\\n\\nThe underwriting decision is \'{{step_underwriting_decision_output.decision}}\' with the justification: \'{{step_underwriting_decision_output.justification}}\'.\\n\\nThe letter must be polite, clear, and formatted for email delivery. Do not mention the risk score or any internal metrics.", "guardrail_policy": "Ensure the output does not include unmasked PII or internal metrics (e.g., risk score)."}, "next_steps": ["output_safety_validation"], "description": "Drafts a decision letter to the applicant with the loan terms and decision justification.", "parallel_group": null}'))
+    step_def = WorkflowStep.model_validate(json.loads('{"id": "decision_letter_generation", "type": "agent", "tier": "use_case", "config": {"agent_id": "ag_01a0de6c5e9970a5ad9fc0c417fff3b3", "query_template": "Draft a decision letter for the applicant \'{{applicant_name}}\'. The loan terms are:\\n- EMI: \\u00a3{{step_loan_repayment_calculation_output.monthly_instalment}}\\n- Total payment: \\u00a3{{step_loan_repayment_calculation_output.total_payment}}\\n- Total interest: \\u00a3{{step_loan_repayment_calculation_output.total_interest}}\\n- GBP amount: \\u00a3{{step_currency_conversion_output.amount}} (converted from {{loan_currency}} at a rate of {{step_currency_conversion_output.rate}} on {{step_currency_conversion_output.date}})\\n\\nThe underwriting decision is \'{{step_underwriting_decision_output.decision}}\' with the justification: \'{{step_underwriting_decision_output.justification}}\'.\\n\\nThe letter must be polite, clear, and formatted for email delivery. Do not mention the risk score or any internal metrics.", "guardrail_policy": "Ensure the output does not include unmasked PII or internal metrics (e.g., risk score).", "output_fields": ["decision_letter"]}, "next_steps": ["output_safety_validation"], "description": "Drafts a decision letter to the applicant with the loan terms and decision justification.", "parallel_group": null}'))
     result = await run_step(step_def, variables)
     if result.status == "failed":
         raise Exception(result.error or 'Step decision_letter_generation failed')
@@ -154,8 +154,6 @@ async def run_personal_loan_decision_letter_output_safety_validation(variables: 
 
 @workflows.workflow.define(
     name='personal_loan_decision_letter',
-    workflow_display_name='Personal Loan Decision Letter',
-    workflow_description='Assess a personal loan application and generate a decision letter for the applicant.',
     execution_timeout=timedelta(hours=24),
 )
 class PersonalLoanDecisionLetter:
@@ -165,6 +163,18 @@ class PersonalLoanDecisionLetter:
         self._progress: List[str] = []
         self._user_signals: List[str] = []
         self._last_result: Any = None
+        self._reviews: Dict[str, Any] = {}
+        self._pending_review: Optional[str] = None
+
+    @workflows.workflow.signal
+    def review_decision(self, payload: Dict[str, Any]) -> None:
+        """A person's decision on a human review step."""
+        self._reviews[str(payload.get("step_id"))] = payload
+
+    @workflows.workflow.query
+    def get_pending_review(self) -> Optional[str]:
+        """The human review step this execution is waiting on, if any."""
+        return self._pending_review
 
     # ── Signals (async fire-and-forget from UI / le Chat) ──────────
     @workflows.workflow.signal

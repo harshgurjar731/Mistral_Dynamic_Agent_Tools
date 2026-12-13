@@ -9,9 +9,10 @@ concurrently via ``asyncio.gather`` instead of a sequential loop.
 """
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
-from functools import partial
 from typing import Optional, AsyncGenerator
 
 from app.core.context import PipelineContext, ImageData
@@ -208,8 +209,8 @@ async def _agent_for_conversation(client, conversation_id: Optional[str]) -> Opt
     if known:
         return known
     try:
-        conv = await asyncio.to_thread(
-            partial(client.beta.conversations.get, conversation_id=conversation_id)
+        conv = await mistral_async.call(
+            client.beta.conversations.get, conversation_id=conversation_id
         )
         agent_id = getattr(conv, "agent_id", None)
         _remember_conversation(conversation_id, agent_id)
@@ -268,12 +269,10 @@ async def _process_tool_calls_parallel(
         tool_results = list(tool_results)
 
         logger.info("Submitting %d tool results", len(tool_results))
-        current_result = await asyncio.to_thread(
-            partial(
-                client.beta.conversations.append,
-                conversation_id=conversation_id,
-                inputs=tool_results,
-            )
+        current_result = await mistral_async.call(
+            client.beta.conversations.append,
+            conversation_id=conversation_id,
+            inputs=tool_results,
         )
 
     # Still asking for tools after the last allowed round: the budget ended the
@@ -309,7 +308,12 @@ class ExecutionLayer(Layer):
 
         # Determine which agent to use
         agent_id = ctx.agent_id or ctx.created_agent_id
-        client = ctx.client
+        # An agent that is not served on Mistral chats locally: its history is
+        # kept in this backend and replayed (services/local_conversations.py).
+        # Served agents and their conversations go to Mistral as before.
+        from app.services import local_conversations
+
+        client = local_conversations.wrap(ctx.client)
 
         rule_ctx, rules_token = await self._activate_rules(ctx, client, agent_id)
         try:
@@ -445,12 +449,10 @@ class ExecutionLayer(Layer):
 
         if ctx.conversation_id:
             # Follow-up
-            result = await asyncio.to_thread(
-                partial(
-                    client.beta.conversations.append,
-                    conversation_id=ctx.conversation_id,
-                    inputs=inputs,
-                )
+            result = await mistral_async.call(
+                client.beta.conversations.append,
+                conversation_id=ctx.conversation_id,
+                inputs=inputs,
             )
             result = await _process_tool_calls_parallel(
                 client, result, ctx.conversation_id, max_rounds, stats
@@ -472,8 +474,8 @@ class ExecutionLayer(Layer):
             return
 
         # New conversation
-        conv_result = await asyncio.to_thread(
-            partial(client.beta.conversations.start, agent_id=agent_id, inputs=inputs)
+        conv_result = await mistral_async.call(
+            client.beta.conversations.start, agent_id=agent_id, inputs=inputs
         )
 
         conversation_id = (

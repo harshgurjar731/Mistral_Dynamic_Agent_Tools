@@ -190,6 +190,9 @@ RULES: list[Rule] = [
     # Accounts
     _r(W, r"/auth/.*", SELF),
     _r("POST", r"/admin/auth/login", PUBLIC),
+    # A workflow's webhook: the unguessable token in the path is the credential
+    # (app/services/workflow_triggers.py).
+    _r("POST", r"/hooks/workflows/[^/]+", PUBLIC),
     _r(W, r"/admin/.*", ADMIN),
 
     # Settings — platform-wide, so changing them is for platform admins
@@ -229,6 +232,10 @@ RULES: list[Rule] = [
     # Agents
     _r("GET", r"/agents(/[^/]+)?", "perm", "agents.view"),
     _r(WRITE, r"/agents(/[^/]+)?", "perm", "agents.manage"),
+    # Where an agent runs, and serving / unserving it (agents_runtime.serving)
+    _r("GET", r"/agents/[^/]+/serving", "perm", "agents.view"),
+    _r("POST", r"/agents/[^/]+/(serve|unserve)", "perm", "agents.manage"),
+    _r("GET", r"/agent-providers", "perm", "agents.view", "agents.manage"),
 
     # Tools and MCP
     _r("GET", r"/tools(/.*)?", "perm", "tools.view"),
@@ -248,6 +255,9 @@ RULES: list[Rule] = [
     _r("POST|DELETE", r"/workflows/[^/]+/inputs/.*", "perm", "workflows.run"),
     _r("POST", r"/workflows/[^/]+/(publish|register|export)", "perm", "workflows.deploy"),
     _r(W, r"/workflows/[^/]+/deployment/.*", "perm", "workflows.deploy"),
+    # Phase 7 triggers start runs without a person: a schedule, a webhook, Le Chat.
+    _r(WRITE, r"/workflows/[^/]+/(schedule(/run)?|webhooks(/.*)?|chat-assistant)",
+       "perm", "workflows.deploy"),
     _r("GET", r"/workflows(/.*)?", "perm", "workflows.view"),
     _r(WRITE, r"/workflows(/.*)?", "perm", "workflows.manage"),
 

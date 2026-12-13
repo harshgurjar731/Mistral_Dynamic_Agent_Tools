@@ -340,6 +340,46 @@ PROVIDERS: list[dict] = [
     },
 ]
 
+# 6.5 / 6.6: Mistral runs the worker (app/remote_servers/mistral_managed.py).
+PROVIDERS.append({
+    "id": "mistral_managed",
+    "label": "Mistral managed",
+    "transport": "mistral",
+    "purposes": ["workflow"],
+    "icon": "cloud",
+    "description": "Mistral builds and runs the worker from a GitHub repository: the package is "
+                   "pushed there and the mistral CLI deploys it, with secrets bound by name from "
+                   "the workspace's Secrets Manager. Needs the GitHub connector in Studio and the "
+                   "mistral CLI on this backend's host.",
+    "fields": [
+        _f("github_repo", "GitHub repository", required=True, placeholder="acme/workflow-deploys",
+           help_="owner/name. Studio's GitHub connector must be able to read it."),
+        _f("github_token", "GitHub token", "password", required=True, secret=True,
+           help_="Push access to the repository. Used for the push only; stored encrypted."),
+        _f("branch", "Branch", placeholder="deploy/<workflow>",
+           help_="Empty: deploy/<workflow name>. Force-pushed on every deployment."),
+        _f("app_name", "App name", placeholder="<workflow name>", group="deployment"),
+        _f("secret_bindings", "Secret bindings", "textarea", group="deployment",
+           placeholder="MISTRAL_API_KEY=prod-mistral-key\nCRM_TOKEN=crm-token",
+           help_="ENV_NAME=SECRET_NAME per line: each environment variable is read from that "
+                 "Secrets Manager entry. Names only — no values."),
+        _f("hardened", "Hardened deployment", "select", default="auto", group="deployment",
+           options=[("auto", "When the workflow uses connectors"), ("on", "Always"),
+                    ("off", "Never")],
+           help_="A workflow using connectors runs as the triggering user (on_behalf_of)."),
+        _f("mistral_api_key", "Mistral API key for the CLI", "password", secret=True,
+           group="deployment", help_="Empty: the CLI's own login on this host."),
+        _f("deploy_command", "Deploy command", group="deployment",
+           default="mistral apps deploy --repo {repo_url} --branch {branch} --name {name}"
+                   "{bindings}{hardened}",
+           help_="Placeholders: {repo} {repo_url} {branch} {name} {workflow} {bindings} {hardened}."),
+        _f("agent_command", "SDK agent deploy command", group="deployment",
+           placeholder="mistral agents deploy --repo {repo_url} --branch {branch} --agent {agent}",
+           help_="Run once per Agents SDK agent in the package. Empty: none."),
+        _f("hardened_flag", "Hardened flag", default=" --hardened", group="deployment"),
+    ],
+})
+
 PROVIDERS_BY_ID = {p["id"]: p for p in PROVIDERS}
 
 

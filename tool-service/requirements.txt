@@ -2,9 +2,9 @@ fastapi[standard]
 uvicorn[standard]
 pydantic-settings
 python-dotenv
-# 2.8.0 is the version the backend is tested on; reasoning_effort (used by the
-# model routes in app/llm/routes.py) needs a 2.x SDK.
-mistralai>=2.8.0
+# Same pin as the backend (backend/requirements.txt); reasoning_effort (used by
+# the model routes in app/llm/routes.py) needs a 2.x SDK or later.
+mistralai>=2.9.3,<3
 httpx
 sqlalchemy
 # Validates specs, test inputs, arguments and outputs against JSON Schema.

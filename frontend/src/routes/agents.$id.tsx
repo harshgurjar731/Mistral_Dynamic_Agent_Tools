@@ -31,6 +31,7 @@ import { ChatSessionSidebar } from "@/components/chat/ChatSessionSidebar";
 import { TierSelector } from "@/components/chat/TierSelector";
 import { GlassPanel, GlassPanelHeader } from "@/components/glass/GlassPanel";
 import { GuardrailEditor } from "@/components/agents/GuardrailEditor";
+import { AgentServingControl, agentModelLabel } from "@/components/agents/AgentServing";
 import { RuleActivityList } from "@/components/rules/RuleActivityList";
 import { RuleSelector } from "@/components/rules/RuleSelector";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -569,7 +570,7 @@ function AgentsIdPage() {
         <div className="hidden items-center gap-2 sm:flex">
           <span className="inline-flex items-center gap-1.5 rounded-lg border border-blue/20 bg-blue/8 px-2 py-1 text-[10px] font-medium text-blue">
             <Sparkles className="size-3" />
-            {agent.model}
+            {agentModelLabel(agent)}
           </span>
           {currentDomains.length > 0 && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-indigo/20 bg-indigo/8 px-2 py-1 text-[10px] font-medium text-indigo">
@@ -581,6 +582,12 @@ function AgentsIdPage() {
 
         {/* Right actions */}
         <div className="flex items-center gap-2">
+          {!agent.protected && (
+            <AgentServingControl
+              agentId={id}
+              canEdit={allowed("POST", `/api/agents/${id}/serve`)}
+            />
+          )}
           {!agent.protected && allowed("DELETE", `/api/agents/${id}`) && (
             <button
               type="button"

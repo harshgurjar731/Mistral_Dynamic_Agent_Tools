@@ -1,5 +1,12 @@
 import { del, get, patch, post } from "./client";
-import type { Agent, PaginatedAgents, RuleRef } from "@/types";
+import type {
+  Agent,
+  AgentProviderStatus,
+  AgentServeMode,
+  AgentServingStatus,
+  PaginatedAgents,
+  RuleRef,
+} from "@/types";
 
 export interface AgentCreate {
   name: string;
@@ -21,6 +28,8 @@ export interface AgentCreate {
   guardrails?: Agent["guardrails"];
   /** Optional agent rules; always-on rules apply without being listed. */
   rules?: RuleRef[];
+  /** Serve it now (Mistral agents only). Omit to follow the workspace setting: design only by default. */
+  serve?: boolean;
 }
 
 export type AgentPatch = Partial<
@@ -63,4 +72,15 @@ export const agentsApi = {
   update: (id: string, body: AgentPatch) =>
     patch<Agent>(`/api/agents/${id}`, withGuardrailList(body)),
   remove: (id: string) => del<unknown>(`/api/agents/${id}`),
+  /** Where the agent runs: served on Mistral, on the Agents SDK, or locally. */
+  serving: (id: string) => get<AgentServingStatus>(`/api/agents/${id}/serving`),
+  /** Serve it; with no mode the runtime decides (Mistral, or the Agents SDK in the backend). */
+  serve: (id: string, mode?: AgentServeMode) =>
+    post<AgentServingStatus>(`/api/agents/${id}/serve`, mode ? { mode } : {}),
+  /** Stop serving it. Its definition stays, it runs locally and its chats keep their history. */
+  unserve: (id: string) => post<AgentServingStatus>(`/api/agents/${id}/unserve`),
+  providers: () =>
+    get<{ providers: AgentProviderStatus[]; key_names: Record<string, string> }>(
+      "/api/agent-providers",
+    ),
 };

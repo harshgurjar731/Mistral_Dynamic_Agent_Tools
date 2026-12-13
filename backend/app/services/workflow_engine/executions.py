@@ -32,12 +32,12 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-import httpx
 from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.dependencies import current_mistral_api_key
 from app.dependencies import get_mistral_client
+from app.services import http_pool
 from app.services.workflow_engine import engine, execution_logs
 from app.services.workflow_engine.models import WorkflowRun
 
@@ -337,23 +337,22 @@ def _detail_from_local_run(run: WorkflowRun) -> ExecutionDetail:
 # in the pinned client, so they are proxied directly. Everything else goes
 # through the SDK, which handles auth, retries and response parsing.
 
-_API_ROOT = "https://api.mistral.ai"
-
-
 def _headers() -> dict:
     return {"Authorization": f"Bearer {current_mistral_api_key()}"}
 
 
 async def _raw_get(path: str, params: dict | None = None, timeout: float = 20.0) -> Any:
-    async with httpx.AsyncClient(timeout=timeout) as http:
-        resp = await http.get(f"{_API_ROOT}{path}", headers=_headers(), params=params)
-        resp.raise_for_status()
-        if not resp.content:
-            return None
-        try:
-            return resp.json()
-        except ValueError:
-            return {"raw": resp.text}
+    # The pooled per-loop client (app.services.http_pool): status polls run
+    # several times a second while a run is watched, so keep-alive matters.
+    resp = await http_pool.mistral_async().get(path, headers=_headers(), params=params,
+                                               timeout=timeout)
+    resp.raise_for_status()
+    if not resp.content:
+        return None
+    try:
+        return resp.json()
+    except ValueError:
+        return {"raw": resp.text}
 
 
 # ── Reads ─────────────────────────────────────────────────────────────────────
@@ -567,6 +566,22 @@ async def fetch_workflow_events(execution_id: str) -> list[dict]:
     return events
 
 
+#: The run was cancelled. Workflows SDK v4 emits WORKFLOW_EXECUTION_CANCELED;
+#: Temporal histories spell it the same way.
+_CANCEL_EVENTS = ("WORKFLOW_EXECUTION_CANCELED", "WORKFLOW_EXECUTION_CANCELLED")
+
+
+def _cancel_running(steps, at: Optional[float]) -> None:
+    """Steps still running when the run was cancelled end with it, as CANCELLED."""
+    for step in steps:
+        if step.status in ("RUNNING", "RETRYING_AFTER_ERROR"):
+            step.status = "CANCELLED"
+            step.end_time_ms = at or step.end_time_ms
+            step.error = step.error or "Cancelled with the run."
+            if step.start_time_ms and step.end_time_ms:
+                step.duration_ms = float(max(0, step.end_time_ms - step.start_time_ms))
+
+
 def steps_from_workflow_events(events: list[dict], workflow_name: str = "") -> tuple[list[ExecutionStep], Optional[str]]:
     """Fold activity events into one step per activity task.
 
@@ -583,6 +598,9 @@ def steps_from_workflow_events(events: list[dict], workflow_name: str = "") -> t
 
         if kind == "WORKFLOW_EXECUTION_FAILED":
             workflow_failure = _failure_message(attrs) or workflow_failure
+            continue
+        if kind in _CANCEL_EVENTS:
+            _cancel_running(steps.values(), at)
             continue
         status = _ACTIVITY_STATUS.get(kind)
         if status is None:
@@ -689,6 +707,9 @@ def steps_from_history(history: Any, workflow_name: str = "") -> tuple[list[Exec
             continue
         if kind == "WORKFLOW_EXECUTION_TIMED_OUT":
             workflow_failure = workflow_failure or "The run timed out."
+            continue
+        if kind in _CANCEL_EVENTS:
+            _cancel_running(steps.values(), at)
             continue
         if kind == "ACTIVITY_TASK_SCHEDULED":
             activity = str((attrs.get("activityType") or attrs.get("activity_type") or {}).get("name")
@@ -1216,12 +1237,15 @@ _MAX_STREAM_SECONDS = 3600.0
 _LOG_POLL_SECONDS = 0.5
 
 
-async def _pump_workflow_stream(execution_id: str, queue: asyncio.Queue) -> None:
+async def _pump_workflow_stream(execution_id: str, queue: asyncio.Queue,
+                                nudge: Optional[asyncio.Event] = None) -> None:
     """Forward the workflow's own published events onto the queue.
 
     Reconnects on drop using ``last_event_id`` so a transient disconnect does
     not lose events. Gives up quietly if the workflow publishes no stream at
-    all — most do not, and that is not an error.
+    all — most do not, and that is not an error. Every event also sets
+    ``nudge``: something happened, so the status pump reads the run now
+    instead of at its next poll.
     """
     last_event_id: Optional[str] = None
     failures = 0
@@ -1244,6 +1268,8 @@ async def _pump_workflow_stream(execution_id: str, queue: asyncio.Queue) -> None
                     # them would put blank rows in the event log.
                     if payload is None and not name:
                         continue
+                    if nudge is not None:
+                        nudge.set()
                     await queue.put(("workflow_event", {
                         "id": getattr(event, "id", None),
                         "event": name,
@@ -1284,8 +1310,17 @@ async def _pump_logs(execution_id: str, queue: asyncio.Queue) -> None:
         await asyncio.sleep(_LOG_POLL_SECONDS)
 
 
-async def _pump_status(execution_id: str, queue: asyncio.Queue) -> None:
-    """Poll execution status + step progress until the execution is terminal."""
+#: The least time between two status reads, however often the stream nudges.
+_NUDGE_MIN_SECONDS = 0.25
+
+
+async def _pump_status(execution_id: str, queue: asyncio.Queue,
+                       nudge: Optional[asyncio.Event] = None) -> None:
+    """Poll execution status + step progress until the execution is terminal.
+
+    Waits ``_POLL_FAST_SECONDS``/``_POLL_SLOW_SECONDS`` between reads, or less
+    when ``nudge`` is set by a stream event (never under ``_NUDGE_MIN_SECONDS``).
+    """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _MAX_STREAM_SECONDS
     polls = 0
@@ -1331,9 +1366,17 @@ async def _pump_status(execution_id: str, queue: asyncio.Queue) -> None:
                 return
 
         polls += 1
-        await asyncio.sleep(
-            _POLL_FAST_SECONDS if polls < _FAST_POLL_WINDOW else _POLL_SLOW_SECONDS
-        )
+        interval = _POLL_FAST_SECONDS if polls < _FAST_POLL_WINDOW else _POLL_SLOW_SECONDS
+        if nudge is None:
+            await asyncio.sleep(interval)
+        else:
+            await asyncio.sleep(_NUDGE_MIN_SECONDS)
+            if not nudge.is_set():  # nothing yet: wait out the interval, or the next event
+                try:
+                    await asyncio.wait_for(nudge.wait(), timeout=max(0.0, interval - _NUDGE_MIN_SECONDS))
+                except asyncio.TimeoutError:
+                    pass
+            nudge.clear()
 
     await queue.put(("done", {"execution_id": execution_id, "status": "TIMED_OUT"}))
 
@@ -1346,8 +1389,9 @@ async def stream_execution(execution_id: str):
     """
     queue: asyncio.Queue = asyncio.Queue()
 
-    status_task = asyncio.create_task(_pump_status(execution_id, queue))
-    stream_task = asyncio.create_task(_pump_workflow_stream(execution_id, queue))
+    nudge = asyncio.Event()
+    status_task = asyncio.create_task(_pump_status(execution_id, queue, nudge))
+    stream_task = asyncio.create_task(_pump_workflow_stream(execution_id, queue, nudge))
     log_task = asyncio.create_task(_pump_logs(execution_id, queue))
     tasks = (status_task, stream_task, log_task)
 

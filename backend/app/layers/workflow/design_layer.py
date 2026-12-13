@@ -21,7 +21,7 @@ import asyncio
 import json
 import logging
 
-from app.config import resolve_agent_model, settings
+from app.config import resolve_agent_model, selectable_models_block, settings
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS, decide, parse_json
 from app.core.specs import AgentSpec, GuardrailSpec
@@ -156,7 +156,7 @@ class AgentDesignLayer(WorkflowStepLayer):
                         library_descriptions=inv.get("library_descriptions", ""),
                         library_ids=json.dumps(inv.get("library_ids", [])),
                     ) + process_block + guidance_text + industry_text + prerequisites.block(ctx, cap.id)
-                    + design_block(spec, cap),
+                    + design_block(spec, cap) + selectable_models_block(),
                     phase=f"agent design ({cap.id})",
                     timeout_ms=LONG_TIMEOUT_MS,
                     temperature=0.2,

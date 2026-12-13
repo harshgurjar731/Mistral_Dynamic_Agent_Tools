@@ -25,7 +25,8 @@ export interface ProviderField {
 export interface ServerProvider {
   id: string;
   label: string;
-  transport: "http" | "ssh";
+  /** "mistral": Mistral managed (pushed to GitHub, deployed by the mistral CLI). */
+  transport: "http" | "ssh" | "mistral";
   purposes: ServerPurpose[];
   icon: string;
   description: string;
@@ -124,7 +125,8 @@ export interface RemoteServer {
   purpose: ServerPurpose;
   provider: string;
   provider_label: string;
-  transport: "http" | "ssh";
+  /** "mistral": Mistral managed (pushed to GitHub, deployed by the mistral CLI). */
+  transport: "http" | "ssh" | "mistral";
   config: Record<string, unknown>;
   /** Names of stored secrets — values are never returned. */
   secrets_set: string[];

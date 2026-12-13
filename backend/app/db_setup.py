@@ -34,6 +34,9 @@ def prepare_database(*, seed_rules: bool = True) -> None:
     import app.services.workflow_engine.reviews  # noqa: F401
     import app.services.workflow_engine.run_history  # noqa: F401
     import app.auth.models  # noqa: F401
+    import app.agents_runtime.definitions  # noqa: F401 — agent_definitions
+    import app.services.local_conversations  # noqa: F401 — local chats of unserved agents
+    import app.services.workflow_triggers  # noqa: F401 — schedules and webhooks (phase 7)
     from app.database import create_tables
 
     create_tables()
@@ -57,6 +60,9 @@ def prepare_database(*, seed_rules: bool = True) -> None:
     revisions_schema()
     ontology_knowledge.ensure_schema()
     rag_schema.ensure_schema()
+    from app.agents_runtime import definitions as agent_definitions
+
+    agent_definitions.ensure_schema()
 
     # The built-in process template, so process documents can be checked
     # before anyone uploads a template of their own.

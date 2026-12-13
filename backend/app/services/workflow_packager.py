@@ -182,6 +182,54 @@ async def _resolve_dynamic_tools(wanted: dict[str, tuple[int | None, str]]) -> l
 _SQL_TOOLS = {"execute_sql_query", "get_database_schema"}
 
 
+def _agent_runtime(agent_id: str) -> tuple[str, str]:
+    """``(runtime, provider)`` the platform runs this agent with (beta_api/mistral without a row)."""
+    from app.agents_runtime import definitions
+
+    row = definitions.get(agent_id) or {}
+    return row.get("runtime") or "beta_api", row.get("provider") or "mistral"
+
+
+def _requirement_lines(filename: str) -> list[str]:
+    """The requirement lines of one of the backend's requirements files."""
+    try:
+        text = (_BACKEND_DIR / filename).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [line.split("#", 1)[0].strip() for line in text.splitlines()
+            if line.split("#", 1)[0].strip()]
+
+
+def _uses_agents_sdk(manifest: DeploymentManifest) -> bool:
+    return any(a.runtime == "sdk" for a in manifest.agents)
+
+
+def _constraints() -> str:
+    """``name==version`` for every package installed here: the versions this platform runs.
+
+    The package installs against it (``pip install -c constraints.txt``), so a
+    deployment gets the versions the workflow was built and tested with, not
+    whatever is newest on the day it is deployed. Constraints only pin what
+    gets installed; packages that exist only here (Windows-only, development
+    tools) change nothing.
+    """
+    from importlib import metadata
+
+    pins: dict[str, str] = {}
+    for dist in metadata.distributions():
+        name = (dist.metadata.get("Name") or "").strip()
+        if not name or not dist.version:
+            continue
+        direct = dist.read_text("direct_url.json") or ""
+        if '"editable": true' in direct or '"file:' in direct:
+            continue  # a local checkout: no index has that version
+        pins[name.lower().replace("_", "-")] = dist.version
+    lines = [f"{n}=={v}" for n, v in sorted(pins.items())]
+    return ("# The versions the platform that built this package runs (generated).\n"
+            "# Delete this file to install the newest compatible versions instead.\n"
+            + "".join(f"{line}\n" for line in lines))
+
+
 def _env_slug(name: str) -> str:
     return re.sub(r"[^0-9A-Za-z]+", "_", name).strip("_").upper() or "CONNECTOR"
 
@@ -389,8 +437,11 @@ async def build_deployment_manifest(workflow_def: WorkflowDefinition, client) ->
                 raw_tools = agent.get("tools") or []
                 tool_defs = [t for t in raw_tools if isinstance(t, dict) and t.get("type") != "connector"]
                 attached = [c for c in (agent.get("connectors") or []) if c.get("connector_id")]
+                runtime, provider = _agent_runtime(agent["id"])
                 agent_specs[agent["id"]] = DeploymentAgentSpec(
                     source_agent_id=agent["id"],
+                    runtime=runtime,
+                    provider=provider,
                     name=agent.get("name") or agent["id"],
                     model=agent.get("model") or settings.DEFAULT_AGENT_MODEL,
                     description=agent.get("description"),
@@ -664,6 +715,9 @@ def _render_compose(manifest: DeploymentManifest, sql) -> str:
         for d in deps:
             lines += [f"      {d}:", "        condition: service_healthy"]
     lines.append("    restart: unless-stopped")
+    # The worker drains for up to WORKER_STOP_GRACE_SECONDS (30 s) on stop;
+    # Docker's default 10 s would kill it mid-activity.
+    lines.append("    stop_grace_period: 40s")
     if graph:
         lines += [
             "",
@@ -802,7 +856,10 @@ def build_package_zip(workflow_def: WorkflowDefinition, manifest: DeploymentMani
         indent=2, exclude={"dynamic_tools": {"__all__": {"source_code"}}})
     requirements = sorted({r for t in manifest.dynamic_tools for r in t.requirements}
                           | set(_db_requirements(sql))
-                          | {d.pip for d in manifest.databases if d.pip})
+                          | {d.pip for d in manifest.databases if d.pip}
+                          # An agent set to the Agents SDK runtime needs the SDK where it runs.
+                          | (set(_requirement_lines("requirements-agents.txt"))
+                             if _uses_agents_sdk(manifest) else set()))
     database_seed = None
     if manifest.databases:
         from app.db_connections import portable
@@ -827,6 +884,8 @@ def build_package_zip(workflow_def: WorkflowDefinition, manifest: DeploymentMani
         zf.writestr("backend/deploy_manifest.json", manifest_json)
         zf.writestr("backend/requirements-tools.txt",
                     "".join(f"{r}\n" for r in requirements) or "# none\n")
+        if settings.PACKAGE_PIN_VERSIONS:
+            zf.writestr("backend/constraints.txt", _constraints())
         if knowledge is not None:
             zf.writestr("backend/seed/knowledge.json", json.dumps(knowledge))
         # The agents are held to the same rules as on the platform.

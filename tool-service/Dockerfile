@@ -1,4 +1,6 @@
-FROM python:3.11-slim
+# 3.12: the same Python as the backend and the workflow workers; the Mistral
+# Workflows and Agents SDKs publish no release for 3.11.
+FROM python:3.12-slim
 WORKDIR /app
 
 # Install service dependencies

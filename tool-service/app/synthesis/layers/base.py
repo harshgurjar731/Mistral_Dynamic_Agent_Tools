@@ -51,6 +51,8 @@ class SynthesisContext:
     #: Worked examples G7 corrected: [{"case_id", "was", "now"}].
     corrections: list[dict] = field(default_factory=list)
     review: Any = None
+    #: 5.7: the advisory live run's outcome (app/synthesis/live_sandbox.py), if any.
+    live_check: Optional[dict] = None
     #: (tool_id, version_no, status) once G9 has stored the version.
     registered: Optional[tuple] = None
     #: The job's answer. A layer that sets it and returns ends the pipeline.

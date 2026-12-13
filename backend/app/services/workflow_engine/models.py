@@ -23,6 +23,9 @@ class StepType(str, Enum):
 class WorkflowStatus(str, Enum):
     PENDING = "PENDING"
     RUNNING = "RUNNING"
+    #: Mistral-hosted runs only: an activity failed and Temporal is waiting to
+    #: retry it. Still running — not terminal.
+    RETRYING_AFTER_ERROR = "RETRYING_AFTER_ERROR"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
@@ -111,6 +114,12 @@ class WorkflowDefinition(BaseModel):
     # runs, so they are part of the semantic hash — but only when present, so
     # adding the field did not mark every published workflow as edited.
     rules: list[RuleRef] = Field(default_factory=list)
+
+    # Phase 7: offer the published workflow in Mistral's chat assistant (Le Chat
+    # / Vibe Work) — the registered record's available_in_chat_assistant. Not
+    # part of the semantic hash: it changes where it can be started, not how
+    # it runs. Its schedule and webhooks live in app.services.workflow_triggers.
+    available_in_chat: bool = False
 
     # Read from the storage record, never persisted inside the definition —
     # the record's own columns are the source of truth.
@@ -314,6 +323,11 @@ class DeploymentAgentSpec(BaseModel):
     connector_ids: list[str] = Field(default_factory=list)
     #: ``{"connector_name", "tool_configuration"}`` per attached connector.
     connectors: list[dict] = Field(default_factory=list)
+    #: Which agent runtime runs it and whose model it calls, from the
+    #: platform's ``agent_definitions`` row (app.agents_runtime); bootstrap
+    #: records the same choice for the agent it creates.
+    runtime: str = "beta_api"
+    provider: str = "mistral"
 
 
 class DeploymentDynamicTool(BaseModel):

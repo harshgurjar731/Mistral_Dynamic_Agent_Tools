@@ -114,12 +114,18 @@ export interface PublicConfig {
     chat_default_model: string;
     orchestrator_model: string;
     tiers: { large: string; medium: string; small: string };
+    /** The allow list; another provider's models carry a prefix ("openai:gpt-5") and are
+     * listed only when this workspace's vault holds that provider's key. */
     choices: { value: string; label: string }[];
+    /** Each model provider and whether its key is in this workspace's vault. */
+    providers?: { provider: string; secret: string | null; usable: boolean; reason: string }[];
     /** Every model the account can call. */
     catalog: SlimModel[];
   };
   /** The frontend's own settings (UI_*). */
   ui: Record<string, SettingValue>;
+  /** Backend features offered only when on. */
+  features?: { http_connectors?: boolean };
   catalog: CatalogMeta;
 }
 

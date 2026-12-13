@@ -134,3 +134,7 @@ SOLUTION_GALLERY_DESCRIPTION.md
 SOLUTION_GALLERY_DESCRIPTION_SHORT.md
 google_dynamic_solution_md_files/
 mistral_dynamic_solution_md_files/
+
+# Generated `agents serve` projects of agents served as Agents SDK workers
+# (backend/app/agents_runtime/sdk_serving.py, AGENT_SERVE_DIR).
+agent_serve/

@@ -120,11 +120,13 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
     if connector_slots:
         lines += [
             "from mistralai.workflows import Depends",
-            "from mistralai.workflows.plugins.mistralai.connectors import (",
-            "    ToolCallClient,",
-            "    connector,",
-            "    uses_connectors,",
-            ")",
+            "from mistralai.workflows.plugins.mistralai.connectors import connector, uses_connectors",
+            # Workflows SDK v4 renamed ToolCallClient to ConnectorClient; the
+            # module imports whichever the installed SDK has, so it loads on both.
+            "try:",
+            "    from mistralai.workflows.plugins.mistralai.connectors import ConnectorClient",
+            "except ImportError:  # Workflows SDK v3",
+            "    from mistralai.workflows.plugins.mistralai.connectors import ToolCallClient as ConnectorClient",
         ]
 
     lines += [
@@ -198,7 +200,7 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
 
         if slot_var:
             # Connector activities cannot delegate to run_step(): the SDK
-            # injects the ToolCallClient through the activity signature, and
+            # injects the ConnectorClient through the activity signature, and
             # that client is what carries the caller's credentials. Only the
             # argument templating is shared with the local runner.
             tool_name = str((step.config or {}).get("tool_name", ""))
@@ -209,7 +211,7 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
                 ")",
                 f"async def {fn}(",
                 "    variables: Dict[str, Any],",
-                f"    _client: ToolCallClient = Depends({slot_var}),",
+                f"    _client: ConnectorClient = Depends({slot_var}),",
                 ") -> Any:",
                 f"    \"\"\"Activity for step: {_doc(step.id)} (connector)\"\"\"",
                 f"    step_def = WorkflowStep.model_validate(json.loads({step_json_repr}))",
@@ -249,10 +251,12 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
     display_name = workflow_def.name.replace("_", " ").title()
     description = workflow_def.description or display_name
 
+    # Display name and description are not in the code: Workflows SDK v4
+    # removed them from @workflow.define (v3 deprecated them). They are set on
+    # the registered workflow with PUT /v1/workflows/{id} instead
+    # (remote_workflows.sync_metadata), which works on both majors.
     define_args = [
         f"    name={_lit(workflow_def.name)},",
-        f"    workflow_display_name={_lit(display_name)},",
-        f"    workflow_description={_lit(description)},",
         "    execution_timeout=timedelta(hours=24),",
     ]
     # on_behalf_of runs the workflow under the triggering user's identity, so a

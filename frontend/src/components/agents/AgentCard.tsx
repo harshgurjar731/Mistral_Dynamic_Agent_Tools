@@ -5,6 +5,7 @@ import { tierIdentity } from "@/lib/status";
 import type { Agent, AnnotationMap } from "@/types";
 import { cn } from "@/lib/utils";
 import { CreatedAt } from "@/components/shared/CreatedAt";
+import { ServedBadge, agentModelLabel } from "@/components/agents/AgentServing";
 
 export function AgentCard({
   agent,
@@ -64,8 +65,9 @@ export function AgentCard({
         <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1 rounded-md border border-blue/20 bg-blue/8 px-1.5 py-0.5 font-mono text-[10px] text-blue">
             <Sparkles className="size-2.5" />
-            {agent.model}
+            {agentModelLabel(agent)}
           </span>
+          {agent.served !== undefined && <ServedBadge agent={agent} />}
           {hasGuardrails && (
             <span
               title="Moderation guardrail active"

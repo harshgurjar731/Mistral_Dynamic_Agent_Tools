@@ -68,6 +68,9 @@ class PrereqItem:
     operations: str = ""
     connector_id: Optional[str] = None
     connector_name: Optional[str] = None
+    #: 5.10: the API's OpenAPI 3.x document, when the planner knows it — the user
+    #: may register an HTTP connector from it (HTTP_CONNECTORS_ENABLED).
+    openapi_url: str = ""
 
     # ── database items ──
     #: postgresql | mysql | mariadb | mssql | sqlite | "" (unknown)

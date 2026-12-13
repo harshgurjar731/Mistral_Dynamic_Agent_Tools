@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     # connection is refused — a container restart takes 15-30s, and a workflow
     # step that fails on the first refusal fails the whole run.
     TOOL_SERVICE_WAIT_SECONDS: float = 90.0
+    # Run approved tool code inside the backend (app/services/local_tools.py):
+    # the source is fetched from the Tool Service once and cached, and each
+    # call skips the HTTP round trip. Tools it cannot run here go to the Tool
+    # Service as before.
+    TOOL_EXECUTION_IN_BACKEND: bool = True
 
     # Database
     DATABASE_URL: str = f"sqlite:///{os.path.join(os.path.dirname(os.path.dirname(__file__)), 'sql_app.db')}"
@@ -243,6 +248,62 @@ class Settings(BaseSettings):
     WORKFLOW_MAX_STEPS: int = 20
     WORKFLOW_STEP_TIMEOUT: int = 60
 
+    # How a connector step on the local engine (and the UI's "test tool") calls
+    # the connector tool. "direct": POST /v1/connectors/{id}/tools/{tool}/call,
+    # which Mistral has deprecated (no removal date yet). "conversation": a
+    # one-tool conversation with the connector attached, which Mistral runs
+    # server-side. Deployed workflows use the Workflows SDK's connector client
+    # either way. See app/services/connector_service.py.
+    CONNECTOR_CALL_MODE: str = "direct"
+    # 5.8: agents served on Mistral get the Tool Service's tools through a
+    # custom connector (the Tool Service's POST /mcp-server), so Mistral runs
+    # them server-side. Off, unset URL/token, or any failure: function tools
+    # and this backend's call-tool loop, as before. See
+    # app/services/tool_service_connector.py.
+    TOOLS_VIA_MCP_CONNECTOR: bool = False
+    # 5.10 (Mistral private preview): an integration whose API publishes an
+    # OpenAPI 3.x document can be registered as an HTTP connector (protocol
+    # "http") instead of being written as code. Off: MCP connectors and code
+    # only. See connector_service.create_http_connector.
+    HTTP_CONNECTORS_ENABLED: bool = False
+    # Where Mistral reaches the Tool Service's MCP endpoint, e.g.
+    # https://tools.example.com/mcp-server (must be public).
+    TOOL_SERVICE_PUBLIC_MCP_URL: str = ""
+    # The Tool Service's MCP_SERVER_TOKEN. Environment only, never a setting row.
+    TOOL_SERVICE_MCP_TOKEN: str = ""
+    # Which runtime runs an agent that names none (app.agents_runtime.registry):
+    # beta_api (Mistral-hosted agents, today's path) or sdk (Mistral Agents SDK,
+    # needs mistralai-agents; agents it cannot run stay on beta_api).
+    AGENT_RUNTIME_DEFAULT: str = "beta_api"
+    #: The model that drives a "conversation" connector call.
+    CONNECTOR_CALL_MODEL: str = "mistral-medium-latest"
+
+    # Hold each workflow step to the agent version it was published against
+    # (app/services/workflow_engine/agent_versions.py). Off: steps run the
+    # live agent, so an agent edit changes every workflow using it.
+    WORKFLOW_PIN_AGENT_VERSIONS: bool = False
+    # How long a stopping worker may drain before it is killed. Workflows SDK
+    # v4 lets running activities finish for up to 25 s after SIGTERM.
+    WORKER_STOP_GRACE_SECONDS: float = 30.0
+    # Deployment packages install the exact package versions this platform
+    # runs (backend/constraints.txt in the package), so a deploy months later
+    # gets what the workflow was built and tested with.
+    PACKAGE_PIN_VERSIONS: bool = True
+
+    # ── Agent serving (Mistral 2.0) ─────────────────────────────────────
+    # Off: planners and the Create Agent form only design an agent (kept in
+    # agent_definitions, addressed as local_<id>); it runs locally until a
+    # person serves it. On: Mistral-model agents are created on Mistral at once.
+    AGENT_SERVE_ON_CREATE: bool = False
+    # Where `agents serve` projects for SDK-worker agents are generated.
+    AGENT_SERVE_DIR: str = "../agent_serve"
+    # Restart SDK-worker agents when the backend starts.
+    AGENT_SDK_WORKERS_ENABLED: bool = True
+    # Local chats (unserved agents): entries replayed before older ones are
+    # summarised, and the model that writes the summary ("" = the default agent model).
+    LOCAL_CHAT_MAX_ENTRIES: int = 40
+    LOCAL_CHAT_SUMMARY_MODEL: str = ""
+
     # Mistral Workflows Worker
     DEPLOYMENT_NAME: str = "default"
     MISTRAL_WORKER_ENABLED: bool = True
@@ -336,8 +397,31 @@ def resolve_agent_model(choice: str | None) -> str:
     if name in tiers:
         return tiers[name]
     if name and name in settings.agent_model_choices:
-        return name
+        # An OpenAI or Anthropic model only when this workspace holds its key.
+        from app.agents_runtime import providers
+
+        if providers.available(providers.split_model(name)[0]):
+            return name
     return settings.DEFAULT_AGENT_MODEL
+
+
+def selectable_models_block() -> str:
+    """For a planner's prompt: every model it may pick beyond the three tiers.
+
+    The Settings list (AGENT_MODEL_CHOICES) less the models of providers this
+    workspace has no key for. A non-Mistral model runs on the Agents SDK.
+    "" when the tiers are all there is.
+    """
+    from app.agents_runtime import providers
+
+    tiers = {"mistral-large-latest", "mistral-medium-latest", "mistral-small-latest"}
+    extra = [m for m in providers.usable_choices(settings.agent_model_choices) if m not in tiers]
+    if not extra:
+        return ""
+    lines = "\n".join(f"- {m}" for m in extra)
+    return ("\n\nMODELS YOU MAY ALSO CHOOSE (put the exact id in \"model\"; prefer a tier unless "
+            "the task needs one of these; an id with a provider prefix such as openai: or "
+            "anthropic: runs on that provider's model):\n" + lines + "\n")
 
 
 def map_model_name(model_name: str) -> str:

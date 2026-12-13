@@ -1,0 +1,13 @@
+# Mistral Workflows worker (Temporal). Installed together with requirements.txt
+# wherever the worker runs: the backend image (WITH_MISTRAL_WORKFLOWS=true),
+# packaged workflows (deploy_templates/Dockerfile, run.sh) and local development.
+#
+# Workflows SDK v4. Compiled workflow modules load on v3 and v4 alike (no
+# display name or description in @workflow.define; ConnectorClient with a
+# ToolCallClient fallback), so going back to ">=3.19,<4" needs no code change.
+# Modules compiled before this upgrade do not load on v4: regenerate them with
+# scripts/recompile_workflows.py. v4 also needs, and _worker_inner.py sets:
+# DEPLOYMENT_NAME, and EMITTED_EVENT_CATEGORIES including ACTIVITY (the run
+# page's step progress is built from activity events).
+# v4 requires mistralai>=2.9.3,<4 and temporalio>=1.35,<1.38.
+mistralai-workflows[mistralai]>=4.2,<5

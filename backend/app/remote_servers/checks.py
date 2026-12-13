@@ -388,6 +388,10 @@ async def run_checks(provider_id: str, config: dict, secrets: dict) -> dict:
     try:
         if provider["transport"] == "ssh":
             await _check_ssh(config, secrets, report)
+        elif provider["transport"] == "mistral":
+            from app.remote_servers import mistral_managed
+
+            await mistral_managed.check(config, secrets, report)
         else:
             await _check_http(provider, config, secrets, report)
     except Exception as e:  # a check must never 500 the request

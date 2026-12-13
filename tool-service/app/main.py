@@ -83,6 +83,12 @@ from app.routes import settings as settings_routes  # noqa: E402
 
 app.include_router(settings_routes.router)
 
+# 5.8: this service as an MCP server, for a Mistral custom connector
+# (off unless MCP_SERVER_TOKEN is set).
+from app.routes import mcp_server  # noqa: E402
+
+app.include_router(mcp_server.router)
+
 # MCP routes (Phase 4)
 try:
     from app.routes import mcp

@@ -79,7 +79,8 @@ def verify(key: str) -> KeyCheck:
 def same_workspace(old_key: str, new_key: str) -> Optional[bool]:
     """True/False when it can be told, None when the old key sees no agent."""
     try:
-        r = httpx.get(f"{_base()}/v1/agents", params={"page": 0, "page_size": 1},
+        # Cursor listing: the page-numbered GET /v1/agents is deprecated.
+        r = httpx.get(f"{_base()}/v1/agents/pages", params={"page_size": 1},
                       headers={"Authorization": f"Bearer {normalise(old_key)}"}, timeout=_TIMEOUT)
         if r.status_code != 200:
             return None

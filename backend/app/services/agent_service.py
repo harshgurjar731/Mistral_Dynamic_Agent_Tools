@@ -5,8 +5,9 @@ and SDK client for create/update/delete.
 """
 
 import asyncio
+
+from app.services import mistral_async
 import logging
-from functools import partial
 
 import httpx
 from mistralai.client import Mistral
@@ -263,11 +264,28 @@ def _extract_completion_args(agent: dict) -> dict:
     }
 
 # Direct HTTP client for endpoints where SDK has sentinel issues
+def _agent_write_hook(response: httpx.Response) -> None:
+    from app.services.agent_listing import agent_write_hook
+
+    agent_write_hook(response)
+
+
+def _local_agents_transport():
+    from app.agents_runtime.local_agents_http import LocalAgentsTransport
+
+    return LocalAgentsTransport()
+
+
 _http_client = httpx.Client(
     base_url="https://api.mistral.ai",
+    # /v1/agents/{id} of an agent not served on Mistral is answered from its
+    # stored definition (app.agents_runtime.local_agents_http).
+    transport=_local_agents_transport(),
     # The calling workspace's key, per request (app.dependencies).
     auth=MistralKeyAuth(),
     timeout=30.0,
+    # A write to /v1/agents drops that key's cached agent listing.
+    event_hooks={"response": [_agent_write_hook]},
 )
 
 
@@ -403,14 +421,18 @@ def _resolve_tier(agent_id: str | None, name: str, instructions: str, explicit: 
 
 
 async def list_agents(client: Mistral, page: int = 0, page_size: int = 20) -> dict:
-    """List all agents via direct HTTP (bypasses SDK sentinel serialization)."""
-    try:
-        resp = _http_client.get("/v1/agents", params={"page": page, "page_size": page_size})
-        resp.raise_for_status()
-        data = resp.json()
+    """One page of the workspace's agents, as the UI shows them.
 
-        # API returns an array directly per OpenAPI spec
-        agent_list = data if isinstance(data, list) else data.get("data", data)
+    Read through the cursor listing (``app.services.agent_listing``): the
+    page-numbered ``GET /v1/agents`` is deprecated. The full list is cached for
+    a few seconds per key, so paging through it does not re-read every agent.
+    """
+    from app.services import agent_listing
+
+    try:
+        everything = await asyncio.to_thread(agent_listing.all_raw, _http_client)
+        agent_list = agent_listing.page_of(everything, page, page_size)
+        total = len(everything)
 
         # One annotation query for the whole page. Resolving tiers one agent at
         # a time here would be 40 round trips on a list endpoint.
@@ -452,6 +474,10 @@ async def list_agents(client: Mistral, page: int = 0, page_size: int = 20) -> di
                         or _infer_tier(a_name, a_instr)
                     ),
                     **_extract_completion_args(agent),
+                    # Where it runs (agent_listing.with_local).
+                    "served": bool(agent.get("served", True)),
+                    "serve_mode": agent.get("serve_mode", "mistral"),
+                    "provider": agent.get("provider") or "mistral",
                 })
             else:
                 meta = getattr(agent, "metadata", None)
@@ -486,13 +512,13 @@ async def list_agents(client: Mistral, page: int = 0, page_size: int = 20) -> di
                     "presence_penalty": ca_dict.get("presence_penalty"),
                 })
         # Paginated response format for frontend useInfiniteQuery
-        total_pages = 1 if len(agents) < page_size else page + 2
         return {
             "items": agents,
             "page": page,
             "page_size": page_size,
-            "total_pages": total_pages,
+            "total_pages": max(1, -(-total // max(page_size, 1))),
             "count": len(agents),
+            "total": total,
         }
     except httpx.HTTPStatusError as e:
         logger.error(f"Failed to list agents: {e.response.text}")
@@ -500,6 +526,23 @@ async def list_agents(client: Mistral, page: int = 0, page_size: int = 20) -> di
     except Exception as e:
         logger.error(f"Failed to list agents: {e}")
         raise MistralAPIError(f"Failed to list agents: {str(e)}")
+
+
+def _serving_fields(agent_id: str, agent: dict) -> dict:
+    """Where the agent runs (agents_runtime.serving), for the agent page."""
+    try:
+        from app.agents_runtime import serving
+
+        info = serving.status(agent_id)
+    except Exception:  # noqa: BLE001
+        info = {}
+    return {
+        "served": bool(info.get("served", agent.get("served", True))),
+        "serve_mode": info.get("serve_mode", agent.get("serve_mode", "mistral")),
+        "runtime": info.get("runtime") or agent.get("runtime") or "beta_api",
+        "provider": info.get("provider") or agent.get("provider") or "mistral",
+        "default_serve_mode": info.get("default_serve_mode", "mistral"),
+    }
 
 
 async def get_agent(client: Mistral, agent_id: str) -> dict:
@@ -529,6 +572,7 @@ async def get_agent(client: Mistral, agent_id: str) -> dict:
             "tier": _resolve_tier(agent.get("id"), a_name, a_instr, explicit_tier),
             "guardrails": agent.get("guardrails") or [],
             **_extract_completion_args(agent),
+            **_serving_fields(agent_id, agent),
         }
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 404:
@@ -611,7 +655,14 @@ async def create_agent(client: Mistral, data: dict) -> dict:
         if guardrails:
             create_kwargs["guardrails"] = guardrails
 
-        agent = await asyncio.to_thread(partial(client.beta.agents.create, **create_kwargs))
+        # Designed here and run locally until served (agents_runtime.serving),
+        # unless the form asked to serve it now. A model with a provider prefix
+        # (openai:…, anthropic:…) is kept as chosen.
+        from app.agents_runtime import serving
+
+        if ":" in str(data.get("model") or ""):
+            create_kwargs["model"] = data["model"]
+        agent = await serving.create(client, create_kwargs, origin="manual", serve=data.get("serve"))
         record_agent_annotations(agent.id, data, source="user")
         rule_outcomes = rules_apply.finish_agent(agent.id, prepared, rule_selection, default_source="user")
 
@@ -634,6 +685,7 @@ async def create_agent(client: Mistral, data: dict) -> dict:
             "id": agent.id,
             "name": getattr(agent, "name", None),
             "model": getattr(agent, "model", None),
+            "served": bool(getattr(agent, "served", True)),
             "rule_outcomes": rule_outcomes,
         }
     except MistralAPIError:
@@ -650,7 +702,7 @@ async def update_agent(client: Mistral, agent_id: str, data: dict, skip_rules: b
     themselves and are writing the corrected result.
     """
     try:
-        agent = await asyncio.to_thread(client.beta.agents.get, agent_id=agent_id)
+        agent = await mistral_async.call(client.beta.agents.get, agent_id=agent_id)
         if not skip_rules and any(
             k in data for k in ("model", "instructions", "tools", "connectors", "guardrails")
         ):
@@ -737,7 +789,7 @@ async def update_agent(client: Mistral, agent_id: str, data: dict, skip_rules: b
 
             rag_scope.invalidate(agent_id)
 
-        agent = await asyncio.to_thread(partial(client.beta.agents.update, **update_kwargs))
+        agent = await mistral_async.call(client.beta.agents.update, **update_kwargs)
         # Only the keys the caller actually sent are re-annotated; omitting
         # `tier` on a rename must not rewrite the agent's classification.
         annotatable = {k: data[k] for k in ("tier", "domains", "capabilities", "data_classes") if k in data}
@@ -772,8 +824,26 @@ async def delete_agent(client: Mistral, agent_id: str) -> dict:
         )
 
     try:
-        await asyncio.to_thread(client.beta.agents.delete, agent_id=agent_id)
+        from app.agents_runtime import definitions as agent_definitions, serving
+
+        row = await asyncio.to_thread(agent_definitions.get, agent_id)
+        if row is not None and row["serve_mode"] in ("sdk_worker", "backend"):
+            await serving.unserve(client, agent_id)  # stops its SDK worker
+        # A designed agent's delete is answered locally (local_agents_http).
+        await mistral_async.call(client.beta.agents.delete, agent_id=agent_id)
         result = {"deleted": True, "agent_id": agent_id}
+        try:
+            from app.services import local_conversations
+
+            await asyncio.to_thread(local_conversations.forget_agent, agent_id)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("No local chats dropped for agent %s: %s", agent_id, e)
+        try:  # its local definition (app.agents_runtime.definitions) goes with it
+            from app.agents_runtime import definitions as agent_definitions
+
+            await asyncio.to_thread(agent_definitions.forget, agent_id)
+        except Exception as e:
+            logger.debug("No local definition dropped for agent %s: %s", agent_id, e)
     except Exception as e:
         err_str = str(e).lower()
         if "not found" in err_str or "404" in err_str:

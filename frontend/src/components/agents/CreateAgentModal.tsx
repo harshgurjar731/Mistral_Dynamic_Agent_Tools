@@ -15,6 +15,7 @@ import type { GuardrailConfig, RuleRef } from "@/types";
 import { RuleSelector } from "@/components/rules/RuleSelector";
 import { GuardrailEditor } from "./GuardrailEditor";
 import { ModelPicker } from "@/components/shared/ModelPicker";
+import { ServeNowToggle } from "./AgentServing";
 
 const TIERS = [
   { value: "foundation", label: "Foundation" },
@@ -47,9 +48,11 @@ export function CreateAgentModal({
   const [top_p, setTopP] = useState<number | null>(1.0);
   const [guardrails, setGuardrails] = useState<GuardrailConfig | null>(null);
   const [rules, setRules] = useState<RuleRef[]>([]);
+  const [serveNow, setServeNow] = useState(false);
 
   const reset = () => {
     setRules([]);
+    setServeNow(false);
     setName("");
     setDescription("");
     setModel(defaultAgentModel);
@@ -163,6 +166,8 @@ export function CreateAgentModal({
             />
           </div>
 
+          <ServeNowToggle model={model} checked={serveNow} onChange={setServeNow} />
+
           <div className="rounded-xl border border-border bg-background/50 p-3">
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Safety Guardrails (Mistral Moderation)
@@ -224,6 +229,7 @@ export function CreateAgentModal({
                 top_p: top_p ?? 1.0,
                 guardrails: guardrails || undefined,
                 rules,
+                ...(serveNow && !model.includes(":") ? { serve: true } : {}),
               })
             }
             className="rounded-xl bg-gradient-brand px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-50"

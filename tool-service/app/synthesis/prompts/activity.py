@@ -32,17 +32,17 @@ def system_prompt(spec: SynthesisSpec, plan: TestPlan) -> str:
     parts = [
         "You are an expert Python engineer writing a deterministic workflow activity "
         "— a pure function that runs as one step of an automated workflow.\n",
-        common.PRIME_DIRECTIVE,
+        common.shared("PRIME_DIRECTIVE"),
         common.user_instructions(spec),
         _AUDIENCE,
         common.describe_plan(plan),
-        common.FILE_STRUCTURE,
-        common.ENVELOPE,
-        common.VALIDATION,
-        common.ROBUSTNESS,
+        common.shared("FILE_STRUCTURE"),
+        common.shared("ENVELOPE"),
+        common.shared("VALIDATION"),
+        common.shared("ROBUSTNESS"),
     ]
     if spec.kind == "http":
-        parts.append(common.HTTP_RULES)
+        parts.append(common.shared("HTTP_RULES"))
     parts.append(common.imports_section())
     return "\n".join(p for p in parts if p)
 

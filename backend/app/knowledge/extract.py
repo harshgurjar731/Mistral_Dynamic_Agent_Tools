@@ -11,7 +11,8 @@ cite the page it came from.
 
 from __future__ import annotations
 
-import asyncio
+
+from app.services import mistral_async
 import base64
 import io
 import json
@@ -69,7 +70,7 @@ def _pages_markdown(response: Any) -> str:
 async def _ocr(client: Any, document: dict) -> str:
     from app.config import settings
 
-    response = await asyncio.to_thread(
+    response = await mistral_async.call(
         client.ocr.process, model=settings.KNOWLEDGE_OCR_MODEL, document=document, table_format="markdown")
     return _pages_markdown(response)
 

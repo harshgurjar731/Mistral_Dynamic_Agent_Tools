@@ -4,6 +4,8 @@ Each step type has its own runner function.
 """
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import time
 import logging
@@ -29,7 +31,15 @@ from app.services.workflow_engine.models import WorkflowStep, StepResult, StepTy
 logger = logging.getLogger(__name__)
 
 # ── Agent name → ID cache (lives for the process lifetime) ────────────────
-_agent_name_to_id_cache: dict[str, str] = {}
+#: (key fingerprint, agent name) → agent id. Keyed by the Mistral key because
+#: two workspaces can each have an agent with the same name.
+_agent_name_to_id_cache: dict[tuple[str, str], str] = {}
+
+
+def _name_cache_key(agent_name: str) -> tuple[str, str]:
+    from app.services.agent_listing import _current_fingerprint
+
+    return (_current_fingerprint(), agent_name)
 
 
 def _domain_search_spec() -> dict:
@@ -65,36 +75,38 @@ def _resolve_agent_id(client: Any, agent_id: str) -> str:
       2. Query the Mistral API for existing agents with that name.
       3. If not found, auto-create a lightweight agent with that name.
     """
-    if _is_agent_uuid(agent_id):
+    from app.agents_runtime import definitions as agent_definitions
+
+    if _is_agent_uuid(agent_id) or agent_definitions.is_local(agent_id):
         return agent_id
 
     # Check cache
-    if agent_id in _agent_name_to_id_cache:
-        cached_id = _agent_name_to_id_cache[agent_id]
+    cache_key = _name_cache_key(agent_id)
+    if cache_key in _agent_name_to_id_cache:
+        cached_id = _agent_name_to_id_cache[cache_key]
         logger.info("Agent '%s' resolved from cache → %s", agent_id, cached_id)
         return cached_id
 
-    # Query Mistral API by listing agents and matching by name
-    import httpx
-    from app.dependencies import current_mistral_api_key
+    # An agent designed here and not served yet is found by its name too.
+    try:
+        wanted = agent_id.strip().lower()
+        for row in agent_definitions.list_definitions():
+            if (row.get("name") or "").strip().lower() == wanted:
+                _agent_name_to_id_cache[cache_key] = row["agent_id"]
+                logger.info("Agent '%s' resolved to its stored definition → %s", agent_id, row["agent_id"])
+                return row["agent_id"]
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Stored agent definitions unavailable for name resolution: %s", e)
+
+    # Match by name over the cursor listing (the page-numbered one is deprecated)
+    from app.services import agent_listing
 
     try:
-        http_client = httpx.Client(
-            base_url="https://api.mistral.ai",
-            headers={"Authorization": f"Bearer {current_mistral_api_key()}"},
-            timeout=15.0,
-        )
-        resp = http_client.get("/v1/agents", params={"page": 0, "page_size": 100})
-        if resp.status_code == 200:
-            data = resp.json()
-            agent_list = data if isinstance(data, list) else data.get("data", data)
-            for agent in agent_list:
-                name = agent.get("name") if isinstance(agent, dict) else getattr(agent, "name", None)
-                aid = agent.get("id") if isinstance(agent, dict) else getattr(agent, "id", None)
-                if name == agent_id and aid:
-                    _agent_name_to_id_cache[agent_id] = aid
-                    logger.info("Agent '%s' resolved by name → %s", agent_id, aid)
-                    return aid
+        aid = agent_listing.find_by_name(agent_id)
+        if aid:
+            _agent_name_to_id_cache[cache_key] = aid
+            logger.info("Agent '%s' resolved by name → %s", agent_id, aid)
+            return aid
     except Exception as e:
         logger.warning("Failed to query agents for name resolution: %s", e)
 
@@ -133,9 +145,13 @@ def _resolve_agent_id(client: Any, agent_id: str) -> str:
         if guardrails:
             create_kwargs["guardrails"] = guardrails
 
-        agent_obj = client.beta.agents.create(**create_kwargs)
+        # Designed, not served (agents_runtime.serving): it runs from its stored
+        # definition until someone serves it.
+        from app.agents_runtime import serving
+
+        agent_obj = serving.create_sync(client, create_kwargs, origin="planner")
         real_id = agent_obj.id
-        _agent_name_to_id_cache[agent_id] = real_id
+        _agent_name_to_id_cache[cache_key] = real_id
         rules_apply.finish_agent(real_id, prepared, [], default_source="ai")
 
         # Classify the stand-in too. It is created by name from a workflow step,
@@ -832,6 +848,75 @@ def _execute_tool_via_service(tool_name: str, arguments: dict) -> Any:
         return f"Error executing tool '{tool_name}': {str(e)}"
 
 
+async def _run_on_sdk_runtime(step: WorkflowStep, config: dict, agent_id: str, query: str,
+                              messages: list, agent_version: Optional[int], max_tool_rounds: int,
+                              schema_text: str = ""):
+    """Run this agent step on the Agents SDK runtime when the agent is set to it.
+
+    Returns the :class:`~app.agents_runtime.base.RunOutcome`, or None when the
+    step runs the usual way: the runtime asked for is ``beta_api`` (the
+    default), the agent needs something the SDK runtime cannot do (the reasons
+    are logged), or the SDK run failed before calling any tool. A failure after
+    a tool ran is raised, not retried, so a tool with side effects never runs
+    twice for one step.
+    """
+    from app.agents_runtime import registry
+    from app.agents_runtime.base import SDK, RuntimeAgent
+
+    requested, _source, _definition = await asyncio.to_thread(registry.requested, agent_id, config)
+    if requested != SDK:
+        return None
+    from app.services.workflow_engine import agent_call
+
+    prof = await asyncio.to_thread(agent_call.profile, agent_id, agent_version)
+    if prof is None:
+        logger.warning("Step '%s' — agent %s could not be read; running it Mistral-hosted", step.id, agent_id)
+        return None
+    agent = RuntimeAgent.from_profile(agent_id, prof, name=str(config.get("agent_name") or agent_id))
+    attachments = any(not isinstance(m.get("content"), str) for m in messages if isinstance(m, dict))
+    choice = await asyncio.to_thread(registry.choose, agent, config, attachments=attachments)
+    if choice.runtime != SDK:
+        logger.info("Step '%s' — agent %s runs Mistral-hosted: %s", step.id, agent_id, "; ".join(choice.reasons))
+        return None
+    agent.provider = choice.provider
+
+    from app.services.tool_registry import execute_tool
+
+    tools_run = 0
+
+    async def run_tool(name: str, arguments: dict):
+        nonlocal tools_run
+        tools_run += 1
+        logger.info("Step '%s' — executing tool '%s' with args: %.200s", step.id, name, str(arguments)[:200])
+        return await execute_tool(name, arguments)
+
+    # A typed step (data contract): the SDK asks the model for that structure
+    # and validates it (task 4.9), so the prompt drops the schema text it
+    # would otherwise carry.
+    output_type = None
+    output_schema = config.get("output_schema") if isinstance(config.get("output_schema"), dict) else None
+    if output_schema and output_schema.get("properties"):
+        from app.agents_runtime.sdk import input_model
+
+        output_type = input_model(f"{step.id}_output", output_schema)
+        if schema_text:
+            query = query.replace(schema_text, "")
+
+    try:
+        outcome = await registry.get(SDK).run(agent, query, step_id=step.id, execute_tool=run_tool,
+                                              max_tool_rounds=max_tool_rounds, output_type=output_type)
+        if outcome.output is not None and hasattr(outcome.output, "model_dump"):
+            outcome.text = json.dumps(outcome.output.model_dump(by_alias=True, exclude_none=True),
+                                      default=str)
+        return outcome
+    except Exception as e:
+        if tools_run:
+            raise
+        logger.warning("Step '%s' — the sdk runtime failed before any tool ran (%s); running it Mistral-hosted",
+                       step.id, e)
+        return None
+
+
 async def _agent_complete_with_backoff(client, base_kwargs: dict, messages: list, step_id: str,
                                        trace: Optional[dict] = None):
     """Call the agent so that a rate limit, a dropped connection or a slow model does not fail the run.
@@ -844,7 +929,8 @@ async def _agent_complete_with_backoff(client, base_kwargs: dict, messages: list
     from app.services.workflow_engine import agent_call
 
     return await agent_call.complete(client, base_kwargs["agent_id"], messages, step_id,
-                                     extra=base_kwargs, trace=trace)
+                                     extra=base_kwargs, trace=trace,
+                                     agent_version=base_kwargs.get("agent_version"))
 
 
 def input_records_block(records: Any, variables: dict, missing: Optional[list] = None) -> str:
@@ -1092,10 +1178,25 @@ async def run_with_handoffs(client: Any, agent_id: str, query: str, step_id: str
     their calls come back here, run through the tool router, and are appended.
     Returns ``(answer, last_round, hit_limit, agents_seen)``.
     """
+    from app.services import local_conversations
     from app.services.tool_registry import execute_tool
 
-    response = await asyncio.to_thread(
+    # An agent that is not served runs as a local conversation (stateless
+    # Mistral calls with its stored definition); the step's transcript is not
+    # kept afterwards.
+    client = local_conversations.wrap(client)
+    response = await mistral_async.call(
         client.beta.conversations.start, agent_id=agent_id, inputs=query, handoff_execution="server")
+    try:
+        return await _handoff_rounds(client, response, step_id, max_rounds, execute_tool)
+    finally:
+        conversation_id = getattr(response, "conversation_id", None)
+        if local_conversations.is_local(conversation_id):
+            await asyncio.to_thread(local_conversations.delete, conversation_id)
+
+
+async def _handoff_rounds(client: Any, response: Any, step_id: str, max_rounds: int,
+                          execute_tool) -> tuple[str, int, bool, list[str]]:
     answer, seen = "", []
     for round_num in range(max(1, max_rounds)):
         calls = []
@@ -1122,7 +1223,7 @@ async def run_with_handoffs(client: Any, agent_id: str, query: str, step_id: str
             result = await execute_tool(call.name, arguments)
             results.append({"type": "function.result", "tool_call_id": call.tool_call_id,
                             "result": result if isinstance(result, str) else json.dumps(result, default=str)})
-        response = await asyncio.to_thread(
+        response = await mistral_async.call(
             client.beta.conversations.append, conversation_id=response.conversation_id,
             inputs=results, handoff_execution="server")
     return answer, max(0, max_rounds - 1), True, [s for s in dict.fromkeys(seen) if s]
@@ -1172,10 +1273,12 @@ async def run_agent_step(step: WorkflowStep, variables: dict) -> StepResult:
         # as the full schema when the step has a typed output (data contract).
         output_schema = config.get("output_schema") if isinstance(config.get("output_schema"), dict) else None
         output_fields = [f for f in (config.get("output_fields") or []) if isinstance(f, str)]
+        schema_text = ""
         if output_schema:
             from app.services.workflow_engine.structured_output import schema_instruction, top_fields
 
-            query += schema_instruction(output_schema)
+            schema_text = schema_instruction(output_schema)
+            query += schema_text
             output_fields = list(dict.fromkeys([*top_fields(output_schema), *output_fields]))
         elif output_fields:
             from app.services.workflow_engine.output_contracts import contract_instruction
@@ -1209,6 +1312,13 @@ async def run_agent_step(step: WorkflowStep, variables: dict) -> StepResult:
             base_kwargs: dict[str, Any] = {"agent_id": resolved_id}
             if conv_id:
                 base_kwargs["conversation_id"] = conv_id
+            # The agent version this step was published against, when runs are
+            # held to it (agent_versions; off by default).
+            from app.services.workflow_engine.agent_versions import wanted_version
+
+            pinned_version = wanted_version(config)
+            if pinned_version is not None:
+                base_kwargs["agent_version"] = pinned_version
 
             result_text = ""
             content = ""
@@ -1247,7 +1357,18 @@ async def run_agent_step(step: WorkflowStep, variables: dict) -> StepResult:
                     client, resolved_id, query, step.id, MAX_TOOL_ROUNDS)
                 content = result_text
 
-            for round_num in range(0 if conversational else MAX_TOOL_ROUNDS):
+            # An agent set to the Agents SDK runtime runs there when it can
+            # (agents_runtime.registry); every other agent takes the loop below.
+            sdk_outcome = None if conversational else await _run_on_sdk_runtime(
+                step, config, resolved_id, query, messages, pinned_version, MAX_TOOL_ROUNDS,
+                schema_text)
+            if sdk_outcome is not None:
+                result_text = content = sdk_outcome.text
+                round_num = sdk_outcome.tool_rounds
+                hit_tool_limit = sdk_outcome.hit_tool_limit
+                call_trace.update(sdk_outcome.trace)
+
+            for round_num in range(0 if conversational or sdk_outcome is not None else MAX_TOOL_ROUNDS):
                 # The Mistral client here is the synchronous one, and a single
                 # completion can take tens of seconds. Running it on the event
                 # loop froze the whole API for the duration of every step —
@@ -2031,7 +2152,7 @@ async def run_connector_step(step: WorkflowStep, variables: dict) -> StepResult:
     This is the *local* execution path — used by the in-process DAG engine and
     by dev runs. When the same definition is compiled and deployed, the emitted
     module calls the connector through the Workflows SDK's injected
-    ``ToolCallClient`` instead, so credentials resolve against the triggering
+    ``ConnectorClient`` (``ToolCallClient`` on SDK v3) instead, so credentials resolve against the triggering
     user rather than this backend's API key. Both paths read the same step
     config, which is what keeps a local run faithful to a deployed one.
     """

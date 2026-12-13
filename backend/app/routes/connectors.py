@@ -87,6 +87,35 @@ async def get_connector(connector_id: str):
     return await connector_service.get_connector(connector_id)
 
 
+class CreateHTTPConnectorRequest(BaseModel):
+    name: str = Field("", description="Defaults to the document's title.")
+    openapi_url: str = Field(..., description="URL of the API's OpenAPI 3.x document.")
+    description: Optional[str] = None
+    headers: Optional[dict] = Field(default=None, description="e.g. an API key header")
+
+
+@router.post("/connectors/http")
+async def create_http_connector(request: CreateHTTPConnectorRequest):
+    """5.10 (preview, ``HTTP_CONNECTORS_ENABLED``): register an API from its OpenAPI 3.x document."""
+    try:
+        return await connector_service.create_http_connector(request.model_dump(exclude_none=True))
+    except connector_service.OpenAPIProblem as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/connectors/http/check")
+async def check_openapi(url: str):
+    """Whether ``url`` serves an OpenAPI 3.x document an HTTP connector can use."""
+    try:
+        document = await connector_service.fetch_openapi(url)
+    except connector_service.OpenAPIProblem as e:
+        return {"ok": False, "problem": str(e)}
+    info = document.get("info") or {}
+    return {"ok": True, "title": info.get("title") or "", "version": document.get("openapi"),
+            "operations": sum(len(v) for v in (document.get("paths") or {}).values()
+                              if isinstance(v, dict))}
+
+
 @router.post("/connectors")
 async def create_connector(request: CreateConnectorRequest):
     """Register an MCP server URL as a new custom connector."""

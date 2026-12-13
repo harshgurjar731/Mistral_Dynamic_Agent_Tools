@@ -49,6 +49,90 @@ export interface Agent {
   presence_penalty?: number | null;
   document_library_ids?: string[];
   guardrails?: GuardrailConfig | null;
+  /** False for an agent designed here and not served anywhere: it runs locally. */
+  served?: boolean;
+  /** Where it is served: "" (not served), "mistral", "sdk_worker" or "backend". */
+  serve_mode?: AgentServeMode;
+  /** "mistral", "openai" or "anthropic"; the model carries no prefix. */
+  provider?: string;
+  /** "beta_api" or "sdk". */
+  runtime?: string;
+  /** Set when an agent designed here is also served on Mistral. */
+  mistral_id?: string;
+}
+
+export type AgentServeMode = "" | "mistral" | "sdk_worker" | "backend";
+
+/** GET /api/agents/{id}/serving. */
+export interface AgentServingStatus {
+  agent_id: string;
+  known: boolean;
+  served: boolean;
+  serve_mode: AgentServeMode;
+  mistral_id?: string | null;
+  runtime?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  /** "mistral", "sdk_worker", "backend", "local", "local-sdk" or "unknown". */
+  runs: string;
+  default_serve_mode?: AgentServeMode;
+  sdk_worker?: { running?: boolean; pid?: number | null; name?: string; dir?: string } | null;
+}
+
+/** A model provider and whether this workspace has its key in the vault. */
+export interface AgentProviderStatus {
+  provider: string;
+  secret: string | null;
+  usable: boolean;
+  reason: string;
+}
+
+/** An agent in a workflow that is not served; publishing asks what to do with it. */
+export interface UnservedAgent {
+  agent_id: string;
+  name: string;
+  provider: string;
+  model: string;
+  runtime: string;
+  steps: string[];
+  can_serve_on_mistral: boolean;
+}
+
+export type PublishAgentsDecision = "serve" | "local";
+
+/** Phase 7: a workflow's cron schedule (applied on Mistral once published). */
+export interface WorkflowSchedule {
+  id: string;
+  workflow_name: string;
+  kind: "schedule";
+  enabled: boolean;
+  cron: string;
+  time_zone: string;
+  input?: Record<string, unknown>;
+  suggested_from?: string;
+  applied: boolean;
+  remote_schedule_id?: string | null;
+  remote_error?: string | null;
+}
+
+/** Phase 7: an inbound webhook that starts the workflow (its token is shown once). */
+export interface WorkflowWebhook {
+  id: string;
+  workflow_name: string;
+  kind: "webhook";
+  enabled: boolean;
+  note?: string;
+  last_fired_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface WorkflowTriggers {
+  workflow_name: string;
+  published: boolean;
+  available_in_chat: boolean;
+  schedule: WorkflowSchedule | null;
+  schedule_suggestion: { cron: string; time_zone: string } | null;
+  webhooks: WorkflowWebhook[];
 }
 
 export interface PaginatedAgents {

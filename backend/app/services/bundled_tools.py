@@ -206,6 +206,36 @@ def execute(name: str, arguments: dict, version: int | None = None) -> dict:
                 "reason": "not_found", "tool_name": name}
 
     version_no = int(entry.get("version_no") or 1)
+    secrets = entry.get("secrets") or []
+    values: dict[str, str] | None = None
+    vaulted: dict[str, str] = {}
+    if secrets:
+        # A package's .env supplies its secrets; a vault in the same database
+        # (a package run next to the platform) is tried first.
+        try:
+            from app.vault import store as vault
+
+            vaulted = vault.resolve(secrets, consumer=name).values
+        except Exception:  # noqa: BLE001 — no vault here: the environment alone
+            vaulted = {}
+        values = {**{s: os.environ[s] for s in secrets if s in os.environ}, **vaulted}
+    return run_entry(name, entry, arguments,
+                     lambda: _load(name, version_no, entry["module"]),
+                     secret_values=values, scrub_values=vaulted)
+
+
+def run_entry(name: str, entry: dict, arguments: dict, load_run: Callable[[], Callable], *,
+              secret_values: dict[str, str] | None = None,
+              scrub_values: dict[str, str] | None = None) -> dict:
+    """Run one tool version described by a registry ``entry`` — the contract
+    shared by deployed packages (``execute`` above) and the platform's own
+    in-process runner (app/services/local_tools.py).
+
+    ``load_run`` returns the module's ``run`` callable. ``secret_values``, when
+    given, is passed as ``_secrets``; values in ``scrub_values`` are masked out
+    of the result.
+    """
+    version_no = int(entry.get("version_no") or 1)
     input_schema = (entry.get("schema") or {}).get("function", {}).get("parameters") or {}
     args = _coerce(arguments or {}, input_schema, lenient=entry.get("purpose") != "activity")
 
@@ -220,30 +250,20 @@ def execute(name: str, arguments: dict, version: int | None = None) -> dict:
             return {"error": f"Invalid arguments for '{name}': {problem}",
                     "reason": "bad_arguments", "tool_name": name}
 
-    secrets = entry.get("secrets") or []
-    vaulted: dict[str, str] = {}
-    if secrets:
-        # A package's .env supplies its secrets; a vault in the same database
-        # (a package run next to the platform) is tried first.
-        try:
-            from app.vault import store as vault
-
-            vaulted = vault.resolve(secrets, consumer=name).values
-        except Exception:  # noqa: BLE001 — no vault here: the environment alone
-            vaulted = {}
-        args["_secrets"] = {**{s: os.environ[s] for s in secrets if s in os.environ}, **vaulted}
+    if secret_values is not None:
+        args["_secrets"] = dict(secret_values)
 
     try:
-        run = _load(name, version_no, entry["module"])
+        run = load_run()
     except Exception as e:  # noqa: BLE001
-        logger.error("Bundled tool '%s' v%s could not be loaded: %s", name, version_no, e)
+        logger.error("Tool '%s' v%s could not be loaded: %s", name, version_no, e)
         return {"error": f"Tool '{name}' could not be loaded: {e}", "reason": "not_registered",
                 "tool_name": name}
 
     try:
         result = run(**args)
     except Exception as e:  # noqa: BLE001 — the code's failure, reported as an envelope
-        logger.error("Bundled tool '%s' v%s raised: %s", name, version_no, e)
+        logger.error("Tool '%s' v%s raised: %s", name, version_no, e)
         result = _error("runtime_crash", f"{name} raised an exception", f"{type(e).__name__}: {e}")
 
     output_schema = entry.get("output_schema")
@@ -258,8 +278,8 @@ def execute(name: str, arguments: dict, version: int | None = None) -> dict:
     except (TypeError, ValueError):
         result = _error("unexpected_error", f"{name} returned a value that is not JSON-serialisable",
                         repr(result)[:500])
-    if vaulted:
+    if scrub_values:
         from app.vault.redact import scrub
 
-        result = scrub(result, vaulted)
+        result = scrub(result, scrub_values)
     return {"result": result, "tool_name": name, "version": version_no}

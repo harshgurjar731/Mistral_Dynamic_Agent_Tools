@@ -19,13 +19,17 @@ def register_scoped_models() -> None:
     from app.services.workflow_engine.reviews import HumanReview
     from app.services.workflow_engine.run_history import LocalExecution
     from app.db_connections.models import DatabaseConnection, DatabaseQuery
+    from app.agents_runtime.definitions import AgentDefinitionRecord
+    from app.services.local_conversations import LocalConversation, LocalConversationEntry
+    from app.services.workflow_triggers import WorkflowTrigger
     from app.vault.models import VaultAuditEvent, VaultSecret
     from app.workflow_revisions.models import WorkflowRevisionRecord, WorkflowVersionRecord
 
     scoping.register(
         _WorkflowRecord, _DeletedWorkflowRecord, WorkflowRevisionRecord, WorkflowVersionRecord,
         PipelineRunRecord, HumanReview, VaultSecret, VaultAuditEvent, RemoteServer,
-        RemoteDeployment, LocalExecution, DatabaseConnection, DatabaseQuery,
+        RemoteDeployment, LocalExecution, DatabaseConnection, DatabaseQuery, AgentDefinitionRecord,
+        LocalConversation, LocalConversationEntry, WorkflowTrigger,
     )
     scoping.install()
 

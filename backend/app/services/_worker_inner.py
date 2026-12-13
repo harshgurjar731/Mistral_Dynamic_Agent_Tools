@@ -69,6 +69,15 @@ os.environ.setdefault("MISTRAL_WORKER__WORKER__ENABLE_CONFIG_DISCOVERY", "false"
 # 4. Legacy flat vars (belt-and-suspenders)
 os.environ["MISTRAL_WORKER_TASK_QUEUE"] = _deployment
 
+# 5. Workflows SDK v4 reads the queue from DEPLOYMENT_NAME itself (variables 1,
+#    2 and 4 are v3 spellings that v4 ignores) and refuses to start without it.
+os.environ["DEPLOYMENT_NAME"] = _deployment
+
+# 6. v4 stops sending ACTIVITY_TASK_* events unless asked. Step progress, retry
+#    status and per-step errors on the run page are built from them
+#    (workflow_engine.executions), so ask. v3 sends them anyway and ignores this.
+os.environ.setdefault("EMITTED_EVENT_CATEGORIES", "WORKFLOW,CUSTOM_TASK,ACTIVITY")
+
 import glob
 import json
 import asyncio
@@ -131,6 +140,28 @@ def _is_activity_fn(obj) -> bool:
 
 # ── Discovery ─────────────────────────────────────────────────────────────────
 
+#: Attributes the SDK's @workflow.define leaves on a class: v3 marks it with
+#: the Temporal definition, v4 with its own.
+_WORKFLOW_CLASS_MARKERS = (
+    "__temporal_workflow_definition",
+    "__mistral_workflow_definition",
+    "__workflows_workflow_def",
+)
+
+
+def _is_workflow_class(obj) -> bool:
+    """True for a class decorated with ``@workflows.workflow.define``, on SDK v3 or v4."""
+    if not isinstance(obj, type):
+        return False
+    try:  # v4 ships the check itself
+        from mistralai.workflows.core.discovery import is_workflow_class
+    except ImportError:
+        is_workflow_class = None
+    if is_workflow_class is not None and is_workflow_class(obj):
+        return True
+    return any(hasattr(obj, marker) for marker in _WORKFLOW_CLASS_MARKERS)
+
+
 def _assigned_files():
     """The workflow files this worker serves, or None for all of them."""
     raw = os.environ.get("WORKER_WORKFLOW_FILES", "").strip()
@@ -192,10 +223,7 @@ def discover_workflows_and_activities(workflows_dir: str):
                 continue
 
             if isinstance(obj, type):
-                if (
-                    hasattr(obj, "__temporal_workflow_definition")
-                    or hasattr(obj, "__mistral_workflow_definition")
-                ):
+                if _is_workflow_class(obj):
                     if obj.__name__ not in seen_classes:
                         workflow_classes.append(obj)
                         seen_classes.add(obj.__name__)
@@ -229,6 +257,7 @@ async def run() -> None:
     log.info("Inner worker starting")
     log.info("  deployment      : %s", deployment)
     log.info("  temporal queue  : %s", os.environ.get("MISTRAL_WORKER__TEMPORAL__TASK_QUEUE"))
+    log.info("  event categories: %s", os.environ.get("EMITTED_EVENT_CATEGORIES"))
     log.info("  workflows dir   : %s", workflows_dir)
     log.info("  workspace       : %s", os.environ.get("APP_WORKSPACE_ID") or "(platform)")
     log.info("=" * 60)

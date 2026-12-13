@@ -37,6 +37,13 @@ class ToolServiceUnavailable(Exception):
     """The Tool Service refused connections for the whole wait budget."""
 
 
+def _forget_local() -> None:
+    """A tool changed: the in-process runner (local_tools) re-reads its versions."""
+    from app.services import local_tools
+
+    local_tools.forget()
+
+
 def _base_name(tool_name: str) -> str:
     """``name@3`` → ``name``: vault access is granted to a tool, not to one version."""
     return str(tool_name or "").split("@", 1)[0]
@@ -313,14 +320,16 @@ class ToolResolver:
         """Make an approved version the active one (rollback / roll-forward)."""
         try:
             resp = await self._client.post(f"/tools/{int(tool_id)}/activate")
+            _forget_local()
             return resp.json()
         except Exception as e:
             return {"error": str(e)}
 
-    async def get_tool_versions(self, name: str) -> list[dict]:
-        """Every version of one tool, newest first."""
+    async def get_tool_versions(self, name: str, *, wait: float = 15) -> list[dict]:
+        """Every version of one tool, newest first. ``wait``: seconds to ride out a
+        Tool Service restart (0 for a lookup that has another way to go)."""
         try:
-            resp = await self._send("GET", f"/tools/{name}/versions", read_only=True, wait=15)
+            resp = await self._send("GET", f"/tools/{name}/versions", read_only=True, wait=wait)
             if resp.status_code == 200:
                 return resp.json().get("tools", [])
         except Exception as e:
@@ -364,6 +373,7 @@ class ToolResolver:
         """Approve a tool via the Docker Tool Service."""
         try:
             resp = await self._send("POST", f"/tools/{tool_id}/approve")
+            _forget_local()
             return resp.json()
         except Exception as e:
             return {"error": str(e)}
@@ -372,6 +382,7 @@ class ToolResolver:
         """Reject a tool via the Docker Tool Service."""
         try:
             resp = await self._client.post(f"/tools/{tool_id}/reject")
+            _forget_local()
             return resp.json()
         except Exception as e:
             return {"error": str(e)}
@@ -380,6 +391,7 @@ class ToolResolver:
         """Delete a tool via the Docker Tool Service."""
         try:
             resp = await self._send("DELETE", f"/tools/{tool_id}")
+            _forget_local()
             return resp.json()
         except Exception as e:
             return {"error": str(e)}
@@ -391,6 +403,7 @@ class ToolResolver:
             if purpose:
                 body["purpose"] = purpose
             resp = await self._client.put(f"/tools/{tool_id}", json=body)
+            _forget_local()
             return resp.json()
         except Exception as e:
             return {"error": str(e)}

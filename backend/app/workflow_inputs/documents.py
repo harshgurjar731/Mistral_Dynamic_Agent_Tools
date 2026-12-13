@@ -25,12 +25,13 @@ library itself is deleted.
 from __future__ import annotations
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 import re
 from collections import OrderedDict
 from contextlib import contextmanager
-from functools import partial
 from typing import Optional
 
 from app.database import SessionLocal
@@ -172,18 +173,16 @@ async def _real_agent_id(client, agent_id: str) -> Optional[str]:
 
     if _is_agent_uuid(agent_id):
         try:
-            agent = await asyncio.to_thread(client.beta.agents.get, agent_id=agent_id)
+            agent = await mistral_async.call(client.beta.agents.get, agent_id=agent_id)
             return getattr(agent, "id", None) or agent_id
         except Exception:
             return None
+    from app.services import agent_listing
+
     try:
-        agents = await asyncio.to_thread(partial(client.beta.agents.list, page=0, page_size=100))
+        return agent_listing.find_by_name(agent_id, await agent_listing.all_raw_async())
     except Exception:
         return None
-    for agent in agents or []:
-        if getattr(agent, "name", None) == agent_id:
-            return getattr(agent, "id", None)
-    return None
 
 
 async def _set_attached(client, agent_id: str, library_id: str, attached: bool) -> bool:
@@ -287,9 +286,9 @@ async def _wait_for_text(client, library_id: str, document_id: str) -> str:
     state = "unknown"
     for _ in range(attempts):
         try:
-            status = await asyncio.to_thread(partial(
+            status = await mistral_async.call(
                 client.beta.libraries.documents.status,
-                library_id=library_id, document_id=document_id))
+                library_id=library_id, document_id=document_id)
             state = str(getattr(status, "process_status", "") or "").lower()
         except Exception as e:
             logger.debug("Status poll failed for %s: %s", document_id, e)
@@ -303,9 +302,9 @@ async def _wait_for_text(client, library_id: str, document_id: str) -> str:
         raise DocumentInputError(
             "Mistral is still reading this document. Try uploading it again in a minute.", 504)
 
-    content = await asyncio.to_thread(partial(
+    content = await mistral_async.call(
         client.beta.libraries.documents.text_content,
-        library_id=library_id, document_id=document_id))
+        library_id=library_id, document_id=document_id)
     return str(getattr(content, "text", "") or "")
 
 
@@ -475,9 +474,9 @@ async def _text_of(ref: dict) -> str:
         text = await attachments.audio_as_text(_client(), ref["upload_id"], ref.get("name") or "recording")
         _cache_text(document_id, text)
         return text
-    content = await asyncio.to_thread(partial(
+    content = await mistral_async.call(
         _client().beta.libraries.documents.text_content,
-        library_id=ref.get("library_id"), document_id=document_id))
+        library_id=ref.get("library_id"), document_id=document_id)
     text = str(getattr(content, "text", "") or "")
     _cache_text(document_id, text)
     return text

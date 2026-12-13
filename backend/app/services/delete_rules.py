@@ -45,20 +45,16 @@ def _names(items: list[dict], key: str = "name", limit: int = 6) -> str:
 # ── Who uses what ─────────────────────────────────────────────────────────
 
 
-def _all_agents_raw(page_size: int = 100, max_pages: int = 50) -> list[dict]:
-    """Every agent with its raw ``tools`` array (tools, libraries and connectors)."""
+def _all_agents_raw() -> list[dict]:
+    """Every agent with its raw ``tools`` array (tools, libraries and connectors).
+
+    Read fresh, not from the listing cache: a delete decision must not rest on
+    a listing from before the latest attach.
+    """
+    from app.services import agent_listing
     from app.services.agent_service import _http_client
 
-    agents: list[dict] = []
-    for page in range(max_pages):
-        resp = _http_client.get("/v1/agents", params={"page": page, "page_size": page_size})
-        resp.raise_for_status()
-        data = resp.json()
-        batch = data if isinstance(data, list) else data.get("data", [])
-        agents.extend(a for a in batch if isinstance(a, dict))
-        if len(batch) < page_size:
-            break
-    return agents
+    return agent_listing.all_raw(_http_client, use_cache=False)
 
 
 def _function_names(tools) -> set[str]:

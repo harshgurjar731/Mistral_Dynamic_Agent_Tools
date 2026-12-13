@@ -36,7 +36,8 @@ and they give it back.
 
 from __future__ import annotations
 
-import asyncio
+
+from app.services import mistral_async
 import logging
 from typing import Any, Iterable, Optional
 
@@ -149,7 +150,6 @@ def agent_has_coverage(tools: Iterable[Any], agent_id: str = "") -> bool:  # noq
 
 async def attach_to_agent(client, agent_id: str, existing_tools: list) -> bool:
     """Add the graph tool to one live agent. Returns True when it wrote."""
-    from functools import partial
 
     from app.services.tool_registry import ALL_TOOLS
 
@@ -167,8 +167,8 @@ async def attach_to_agent(client, agent_id: str, existing_tools: list) -> bool:
         tool for tool in (existing_tools or [])
         if not any(spec_present([tool], legacy) for legacy in LEGACY_RETRIEVAL_TOOLS)
     ]
-    await asyncio.to_thread(
-        partial(client.beta.agents.update, agent_id=agent_id, tools=[*kept, spec])
+    await mistral_async.call(
+        client.beta.agents.update, agent_id=agent_id, tools=[*kept, spec]
     )
     _invalidate(agent_id)
     return True
@@ -176,7 +176,6 @@ async def attach_to_agent(client, agent_id: str, existing_tools: list) -> bool:
 
 async def detach_from_agent(client, agent_id: str, existing_tools: list) -> bool:
     """Remove the graph tool from one agent, leaving its others alone."""
-    from functools import partial
 
     if not spec_present(existing_tools):
         return False
@@ -186,8 +185,8 @@ async def detach_from_agent(client, agent_id: str, existing_tools: list) -> bool
         if not spec_present([tool])
         and not any(spec_present([tool], legacy) for legacy in LEGACY_RETRIEVAL_TOOLS)
     ]
-    await asyncio.to_thread(
-        partial(client.beta.agents.update, agent_id=agent_id, tools=remaining)
+    await mistral_async.call(
+        client.beta.agents.update, agent_id=agent_id, tools=remaining
     )
     _invalidate(agent_id)
     return True

@@ -21,6 +21,8 @@ Provenance is recorded on every tag: ``inferred`` (keywords), ``llm``
 
 from __future__ import annotations
 
+from app.services import mistral_async
+
 import json
 import logging
 import re
@@ -544,8 +546,6 @@ async def classify(
     model: Optional[str] = None,
 ) -> dict:
     """Ask a model to classify one resource. Returns {} on any failure."""
-    import asyncio
-    from functools import partial
 
     from app.config import settings
 
@@ -564,18 +564,16 @@ async def classify(
     )
 
     try:
-        response = await asyncio.to_thread(
-            partial(
-                client.chat.complete,
-                model=model or settings.MISTRAL_ORCHESTRATOR_MODEL,
-                messages=[
-                    {"role": "system", "content": _SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.0,
-                response_format={"type": "json_object"},
-                timeout_ms=_TIMEOUT_MS,
-            )
+        response = await mistral_async.call(
+            client.chat.complete,
+            model=model or settings.MISTRAL_ORCHESTRATOR_MODEL,
+            messages=[
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.0,
+            response_format={"type": "json_object"},
+            timeout_ms=_TIMEOUT_MS,
         )
         payload = json.loads(response.choices[0].message.content)
     except Exception as e:

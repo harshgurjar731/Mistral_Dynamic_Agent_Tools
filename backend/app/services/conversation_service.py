@@ -4,7 +4,8 @@ Uses direct HTTP for list operations (SDK sentinel bug workaround)
 and SDK client for other operations.
 """
 
-import asyncio
+
+from app.services import mistral_async
 import logging
 
 import httpx
@@ -22,6 +23,19 @@ _http_client = httpx.Client(
     auth=MistralKeyAuth(),
     timeout=30.0,
 )
+
+
+def _local_list() -> list[dict]:
+    """Chats with agents that are not served on Mistral (services/local_conversations.py)."""
+    try:
+        from app.services import local_conversations
+
+        return [{"id": c["id"], "agent_id": c["agent_id"], "model": None,
+                 "created_at": str(c.get("created_at") or ""), "local": True}
+                for c in local_conversations.list_conversations()]
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Local conversations unavailable: %s", e)
+        return []
 
 
 async def list_conversations(client: Mistral) -> dict:
@@ -49,6 +63,7 @@ async def list_conversations(client: Mistral) -> dict:
                     "model": getattr(conv, "model", None),
                     "created_at": str(getattr(conv, "created_at", "")),
                 })
+        conversations = _local_list() + conversations
         return {"conversations": conversations, "count": len(conversations)}
     except httpx.HTTPStatusError as e:
         logger.error(f"Failed to list conversations: {e.response.text}")
@@ -60,8 +75,16 @@ async def list_conversations(client: Mistral) -> dict:
 
 async def get_conversation(client: Mistral, conversation_id: str) -> dict:
     """Get a single conversation by ID."""
+    from app.services import local_conversations
+
+    if local_conversations.is_local(conversation_id):
+        conv = local_conversations.get(conversation_id)
+        if conv is None:
+            raise MistralAPIError(f"Conversation '{conversation_id}' does not exist", status_code=404)
+        return {"id": conv["id"], "agent_id": conv["agent_id"], "model": None,
+                "created_at": str(conv.get("created_at") or ""), "local": True}
     try:
-        conv = await asyncio.to_thread(
+        conv = await mistral_async.call(
             client.beta.conversations.get, conversation_id=conversation_id
         )
         return {
@@ -76,8 +99,17 @@ async def get_conversation(client: Mistral, conversation_id: str) -> dict:
 
 async def get_conversation_history(client: Mistral, conversation_id: str) -> dict:
     """Get conversation history (all entries)."""
+    from app.services import local_conversations
+
+    if local_conversations.is_local(conversation_id):
+        conv = local_conversations.get(conversation_id)
+        if conv is None:
+            raise MistralAPIError(f"Conversation '{conversation_id}' does not exist", status_code=404)
+        return {"object": "conversation.history", "conversation_id": conversation_id, "local": True,
+                "summary": conv.get("summary"),
+                "entries": local_conversations.entries(conversation_id)}
     try:
-        history = await asyncio.to_thread(
+        history = await mistral_async.call(
             client.beta.conversations.get_history, conversation_id=conversation_id
         )
         return history
@@ -87,8 +119,12 @@ async def get_conversation_history(client: Mistral, conversation_id: str) -> dic
 
 async def delete_conversation(client: Mistral, conversation_id: str) -> dict:
     """Delete a conversation."""
+    from app.services import local_conversations
+
+    if local_conversations.is_local(conversation_id):
+        return {"deleted": local_conversations.delete(conversation_id), "conversation_id": conversation_id}
     try:
-        await asyncio.to_thread(
+        await mistral_async.call(
             client.beta.conversations.delete, conversation_id=conversation_id
         )
         return {"deleted": True, "conversation_id": conversation_id}

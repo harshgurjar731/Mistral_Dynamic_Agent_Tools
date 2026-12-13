@@ -42,6 +42,26 @@ class Settings(BaseSettings):
     # an example, correct the example (and report it) instead of sending the
     # spec back. Worked examples are hand arithmetic by a model; code is not.
     ORACLE_AUTOCORRECT: bool = True
+    # Ask for JSON answers in a JSON schema (response_format json_schema)
+    # rather than free JSON, so a test plan arrives in the shape it is read in.
+    # A model that refuses the schema is asked again in plain JSON mode.
+    STRUCTURED_OUTPUTS: bool = True
+    # Prompts registry (Mistral /v1/prompts): the alias whose version of each
+    # static synthesis prompt is used, e.g. "production". Empty: the prompts
+    # written in this code base are used, and the registry is never called.
+    PROMPT_REGISTRY_ALIAS: str = ""
+    # 5.6: build as one agent session — the model calls verify / run_cases
+    # itself before handing in its module. The verifier stays the gate, and the
+    # classic loop repairs from the session's code when it fails. Off until it
+    # beats the classic loop (metrics synthesis.agent_loop.*).
+    SYNTHESIS_AGENT_LOOP: bool = False
+    SYNTHESIS_AGENT_LOOP_TURNS: int = 8
+    # 5.7: after an HTTP tool passes the own (network-blocked) sandbox, run it
+    # once more for information: "docker" = a throw-away container with the
+    # network on and its imports pip-installed. Empty = off. Never fails a build.
+    SYNTHESIS_LIVE_SANDBOX: str = ""
+    SYNTHESIS_LIVE_SANDBOX_IMAGE: str = "python:3.12-slim"
+    SYNTHESIS_LIVE_SANDBOX_TIMEOUT: int = 180
 
     # Tool synthesis safety
     AUTO_APPROVE_DYNAMIC_TOOLS: bool = False
@@ -53,6 +73,10 @@ class Settings(BaseSettings):
     # Environment variables a tool may receive through ``_secrets``, and only
     # when its spec names them. Comma-separated.
     SECRETS_ALLOWLIST: str = ""
+    # 5.8: bearer token for POST /mcp-server, the MCP endpoint a Mistral custom
+    # connector calls (app/routes/mcp_server.py). Empty: the endpoint is off.
+    # Environment only — never a runtime setting, never returned by the API.
+    MCP_SERVER_TOKEN: str = ""
 
     # ── Sandbox ─────────────────────────────────────────────────────────
     SANDBOX_TIMEOUT_SECONDS: int = 20

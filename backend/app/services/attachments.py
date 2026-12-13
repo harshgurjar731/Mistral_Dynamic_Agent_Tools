@@ -30,7 +30,8 @@ and workflow run inputs carry a reference, never the file.
 
 from __future__ import annotations
 
-import asyncio
+
+from app.services import mistral_async
 import base64
 import logging
 import mimetypes
@@ -39,7 +40,6 @@ import re
 import threading
 import uuid
 from datetime import datetime
-from functools import partial
 from typing import Any, Iterable, Optional
 
 logger = logging.getLogger(__name__)
@@ -210,7 +210,7 @@ async def _ocr(client, upload_id: str, mime: str, kind: str) -> str:
     data_uri = f"data:{mime};base64,{base64.b64encode(load(upload_id)).decode()}"
     document = ({"type": "image_url", "image_url": data_uri} if kind == IMAGE
                 else {"type": "document_url", "document_url": data_uri})
-    result = await asyncio.to_thread(partial(client.ocr.process, model=OCR_MODEL, document=document))
+    result = await mistral_async.call(client.ocr.process, model=OCR_MODEL, document=document)
     text = "\n\n".join(str(getattr(p, "markdown", "") or "") for p in getattr(result, "pages", None) or [])
     _converted[key] = text.strip()
     return _converted[key]
@@ -220,9 +220,9 @@ async def _transcribe(client, upload_id: str, filename: str) -> str:
     key = f"asr:{upload_id}"
     if key in _converted:
         return _converted[key]
-    result = await asyncio.to_thread(partial(
+    result = await mistral_async.call(
         client.audio.transcriptions.complete, model=TRANSCRIBE_MODEL,
-        file={"file_name": filename or upload_id, "content": load(upload_id)}))
+        file={"file_name": filename or upload_id, "content": load(upload_id)})
     _converted[key] = str(getattr(result, "text", "") or "").strip()
     return _converted[key]
 
@@ -235,7 +235,7 @@ async def _listen(client, upload_id: str) -> str:
     b64 = base64.b64encode(load(upload_id)).decode()
     # Asked to name only what is heard: asked for "the setting", it described a
     # recording of footsteps on gravel as "a bustling city street".
-    result = await asyncio.to_thread(partial(
+    result = await mistral_async.call(
         client.chat.complete, model=LISTEN_MODEL, max_tokens=300, temperature=0.0, messages=[{
             "role": "user", "content": [
                 {"type": "text", "text": "Listen to this recording and describe only what you actually "
@@ -243,7 +243,7 @@ async def _listen(client, upload_id: str) -> str:
                                           "animals, machines), how they change over time, and whether "
                                           "anyone speaks. Do not guess a setting you cannot hear. Two or "
                                           "three plain sentences."},
-                {"type": "input_audio", "input_audio": b64}]}]))
+                {"type": "input_audio", "input_audio": b64}]}])
     content = result.choices[0].message.content
     text = content if isinstance(content, str) else "".join(
         getattr(c, "text", "") or "" for c in content or [] if getattr(c, "type", "") != "thinking")

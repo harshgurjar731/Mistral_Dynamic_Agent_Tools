@@ -39,7 +39,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import { errorMessage, QK, settingsApi } from "@/api";
+import { agentsApi, errorMessage, QK, settingsApi } from "@/api";
 import type {
   CatalogIssue,
   CatalogModel,
@@ -71,6 +71,7 @@ import { ToolSafetyPanel } from "@/components/settings/ToolSafetyPanel";
 import { VaultPanel } from "@/components/settings/VaultPanel";
 import {
   ModelCatalogBrowser,
+  ModelProvidersList,
   ModelUsageMap,
   RefreshReportCard,
 } from "@/components/settings/ModelPanels";
@@ -789,6 +790,11 @@ function Overview({
   onJump: (item: SettingItem) => void;
 }) {
   const modelItems = items.filter((i) => i.type === "model" || i.type === "model_list");
+  const providersQ = useQuery({
+    queryKey: ["agent-providers"],
+    queryFn: agentsApi.providers,
+    staleTime: 30_000,
+  });
   const problems = modelItems.filter((i) =>
     Object.values(i.model_status ?? {}).some((s) => s.status !== "ok" && s.status !== "unchecked"),
   );
@@ -856,6 +862,16 @@ function Overview({
           <ModelCatalogBrowser models={models} />
         </div>
       </Panel>
+
+      {providersQ.data?.providers?.length ? (
+        <Panel
+          icon={KeyRound}
+          title="Model providers"
+          description="Agents can use Mistral models, and OpenAI or Anthropic models once this workspace's vault holds their key. Those run on the Agents SDK and appear in model lists with a provider prefix."
+        >
+          <ModelProvidersList providers={providersQ.data.providers} />
+        </Panel>
+      ) : null}
 
       <Panel
         icon={MapPin}

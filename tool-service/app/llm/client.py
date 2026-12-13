@@ -20,6 +20,7 @@ import json
 import logging
 import random
 import re
+import threading
 import time
 from typing import Any, Optional
 
@@ -71,6 +72,36 @@ def _rejects_effort(exc: Exception) -> bool:
         marker in text for marker in ("not supported", "not enabled", "invalid", "unsupported"))
 
 
+def _rejects_schema(exc: Exception) -> bool:
+    """The model (or the API for it) refused a ``json_schema`` response format.
+
+    Answered with plain JSON mode instead: the caller validates what it reads
+    either way, so a schema is a better first try, not a requirement.
+    """
+    text = str(exc).lower()
+    return ("json_schema" in text or "response_format" in text or "schema" in text) and any(
+        marker in text for marker in ("not supported", "unsupported", "invalid", "not enabled",
+                                      "400", "422"))
+
+
+def response_format(json_mode: Any) -> Optional[dict]:
+    """The ``response_format`` for a call.
+
+    ``json_mode`` is False (none), True (``json_object``) or a schema dict
+    ``{"name", "schema", "description"?}`` (``json_schema``, not strict: the
+    tool schemas it carries use keywords strict mode refuses).
+    """
+    if not json_mode:
+        return None
+    if isinstance(json_mode, dict) and isinstance(json_mode.get("schema"), dict):
+        spec = {"name": str(json_mode.get("name") or "answer")[:64], "schema": json_mode["schema"],
+                "strict": False}
+        if json_mode.get("description"):
+            spec["description"] = str(json_mode["description"])
+        return {"type": "json_schema", "json_schema": spec}
+    return {"type": "json_object"}
+
+
 def extract_text(content: Any) -> str:
     """The answer text from a message's content, whatever its shape."""
     if content is None:
@@ -120,19 +151,39 @@ def strip_fences(text: str) -> str:
     return text
 
 
+#: (key fingerprint, timeout_ms) → SDK client. A client owns an HTTP connection
+#: pool; building one per call meant a new TCP and TLS handshake for every model
+#: call of every synthesis. Bounded: a key change or a new timeout adds one.
+_CLIENTS: dict[tuple[str, int], Any] = {}
+_CLIENTS_LOCK = threading.Lock()
+_MAX_CLIENTS = 32
+
+
 def _client(timeout_ms: int):
     # Imported lazily so the pure-logic modules (and their tests) do not need
     # the SDK importable just to load.
-    from mistralai.client import Mistral
+    import mistralai.client
 
-    from app.workspace_key import current_api_key
+    from app.workspace_key import current_api_key, fingerprint
 
     # The caller's workspace key when the backend sent one (app/workspace_key.py).
-    return Mistral(api_key=current_api_key(), timeout_ms=timeout_ms)
+    key = current_api_key()
+    cache_key = (fingerprint(key), int(timeout_ms))
+    with _CLIENTS_LOCK:
+        hit = _CLIENTS.get(cache_key)
+        # Compared by class too, so a client built before the SDK was swapped
+        # (tests patch mistralai.client.Mistral) is not handed out.
+        if hit is not None and type(hit) is mistralai.client.Mistral:
+            return hit
+        client = mistralai.client.Mistral(api_key=key, timeout_ms=timeout_ms)
+        if len(_CLIENTS) >= _MAX_CLIENTS:
+            _CLIENTS.clear()
+        _CLIENTS[cache_key] = client
+        return client
 
 
-def _call(route: ModelRoute, model: str, messages: list[dict], *,
-          json_mode: bool, use_effort: bool) -> tuple[str, Any]:
+def _kwargs(route: ModelRoute, model: str, messages: list[dict], *,
+            json_mode: Any, use_effort: bool) -> dict:
     kwargs: dict = {"model": model, "messages": messages}
     if use_effort and route.reasoning_effort:
         kwargs["reasoning_effort"] = route.reasoning_effort
@@ -140,14 +191,21 @@ def _call(route: ModelRoute, model: str, messages: list[dict], *,
         kwargs["temperature"] = route.temperature
     if route.max_tokens:
         kwargs["max_tokens"] = route.max_tokens
-    if json_mode:
-        kwargs["response_format"] = {"type": "json_object"}
+    fmt = response_format(json_mode)
+    if fmt:
+        kwargs["response_format"] = fmt
+    return kwargs
+
+
+def _call(route: ModelRoute, model: str, messages: list[dict], *,
+          json_mode: Any, use_effort: bool) -> tuple[str, Any]:
+    kwargs = _kwargs(route, model, messages, json_mode=json_mode, use_effort=use_effort)
     response = _client(route.timeout_ms).chat.complete(**kwargs)
     return extract_text(response.choices[0].message.content), getattr(response, "usage", None)
 
 
 def _attempt_model(route: ModelRoute, model: str, messages: list[dict],
-                   json_mode: bool) -> tuple[str, Any]:
+                   json_mode: Any) -> tuple[str, Any]:
     """Call one model with transport retries. Raises the last error."""
     attempts = max(1, int(settings.TOOL_MODEL_MAX_ATTEMPTS))
     # The fallback reasons too when it can; a model that rejects the effort is
@@ -159,6 +217,13 @@ def _attempt_model(route: ModelRoute, model: str, messages: list[dict],
             try:
                 return _call(route, model, messages, json_mode=json_mode, use_effort=use_effort)
             except Exception as e:  # noqa: BLE001
+                if isinstance(json_mode, dict) and _rejects_schema(e) and not _rejects_effort(e):
+                    # Not a failed attempt either: plain JSON mode from here on.
+                    logger.warning("%s refused the JSON schema for %s — asking in JSON mode (%s)",
+                                   model, route.role, str(e)[:200])
+                    metrics.incr(f"llm.{route.role}.schema_refused")
+                    json_mode = True
+                    return _call(route, model, messages, json_mode=True, use_effort=use_effort)
                 if not (use_effort and _rejects_effort(e)):
                     raise
                 # Not a failed attempt: the model answers, just not with this parameter.
@@ -181,8 +246,10 @@ def _attempt_model(route: ModelRoute, model: str, messages: list[dict],
     raise last
 
 
-def complete(role: str, messages: list[dict], *, json_mode: bool = False) -> tuple[str, str]:
+def complete(role: str, messages: list[dict], *, json_mode: Any = False) -> tuple[str, str]:
     """Ask the model on ``role``'s route. Returns ``(text, model_used)``.
+
+    ``json_mode``: False, True (JSON mode) or a schema dict (see :func:`response_format`).
 
     Tries the route's model, then its fallback. Raises :class:`LLMUnavailable`
     when neither answers — never a raw transport error, so a caller can turn it
@@ -261,14 +328,170 @@ def complete(role: str, messages: list[dict], *, json_mode: bool = False) -> tup
     raise LLMUnavailable(f"No model answered for '{role}': " + " | ".join(errors))
 
 
-def complete_json(role: str, messages: list[dict]) -> tuple[Any, str]:
-    """:func:`complete` in JSON mode, parsed. Raises ``ValueError`` on bad JSON."""
-    text, model = complete(role, messages, json_mode=True)
+def _json_mode(schema: Optional[dict], schema_name: str) -> Any:
+    if schema is not None and getattr(settings, "STRUCTURED_OUTPUTS", True):
+        return {"name": schema_name, "schema": schema}
+    return True
+
+
+def _parse_json(text: str) -> Any:
     text = strip_fences(text)
     try:
-        return json.loads(text), model
+        return json.loads(text)
     except ValueError:
         start, end = text.find("{"), text.rfind("}")
         if start != -1 and end > start:
-            return json.loads(text[start:end + 1]), model
+            return json.loads(text[start:end + 1])
         raise
+
+
+def complete_json(role: str, messages: list[dict], *, schema: Optional[dict] = None,
+                  schema_name: str = "answer") -> tuple[Any, str]:
+    """:func:`complete` in JSON mode, parsed. Raises ``ValueError`` on bad JSON.
+
+    With ``schema`` (a JSON schema) and ``STRUCTURED_OUTPUTS`` on, the answer
+    is asked for in that schema; the caller still validates what it reads.
+    """
+    text, model = complete(role, messages, json_mode=_json_mode(schema, schema_name))
+    return _parse_json(text), model
+
+
+# ── async (5.2) ─────────────────────────────────────────────────────────────
+# The same route, retries, fallback, speed record and hedge as complete(), on
+# the SDK's async client: a caller on an event loop awaits the model instead of
+# holding a thread for the whole call. The client (and its connection pool) is
+# the one _client() caches; the workspace key comes from the caller's context,
+# which asyncio tasks copy.
+
+
+async def _call_async(route: ModelRoute, model: str, messages: list[dict], *,
+                      json_mode: Any, use_effort: bool) -> tuple[str, Any]:
+    kwargs = _kwargs(route, model, messages, json_mode=json_mode, use_effort=use_effort)
+    response = await _client(route.timeout_ms).chat.complete_async(**kwargs)
+    return extract_text(response.choices[0].message.content), getattr(response, "usage", None)
+
+
+async def _attempt_model_async(route: ModelRoute, model: str, messages: list[dict],
+                               json_mode: Any) -> tuple[str, Any]:
+    """:func:`_attempt_model` on the event loop. Raises the last error."""
+    import asyncio
+
+    attempts = max(1, int(settings.TOOL_MODEL_MAX_ATTEMPTS))
+    use_effort = True
+    last: Optional[Exception] = None
+    for attempt in range(attempts):
+        try:
+            try:
+                return await _call_async(route, model, messages, json_mode=json_mode,
+                                         use_effort=use_effort)
+            except Exception as e:  # noqa: BLE001
+                if isinstance(json_mode, dict) and _rejects_schema(e) and not _rejects_effort(e):
+                    logger.warning("%s refused the JSON schema for %s — asking in JSON mode (%s)",
+                                   model, route.role, str(e)[:200])
+                    metrics.incr(f"llm.{route.role}.schema_refused")
+                    json_mode = True
+                    return await _call_async(route, model, messages, json_mode=True,
+                                             use_effort=use_effort)
+                if not (use_effort and _rejects_effort(e)):
+                    raise
+                logger.warning("%s rejected reasoning_effort=%s — retrying without it",
+                               model, route.reasoning_effort)
+                use_effort = False
+                return await _call_async(route, model, messages, json_mode=json_mode,
+                                         use_effort=False)
+        except Exception as e:  # noqa: BLE001 — classified below
+            if not _is_retryable(e):
+                raise
+            last = e
+            if attempt < attempts - 1:
+                delay = (2 ** attempt) + random.uniform(0, 1)
+                logger.warning("%s/%s unavailable (%s) — retrying in %.1fs",
+                               route.role, model, type(e).__name__, delay)
+                await asyncio.sleep(delay)
+    assert last is not None
+    raise last
+
+
+async def acomplete(role: str, messages: list[dict], *, json_mode: Any = False) -> tuple[str, str]:
+    """:func:`complete`, awaited. Returns ``(text, model_used)``; raises
+    :class:`LLMUnavailable` when neither the route's model nor its fallback answers."""
+    import asyncio
+
+    route = route_for(role)
+    primary = route.model
+    fallback = other_model(primary, route.fallback_model)
+    errors: list[str] = []
+
+    async def ask(model: str) -> tuple[str, Any, float]:
+        started = time.monotonic()
+        text, usage = await _attempt_model_async(route, model, messages, json_mode)
+        elapsed = time.monotonic() - started
+        speed.record(model, elapsed)
+        return text, usage, elapsed
+
+    def done(model: str, text: str, usage: Any, elapsed: float) -> tuple[str, str]:
+        metrics.incr(f"llm.{role}.{model}.ok")
+        metrics.observe(f"llm.{role}.seconds", elapsed)
+        tokens = getattr(usage, "total_tokens", None)
+        if isinstance(tokens, (int, float)):
+            metrics.observe(f"llm.{role}.tokens", float(tokens))
+        logger.info("%s: %s answered %d chars in %.1fs", role, model, len(text), elapsed)
+        return text, model
+
+    def failed(model: str, e: BaseException) -> None:
+        errors.append(f"{model}: {type(e).__name__}: {e}")
+        metrics.incr(f"llm.{role}.{model}.error")
+        logger.warning("%s: %s failed: %s", role, model, e)
+
+    order = [primary] + ([fallback] if fallback else [])
+    if fallback and speed.skipped(primary):
+        order = [fallback, primary]
+
+    hedge = float(getattr(settings, "TOOL_MODEL_HEDGE_SECONDS", 0) or 0)
+    first, second = order[0], (order[1] if len(order) > 1 else None)
+    if second and hedge > 0 and speed.expected(second) < speed.expected(first):
+        started = time.monotonic()
+        first_task = asyncio.ensure_future(ask(first))
+        finished, _ = await asyncio.wait({first_task}, timeout=hedge)
+        if not finished:
+            logger.warning("%s: %s has not answered after %.0fs — also asking %s",
+                           role, first, hedge, second)
+            second_task = asyncio.ensure_future(ask(second))
+            pending = {first_task: first, second_task: second}
+            while pending:
+                finished, _ = await asyncio.wait(set(pending), return_when=asyncio.FIRST_COMPLETED)
+                for task in finished:
+                    model = pending.pop(task)
+                    if task.exception() is None:
+                        if model == second:
+                            speed.strike(first, time.monotonic() - started,
+                                         "the fallback answered first")
+                        for other in pending:
+                            other.cancel()
+                        return done(model, *task.result())
+                    failed(model, task.exception())
+            raise LLMUnavailable(f"No model answered for '{role}': " + " | ".join(errors))
+        error = first_task.exception()
+        if error is None:
+            return done(first, *first_task.result())
+        if _is_timeout(error):
+            speed.strike(first, time.monotonic() - started, "it timed out")
+        failed(first, error)
+        order = [second]
+
+    for model in order:
+        started = time.monotonic()
+        try:
+            return done(model, *(await ask(model)))
+        except Exception as e:  # noqa: BLE001
+            if _is_timeout(e):
+                speed.strike(model, time.monotonic() - started, "it timed out")
+            failed(model, e)
+    raise LLMUnavailable(f"No model answered for '{role}': " + " | ".join(errors))
+
+
+async def acomplete_json(role: str, messages: list[dict], *, schema: Optional[dict] = None,
+                         schema_name: str = "answer") -> tuple[Any, str]:
+    """:func:`complete_json`, awaited."""
+    text, model = await acomplete(role, messages, json_mode=_json_mode(schema, schema_name))
+    return _parse_json(text), model

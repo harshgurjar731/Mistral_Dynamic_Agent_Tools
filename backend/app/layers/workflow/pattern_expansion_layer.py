@@ -20,7 +20,8 @@ agent writes its plan as JSON and then executes it, as its instructions say.
 
 from __future__ import annotations
 
-import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 import re
@@ -104,7 +105,7 @@ async def wire_handoffs(ctx: PipelineContext) -> list[str]:
         if not targets:
             continue
         try:
-            await asyncio.to_thread(ctx.client.beta.agents.update, agent_id=by_cap[cap.id], handoffs=targets)
+            await mistral_async.call(ctx.client.beta.agents.update, agent_id=by_cap[cap.id], handoffs=targets)
             wired.append(cap.id)
         except Exception as e:
             logger.warning("Handoffs for %s could not be set: %s", cap.id, e)

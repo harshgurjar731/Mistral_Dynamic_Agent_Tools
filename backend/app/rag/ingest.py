@@ -27,6 +27,8 @@ is a separate, explicit act — see ``commit``.
 from __future__ import annotations
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 import re
@@ -139,12 +141,10 @@ async def fetch_text(
     with timeline.stage("library_indexing", meta={"document": mistral_doc_id}) as st:
         for attempt in range(attempts):
             try:
-                status = await asyncio.to_thread(
-                    partial(
-                        client.beta.libraries.documents.status,
-                        library_id=library_id,
-                        document_id=mistral_doc_id,
-                    )
+                status = await mistral_async.call(
+                    client.beta.libraries.documents.status,
+                    library_id=library_id,
+                    document_id=mistral_doc_id,
                 )
                 state = str(getattr(status, "process_status", "") or "").lower()
             except Exception as e:
@@ -171,12 +171,10 @@ async def fetch_text(
 
     with timeline.stage("fetch_text") as st:
         try:
-            content = await asyncio.to_thread(
-                partial(
-                    client.beta.libraries.documents.text_content,
-                    library_id=library_id,
-                    document_id=mistral_doc_id,
-                )
+            content = await mistral_async.call(
+                client.beta.libraries.documents.text_content,
+                library_id=library_id,
+                document_id=mistral_doc_id,
             )
             text = str(getattr(content, "text", "") or "")
         except Exception as e:
@@ -219,26 +217,24 @@ async def extract_chunks(
                 "extract_chunk", meta={"chunk": index + 1, "chars": len(text)}
             ) as st:
                 try:
-                    response = await asyncio.to_thread(
-                        partial(
-                            client.chat.complete,
-                            model=model,
-                            messages=[
-                                {"role": "system", "content": system_prompt},
-                                {
-                                    "role": "user",
-                                    "content": prompts.build_user_prompt(
-                                        filename=filename,
-                                        chunk_index=index,
-                                        chunk_count=len(chunks),
-                                        text=text,
-                                    ),
-                                },
-                            ],
-                            temperature=0.0,
-                            response_format={"type": "json_object"},
-                            timeout_ms=120_000,
-                        )
+                    response = await mistral_async.call(
+                        client.chat.complete,
+                        model=model,
+                        messages=[
+                            {"role": "system", "content": system_prompt},
+                            {
+                                "role": "user",
+                                "content": prompts.build_user_prompt(
+                                    filename=filename,
+                                    chunk_index=index,
+                                    chunk_count=len(chunks),
+                                    text=text,
+                                ),
+                            },
+                        ],
+                        temperature=0.0,
+                        response_format={"type": "json_object"},
+                        timeout_ms=120_000,
                     )
                     payload = _parse_json(response.choices[0].message.content)
                 except Exception as e:

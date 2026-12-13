@@ -54,10 +54,10 @@ async def ensure_connector_registered(server_url: str, server_name: str) -> str:
 
     client = Mistral(api_key=api_key)
 
-    # Check if connector already exists by listing
+    # Check if connector already exists by listing (SDK 2.x: paginated ``items``)
     try:
-        existing = client.beta.connectors.list()
-        for conn in existing.data:
+        existing = client.beta.connectors.list(page_size=100)
+        for conn in getattr(existing, "items", None) or getattr(existing, "data", None) or []:
             if getattr(conn, "name", "") == server_name:
                 logger.info(
                     "Connector '%s' already registered (id=%s)", server_name, conn.id
@@ -66,24 +66,27 @@ async def ensure_connector_registered(server_url: str, server_name: str) -> str:
     except Exception as e:
         logger.warning("Could not list connectors: %s", e)
 
-    # Create new connector
+    # Create new connector. SDK 2.x takes one request object, discriminated by
+    # protocol; the 1.x ``name=, type=, config=`` call no longer exists.
     try:
-        connector = client.beta.connectors.create(
-            name=server_name,
-            type="mcp",
-            config={"url": server_url},
-        )
+        connector = client.beta.connectors.create(request={
+            "protocol": "mcp",
+            "name": server_name,
+            "description": f"Tools published by the Tool Service to {server_name}",
+            "server": server_url,
+        })
         connector_id = connector.id
         logger.info(
             "Created Mistral Connector '%s' (id=%s)", server_name, connector_id
         )
 
-        # Activate for organization — auto-approve all tool calls
-        client.beta.connectors.activate_for_organization(
-            connector_id=connector_id,
-            tool_configuration={"skip_confirmation": ["*"]},
-        )
-        logger.info("Activated connector '%s' for organization", server_name)
+        # Activate it for the organization so its agents can use it.
+        try:
+            client.beta.connectors.activate_for_consumer(
+                connector_id=connector_id, consumer_scope="organization")
+            logger.info("Activated connector '%s' for organization", server_name)
+        except Exception as e:  # noqa: BLE001 — created; activation can be done on the page
+            logger.warning("Connector '%s' created but not activated: %s", server_name, e)
 
         return connector_id
 

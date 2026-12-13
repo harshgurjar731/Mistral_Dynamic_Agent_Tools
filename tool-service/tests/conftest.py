@@ -63,6 +63,8 @@ class FakeLLM:
         self.codes = list(codes or [])
         self.json_answers = dict(json_answers or {})
         self.calls: list[tuple[str, list]] = []
+        #: role → the JSON schema complete_json was asked for (None: plain JSON mode).
+        self.schemas: dict[str, dict | None] = {}
 
     def complete(self, role, messages, json_mode=False):
         self.calls.append((role, messages))
@@ -70,8 +72,9 @@ class FakeLLM:
             raise AssertionError(f"FakeLLM ran out of scripted code for role {role}")
         return self.codes.pop(0), "fake-model"
 
-    def complete_json(self, role, messages):
+    def complete_json(self, role, messages, schema=None, schema_name="answer"):
         self.calls.append((role, messages))
+        self.schemas[role] = schema
         answer = self.json_answers.get(role)
         if isinstance(answer, Exception):
             raise answer

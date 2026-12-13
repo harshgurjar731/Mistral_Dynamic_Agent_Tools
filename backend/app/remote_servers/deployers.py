@@ -302,6 +302,17 @@ async def _run_workflow_deployment(dep_id: int, server_id: int, workflow_name: s
         if provider.get("transport") == "ssh":
             await asyncio.to_thread(_deploy_over_ssh, log, config, secrets, workflow_name,
                                     manifest, zip_bytes, env_overrides, options)
+        elif provider.get("transport") == "mistral":
+            from app.remote_servers import mistral_managed
+
+            if env_overrides:
+                log.write("Environment values are not sent to a managed deployment; bind them "
+                          "by name under Secret bindings: " + ", ".join(sorted(env_overrides)) + "\n")
+            try:
+                await asyncio.to_thread(mistral_managed.deploy, log, config, secrets,
+                                        workflow_name, manifest, zip_bytes)
+            except mistral_managed.ManagedDeployError as e:
+                raise DeployError(str(e)) from e
         else:
             await _deploy_over_http(log, config, secrets, workflow_name, manifest, zip_bytes, env_overrides)
 
@@ -553,7 +564,8 @@ def _wait_for_worker(log: _DeployLog, client, qdir: str, timeout: float = 180.0)
         _, out = ssh.run(client, cmd, timeout=60)
         ready = next((line for line in out.splitlines() if _WORKER_READY in line), None)
         if ready:
-            queue = re.search(r"task_queue=(\S+)", ready)
+            # SDK v3 logs task_queue=…, v4 deployment_name=… (the same value).
+            queue = re.search(r"(?:task_queue|deployment_name)=(\S+)", ready)
             log.write(f"✔ Worker is up and polling task queue '{queue.group(1) if queue else '?'}'\n")
             return
         if any(marker in out for marker in _WORKER_FAILED):

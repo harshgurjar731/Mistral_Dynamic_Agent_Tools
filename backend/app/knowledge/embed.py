@@ -8,7 +8,8 @@ lexical score, which is how retrieval worked before embeddings existed.
 
 from __future__ import annotations
 
-import asyncio
+
+from app.services import mistral_async
 import hashlib
 import logging
 from typing import Any, Optional
@@ -29,7 +30,7 @@ async def embed_texts(client: Any, texts: list[str]) -> Optional[list[list[float
     from app.config import settings
 
     try:
-        response = await asyncio.to_thread(
+        response = await mistral_async.call(
             client.embeddings.create, model=settings.KNOWLEDGE_EMBED_MODEL, inputs=texts)
         return [list(d.embedding) for d in response.data]
     except Exception as e:

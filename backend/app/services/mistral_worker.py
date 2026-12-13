@@ -86,7 +86,15 @@ def _register_shutdown(stop_event: asyncio.Event) -> None:
 
 # ── Subprocess helpers ────────────────────────────────────────────────────────
 async def _kill_process(proc: asyncio.subprocess.Process) -> None:
-    """Gracefully terminate child, force-kill if it doesn't exit within 8s."""
+    """Gracefully terminate child, force-kill if it outlives WORKER_STOP_GRACE_SECONDS.
+
+    Workflows SDK v4 drains on SIGTERM: it stops polling and gives running
+    activities up to 25 s to finish before cancelling them. Killing sooner
+    cuts that short and leaves the activity to time out and retry elsewhere.
+    """
+    from app.config import settings
+
+    grace = float(getattr(settings, "WORKER_STOP_GRACE_SECONDS", 30.0))
     if proc.returncode is not None:
         return  # already dead
     try:
@@ -95,10 +103,10 @@ async def _kill_process(proc: asyncio.subprocess.Process) -> None:
         else:
             proc.send_signal(signal.SIGTERM)
         try:
-            await asyncio.wait_for(proc.wait(), timeout=8.0)
+            await asyncio.wait_for(proc.wait(), timeout=grace)
             log.info("Worker subprocess exited (pid=%d).", proc.pid)
         except asyncio.TimeoutError:
-            log.warning("Worker did not exit within 8s — killing forcefully.")
+            log.warning("Worker did not exit within %.0fs — killing forcefully.", grace)
             proc.kill()
             await proc.wait()
     except ProcessLookupError:
@@ -114,8 +122,11 @@ async def _spawn_worker(workflows_dir: str, spec, key: str) -> asyncio.subproces
     Spawn _worker_inner.py for one workspace.
     Fresh process = clean SDK global activity registry = no duplicates.
     """
+    from app.agents_runtime.providers import SECRET_ENV_PREFIXES
+
     env = {
-        **os.environ,
+        # Workspaces' model keys, held for the Agents SDK runtime, never reach a worker.
+        **{k: v for k, v in os.environ.items() if not k.startswith(SECRET_ENV_PREFIXES)},
         "WORKFLOWS_DIR": workflows_dir,
         "DEPLOYMENT_NAME": spec.deployment,
         "MISTRAL_API_KEY": key,

@@ -66,6 +66,7 @@ import {
   type PaletteItem,
 } from "./BuilderPalette";
 import { CreateAgentModal, CreateToolModal } from "./CreateModals";
+import { usePublishWorkflow } from "./PublishAgentsDialog";
 import { useModelConfig } from "@/lib/models";
 import { LivePercent } from "@/components/activity/LiveProgress";
 
@@ -547,21 +548,16 @@ export function WorkflowBuilder({
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  const publish = useMutation({
-    mutationFn: async () => {
+  const publish = usePublishWorkflow({
+    prepare: async () => {
       if (dirty || mode === "create") {
         if (mode === "create") await workflowsApi.create(definition);
         else await workflowsApi.update(definition.name, definition);
         setDirty(false);
       }
-      return workflowsApi.publish(definition.name);
     },
-    onSuccess: (res) => {
-      toast.success(String(res["message"] ?? "Workflow published"));
-      qc.invalidateQueries({ queryKey: QK.workflows() });
-      navigate({ to: "/workflows/$workflowName", params: { workflowName: definition.name } });
-    },
-    onError: (e) => toast.error(errorMessage(e)),
+    onPublished: (_res, name) =>
+      navigate({ to: "/workflows/$workflowName", params: { workflowName: name } }),
   });
 
   // "Test with scenarios": the planner's dry-run verification, for this saved workflow.
@@ -768,7 +764,7 @@ export function WorkflowBuilder({
           </Button>
           <Button
             size="sm"
-            onClick={() => publish.mutate()}
+            onClick={() => publish.mutate(definition.name)}
             disabled={!canSave || publish.isPending}
           >
             {publish.isPending ? (
@@ -1028,6 +1024,8 @@ export function WorkflowBuilder({
       >
         <CodeBlock code={script ?? ""} className="custom-scrollbar min-h-0 flex-1 overflow-auto" />
       </CanvasDialog>
+
+      {publish.dialog}
 
       <CreateAgentModal
         open={showAgentModal}

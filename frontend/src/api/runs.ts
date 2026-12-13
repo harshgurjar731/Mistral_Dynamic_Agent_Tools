@@ -259,6 +259,8 @@ export interface PrerequisiteItem {
   operations?: string;
   connector_id?: string | null;
   connector_name?: string | null;
+  /** The API's OpenAPI 3.x document, when the planner knows it (HTTP connectors, preview). */
+  openapi_url?: string;
   /** database */
   engine?: string;
   tables?: string[];

@@ -24,6 +24,31 @@ _workspace_clients: dict[str, tuple[str, Mistral]] = {}
 _lock = threading.Lock()
 
 
+def build_mistral_client(api_key: str) -> Mistral:
+    """A Mistral SDK client for ``api_key``, wired the way every client here is.
+
+    The HTTP clients are supplied rather than left to the SDK so they carry
+    the agent-listing cache hook (``app.services.agent_listing``): any write to
+    ``/v1/agents`` made through this client drops that key's cached listing.
+    """
+    from app.agents_runtime.local_agents_http import AsyncLocalAgentsTransport, LocalAgentsTransport
+    from app.services.agent_listing import agent_write_hook, agent_write_hook_async
+    from app.services.http_pool import LoopLocalAsyncClient
+
+    return Mistral(
+        api_key=api_key,
+        timeout_ms=120000,
+        # The transports answer /v1/agents/{id} for agents designed here and
+        # not served on Mistral (app.agents_runtime.local_agents_http).
+        client=httpx.Client(follow_redirects=True, transport=LocalAgentsTransport(),
+                            event_hooks={"response": [agent_write_hook]}),
+        # Loop-local: this client is cached and its async methods are called
+        # from more than one event loop (app.services.mistral_async).
+        async_client=LoopLocalAsyncClient(follow_redirects=True, transport=AsyncLocalAgentsTransport(),
+                                          event_hooks={"response": [agent_write_hook_async]}),
+    )
+
+
 def init_mistral_client() -> Mistral:
     """Initialize the Mistral client. Called at app startup."""
     global _mistral_client
@@ -31,7 +56,7 @@ def init_mistral_client() -> Mistral:
         raise ValueError(
             "MISTRAL_API_KEY is not set. Please set it in your .env file."
         )
-    _mistral_client = Mistral(api_key=settings.MISTRAL_API_KEY, timeout_ms=120000)
+    _mistral_client = build_mistral_client(settings.MISTRAL_API_KEY)
     # Every model call made through the shared client becomes a span on
     # Mistral (no-op when observability is off or not yet set up).
     from app.observability import instrument_client
@@ -135,7 +160,7 @@ def get_mistral_client() -> Mistral:
         hit = _workspace_clients.get(ws)
         if hit and hit[0] == key:
             return hit[1]
-    client = Mistral(api_key=key, timeout_ms=120000)
+    client = build_mistral_client(key)
     from app.observability import instrument_client
 
     instrument_client(client)

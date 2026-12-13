@@ -255,3 +255,16 @@ def feedback_block(feedback: dict) -> str:
 
 
 OUTPUT_ONLY = "Return ONLY the complete Python module — no fences, no explanation."
+
+#: The static sections the tool and activity prompts are built from. Each can
+#: be overridden in Mistral's prompts registry as ``common.<name lower-case>``
+#: (``app/prompt_registry.py``); this text is the fallback and the default.
+SHARED_SECTIONS = ("PRIME_DIRECTIVE", "FILE_STRUCTURE", "ENVELOPE", "VALIDATION", "ROBUSTNESS",
+                   "HTTP_RULES")
+
+
+def shared(name: str) -> str:
+    """One shared section, from the prompts registry when it has one."""
+    from app import prompt_registry
+
+    return prompt_registry.text(f"common.{name.lower()}", globals()[name])

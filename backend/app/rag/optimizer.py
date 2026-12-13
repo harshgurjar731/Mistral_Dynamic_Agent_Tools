@@ -39,6 +39,8 @@ what stops a second one appearing on the next boot.
 from __future__ import annotations
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 import re
@@ -409,33 +411,17 @@ async def _find_existing_agent(client, max_pages: int = 3) -> Optional[str]:
     oldest match wins, so repeated adoptions converge on one agent instead of
     ping-ponging between duplicates.
     """
-    candidates: list[tuple[str, str]] = []
+    from app.services import agent_listing
+
     try:
-        for page in range(max_pages):
-            agents = await asyncio.to_thread(
-                partial(client.beta.agents.list, page=page, page_size=100)
-            )
-            if not agents:
-                break
-            for agent in agents:
-                metadata = getattr(agent, "metadata", None)
-                if not isinstance(metadata, dict):
-                    continue
-                if metadata.get("system") == OPTIMIZER_KEY:
-                    candidates.append(
-                        (str(getattr(agent, "created_at", "")), getattr(agent, "id", ""))
-                    )
+        # Cursor listing (the page-numbered list is deprecated); oldest match wins.
+        return agent_listing.find_by_metadata(
+            "system", OPTIMIZER_KEY, await agent_listing.all_raw_async())
     except Exception as e:
         # Adoption is an optimisation, not a requirement. Failing here means we
         # create one, which is the pre-existing behaviour.
         logger.debug("Could not scan for an existing optimiser: %s", e)
         return None
-
-    candidates = [(created, agent_id) for created, agent_id in candidates if agent_id]
-    if not candidates:
-        return None
-    candidates.sort()
-    return candidates[0][1]
 
 
 async def ensure_system_agent(client, reset: bool = False) -> Optional[str]:
@@ -456,17 +442,15 @@ async def ensure_system_agent(client, reset: bool = False) -> Optional[str]:
     if registration and registration.get("agent_id"):
         agent_id = registration["agent_id"]
         try:
-            await asyncio.to_thread(
-                partial(client.beta.agents.get, agent_id=agent_id)
+            await mistral_async.call(
+                client.beta.agents.get, agent_id=agent_id
             )
             if reset:
-                await asyncio.to_thread(
-                    partial(
-                        client.beta.agents.update,
-                        agent_id=agent_id,
-                        instructions=OPTIMIZER_INSTRUCTIONS,
-                        completion_args=CompletionArgs(temperature=0.0),
-                    )
+                await mistral_async.call(
+                    client.beta.agents.update,
+                    agent_id=agent_id,
+                    instructions=OPTIMIZER_INSTRUCTIONS,
+                    completion_args=CompletionArgs(temperature=0.0),
                 )
                 logger.info("Query optimiser %s reset to shipped instructions", agent_id)
             return agent_id
@@ -493,24 +477,22 @@ async def ensure_system_agent(client, reset: bool = False) -> Optional[str]:
 
     model = settings.MISTRAL_ORCHESTRATOR_MODEL
     try:
-        agent = await asyncio.to_thread(
-            partial(
-                client.beta.agents.create,
-                model=model,
-                name=OPTIMIZER_NAME,
-                description=(
-                    "Rewrites, decomposes and extracts entity hints from every "
-                    "RAG query before the knowledge graph is searched. "
-                    "Platform-owned — cannot be deleted."
-                ),
-                instructions=OPTIMIZER_INSTRUCTIONS,
-                metadata=OPTIMIZER_METADATA,
-                # Determinism has to be set here: a per-call temperature is not
-                # accepted by agents.complete, and an optimiser that rewrites the
-                # same question differently on each ask makes retrieval
-                # irreproducible.
-                completion_args=CompletionArgs(temperature=0.0),
-            )
+        agent = await mistral_async.call(
+            client.beta.agents.create,
+            model=model,
+            name=OPTIMIZER_NAME,
+            description=(
+                "Rewrites, decomposes and extracts entity hints from every "
+                "RAG query before the knowledge graph is searched. "
+                "Platform-owned — cannot be deleted."
+            ),
+            instructions=OPTIMIZER_INSTRUCTIONS,
+            metadata=OPTIMIZER_METADATA,
+            # Determinism has to be set here: a per-call temperature is not
+            # accepted by agents.complete, and an optimiser that rewrites the
+            # same question differently on each ask makes retrieval
+            # irreproducible.
+            completion_args=CompletionArgs(temperature=0.0),
         )
     except Exception as e:
         logger.warning("Could not create the query optimiser agent: %s", e)

@@ -90,6 +90,16 @@ class CreateAgentRequest(BaseModel):
     # Optional agent rules chosen in the create form. Always-on rules apply
     # without being listed.
     rules: Optional[List[AgentRuleRef]] = None
+    # True: serve it on Mistral now. Unset: AGENT_SERVE_ON_CREATE decides (off:
+    # the agent is designed only and runs locally until served).
+    serve: Optional[bool] = None
+
+
+class ServeRequest(BaseModel):
+    """Where to serve: ``mistral``, ``sdk_worker`` or ``backend``; unset lets the
+    agent's runtime decide (Mistral for a Mistral agent, the SDK in the backend
+    for an SDK agent)."""
+    mode: Optional[str] = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -194,3 +204,70 @@ async def delete_agent(agent_id: str, client=Depends(get_mistral_client)):
     except Exception:  # noqa: BLE001 — a cache entry for a deleted agent is harmless
         pass
     return result
+
+
+# ── Serving (Mistral 2.0) ───────────────────────────────────────────────────
+
+
+def _serving_error(e: Exception):
+    from fastapi import HTTPException
+
+    return HTTPException(status_code=getattr(e, "status_code", 400), detail=str(e))
+
+
+async def _serving_status(agent_id: str) -> dict:
+    import asyncio
+
+    from app.agents_runtime import definitions, sdk_serving, serving
+
+    info = await asyncio.to_thread(serving.status, agent_id)
+    row = await asyncio.to_thread(definitions.get, agent_id)
+    if row is not None and row["serve_mode"] == "sdk_worker":
+        info["sdk_worker"] = sdk_serving.describe(row)
+    return info
+
+
+@router.get("/agents/{agent_id}/serving")
+async def agent_serving(agent_id: str):
+    """Where the agent runs: served on Mistral, on the Agents SDK, or locally."""
+    return await _serving_status(agent_id)
+
+
+@router.post("/agents/{agent_id}/serve")
+async def serve_agent(agent_id: str, request: ServeRequest = ServeRequest(),
+                      client=Depends(get_mistral_client)):
+    """Serve an agent designed here: on Mistral (``/v1/agents``) or on the Agents SDK."""
+    import asyncio
+
+    from app.agents_runtime import definitions, serving
+
+    if await asyncio.to_thread(definitions.get, agent_id) is None and not definitions.is_local(agent_id):
+        return await _serving_status(agent_id)  # made on Mistral: served already
+    try:
+        await serving.serve(client, agent_id, request.mode)
+    except serving.ServingError as e:
+        raise _serving_error(e)
+    return await _serving_status(agent_id)
+
+
+@router.post("/agents/{agent_id}/unserve")
+async def unserve_agent(agent_id: str, client=Depends(get_mistral_client)):
+    """Stop serving an agent. Its definition stays and it runs locally; its
+    chats carry their history over."""
+    from app.agents_runtime import definitions, serving
+
+    try:
+        if definitions.get(agent_id) is None:
+            await serving.adopt(client, agent_id)
+        await serving.unserve(client, agent_id)
+    except serving.ServingError as e:
+        raise _serving_error(e)
+    return await _serving_status(agent_id)
+
+
+@router.get("/agent-providers")
+async def agent_providers():
+    """Model providers an agent can use in this workspace, and the vault entry each needs."""
+    from app.agents_runtime import providers
+
+    return {"providers": providers.describe(), "key_names": providers.PROVIDER_KEYS}

@@ -43,6 +43,17 @@ def _isolated_knowledge(monkeypatch, _empty_knowledge_db):
     monkeypatch.setattr(knowledge_store, "SessionLocal", _empty_knowledge_db)
 
 
+@pytest.fixture(autouse=True)
+def _tools_via_tool_service(monkeypatch):
+    """Dynamic tool calls go to the (faked) Tool Service, as these tests were
+    written for; tests of the in-process runner (local_tools) turn it back on."""
+    from app.config import settings
+    from app.services import local_tools
+
+    monkeypatch.setattr(settings, "TOOL_EXECUTION_IN_BACKEND", False)
+    local_tools.forget()
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "real_auth: run with the real sign-in checks instead of a signed-in test user")
@@ -70,3 +81,13 @@ def _signed_in(request, monkeypatch):
         return admin if kind == "admin" else user
 
     monkeypatch.setattr(middleware, "resolve", _resolve)
+
+
+@pytest.fixture(autouse=True)
+def _no_agent_version_lookups(monkeypatch):
+    """Publishing pins agent versions (agent_versions.pin) by reading each
+    agent from Mistral. No test reaches Mistral: report every version as
+    unknown unless a test patches it."""
+    from app.services.workflow_engine import agent_versions
+
+    monkeypatch.setattr(agent_versions, "live_version", lambda agent_id: None)

@@ -17,6 +17,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # image that only runs the local DAG engine (then MISTRAL_WORKER_ENABLED=false).
 ARG WITH_MISTRAL_WORKFLOWS=true
 
+# Mistral Agents SDK (public preview): the optional "sdk" agent runtime
+# (app/agents_runtime). Needs WITH_MISTRAL_WORKFLOWS=true. Off: every agent
+# runs Mistral-hosted, as before.
+ARG WITH_AGENTS_SDK=false
+
 # NVIDIA Brev servers (app/remote_servers/brev.py): the backend runs the Brev
 # CLI to resolve SSH access and mint the short-lived certificates Brev
 # requires, and `ssh -G` to read Brev's SSH config. Log the CLI in once inside
@@ -36,10 +41,13 @@ RUN apt-get update \
 
 WORKDIR /srv/backend
 
-COPY requirements.txt .
+COPY requirements.txt requirements-workflows.txt requirements-agents.txt ./
 RUN pip install -r requirements.txt cryptography \
     && if [ "$WITH_MISTRAL_WORKFLOWS" = "true" ]; then \
-         pip install -r requirements.txt mistralai-workflows; \
+         pip install -r requirements.txt -r requirements-workflows.txt; \
+         if [ "$WITH_AGENTS_SDK" = "true" ]; then \
+           pip install -r requirements.txt -r requirements-workflows.txt -r requirements-agents.txt; \
+         fi; \
        fi
 
 COPY . .

@@ -281,9 +281,12 @@ class ModelSelectionLayer(AgentDecisionLayer):
             MODEL_SELECTION_USER_PROMPT,
         )
 
+        from app.config import selectable_models_block
+
         return (
             MODEL_SELECTION_SYSTEM_PROMPT,
-            MODEL_SELECTION_USER_PROMPT.format(requirements=_requirements_block(ctx)),
+            MODEL_SELECTION_USER_PROMPT.format(requirements=_requirements_block(ctx))
+            + selectable_models_block(),
         )
 
     def apply(self, ctx: PipelineContext, data: dict) -> None:

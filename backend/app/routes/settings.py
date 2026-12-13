@@ -156,12 +156,20 @@ async def public_config():
     from app.app_settings.registry import UI_KEYS
 
     def label(model: str) -> str:
+        from app.agents_runtime import providers
+
+        provider, bare = providers.split_model(model)
+        if provider != "mistral":
+            return f"{provider.title()}: {bare}"
         latest = model.endswith("-latest")
         pretty = model.removesuffix("-latest").replace("-", " ").title()
         return f"{pretty} (latest)" if latest else pretty
 
     store = get_store()
-    choices = settings.agent_model_choices
+    # OpenAI / Anthropic entries only when this workspace's vault holds the key.
+    from app.agents_runtime import providers
+
+    choices = providers.usable_choices(settings.agent_model_choices)
     # Every model the account can call, so any dropdown can offer any model.
     models = [
         {
@@ -184,8 +192,11 @@ async def public_config():
                 "small": settings.AGENT_MODEL_SMALL,
             },
             "choices": [{"value": m, "label": label(m)} for m in choices],
+            "providers": providers.describe(),
             "catalog": models,
         },
         "ui": {key: store.value(key) for key in UI_KEYS},
+        # Backend features the interface offers only when they are on.
+        "features": {"http_connectors": bool(getattr(settings, "HTTP_CONNECTORS_ENABLED", False))},
         "catalog": _catalog_meta(),
     }

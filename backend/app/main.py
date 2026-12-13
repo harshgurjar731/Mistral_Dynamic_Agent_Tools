@@ -373,9 +373,30 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("ℹ️ Mistral worker disabled (MISTRAL_WORKER_ENABLED=false)")
 
+    # Agents served as Agents SDK workers (agents_runtime.sdk_serving) are
+    # started again, in the background: each is its own `agents serve` process.
+    async def _restore_sdk_agents():
+        try:
+            from app.agents_runtime import sdk_serving
+
+            started = await sdk_serving.restore()
+            if started:
+                logger.info("Restarted %d Agents SDK agent worker(s)", started)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Agents SDK agent workers not restarted: %s", e)
+
+    sdk_agents_task = asyncio.create_task(_restore_sdk_agents())
+
     yield
 
     catalog_task.cancel()
+    sdk_agents_task.cancel()
+    try:
+        from app.agents_runtime import sdk_serving
+
+        await sdk_serving.stop_all()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Error stopping Agents SDK agent workers: %s", e)
 
     # ── Shutdown: record in-flight background runs as interrupted ───────
     try:
@@ -565,8 +586,11 @@ app.mount("/uploads", StaticFiles(directory=_uploads_dir), name="uploads")
 # swallow via ``/workflows/{workflow_name}``. FastAPI matches in registration
 # order, so executions must be included first.
 try:
-    from app.routes import executions, workflows
+    from app.routes import executions, workflow_triggers, workflows
     app.include_router(executions.router, prefix=settings.API_PREFIX)
+    # Phase 7: schedules, webhooks, chat-assistant flag (longer literal paths
+    # than /workflows/{workflow_name}, so before the workflow routes).
+    app.include_router(workflow_triggers.router, prefix=settings.API_PREFIX)
     app.include_router(workflows.router, prefix=settings.API_PREFIX)
     logger.info("Workflow + execution routes loaded")
 except ImportError:

@@ -16,6 +16,8 @@ answer; the plain streaming endpoint has nobody to ask and takes the default.
 from __future__ import annotations
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 import os
@@ -156,7 +158,7 @@ async def _remove(ctx: PipelineContext, item: dict) -> str:
             raise RuntimeError(result.get("message") or result.get("error") or str(result))
         return str(result.get("message") or "deleted")
     if kind == "agent":
-        await asyncio.to_thread(ctx.client.beta.agents.delete, agent_id=ref)
+        await mistral_async.call(ctx.client.beta.agents.delete, agent_id=ref)
         return "deleted"
     if kind == "library":
         from app.services import library_service

@@ -33,6 +33,8 @@ downstream — a lesson this codebase has already learned twice.
 from __future__ import annotations
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 import re
@@ -123,29 +125,15 @@ async def _find_existing(client, max_pages: int = 3) -> Optional[str]:
     reset. Without this, every reset would create another architect — the same
     duplication the query optimiser had to be taught to avoid.
     """
-    candidates: list[tuple[str, str]] = []
+    from app.services import agent_listing
+
     try:
-        for page in range(max_pages):
-            agents = await asyncio.to_thread(
-                partial(client.beta.agents.list, page=page, page_size=100)
-            )
-            if not agents:
-                break
-            for agent in agents:
-                metadata = getattr(agent, "metadata", None)
-                if isinstance(metadata, dict) and metadata.get("system") == ARCHITECT_KEY:
-                    candidates.append(
-                        (str(getattr(agent, "created_at", "")), getattr(agent, "id", ""))
-                    )
+        # Cursor listing (the page-numbered list is deprecated); oldest match wins.
+        return agent_listing.find_by_metadata(
+            "system", ARCHITECT_KEY, await agent_listing.all_raw_async())
     except Exception as e:
         logger.debug("Could not scan for an existing architect: %s", e)
         return None
-
-    candidates = [(c, a) for c, a in candidates if a]
-    if not candidates:
-        return None
-    candidates.sort()
-    return candidates[0][1]
 
 
 async def ensure_agent(client, reset: bool = False) -> Optional[str]:
@@ -154,15 +142,13 @@ async def ensure_agent(client, reset: bool = False) -> Optional[str]:
     if registration and registration.get("agent_id"):
         agent_id = registration["agent_id"]
         try:
-            await asyncio.to_thread(partial(client.beta.agents.get, agent_id=agent_id))
+            await mistral_async.call(client.beta.agents.get, agent_id=agent_id)
             if reset:
-                await asyncio.to_thread(
-                    partial(
-                        client.beta.agents.update,
-                        agent_id=agent_id,
-                        instructions=ARCHITECT_INSTRUCTIONS,
-                        completion_args=CompletionArgs(temperature=0.1),
-                    )
+                await mistral_async.call(
+                    client.beta.agents.update,
+                    agent_id=agent_id,
+                    instructions=ARCHITECT_INSTRUCTIONS,
+                    completion_args=CompletionArgs(temperature=0.1),
                 )
             return agent_id
         except Exception:
@@ -179,21 +165,19 @@ async def ensure_agent(client, reset: bool = False) -> Optional[str]:
 
     model = settings.MISTRAL_ORCHESTRATOR_MODEL
     try:
-        agent = await asyncio.to_thread(
-            partial(
-                client.beta.agents.create,
-                model=model,
-                name=ARCHITECT_NAME,
-                description=(
-                    "Designs the entity types, predicates and extraction prompt for "
-                    "each document library. Platform-owned — cannot be deleted."
-                ),
-                instructions=ARCHITECT_INSTRUCTIONS,
-                metadata=ARCHITECT_METADATA,
-                # A schema should not change shape between two runs on the same
-                # library; a little headroom helps it name types well.
-                completion_args=CompletionArgs(temperature=0.1),
-            )
+        agent = await mistral_async.call(
+            client.beta.agents.create,
+            model=model,
+            name=ARCHITECT_NAME,
+            description=(
+                "Designs the entity types, predicates and extraction prompt for "
+                "each document library. Platform-owned — cannot be deleted."
+            ),
+            instructions=ARCHITECT_INSTRUCTIONS,
+            metadata=ARCHITECT_METADATA,
+            # A schema should not change shape between two runs on the same
+            # library; a little headroom helps it name types well.
+            completion_args=CompletionArgs(temperature=0.1),
         )
     except Exception as e:
         logger.warning("Could not create the ontology architect: %s", e)
@@ -215,7 +199,7 @@ async def attach_library(client, agent_id: str, library_id: str) -> bool:
     from app.rag.scope import library_ids_from_tools
 
     try:
-        agent = await asyncio.to_thread(partial(client.beta.agents.get, agent_id=agent_id))
+        agent = await mistral_async.call(client.beta.agents.get, agent_id=agent_id)
         tools = list(getattr(agent, "tools", None) or [])
         existing = library_ids_from_tools(tools)
         if library_id in existing:
@@ -229,8 +213,8 @@ async def attach_library(client, agent_id: str, library_id: str) -> bool:
         remaining.append(
             {"type": "document_library", "library_ids": [*existing, library_id]}
         )
-        await asyncio.to_thread(
-            partial(client.beta.agents.update, agent_id=agent_id, tools=remaining)
+        await mistral_async.call(
+            client.beta.agents.update, agent_id=agent_id, tools=remaining
         )
         return True
     except Exception as e:
@@ -255,12 +239,10 @@ async def _sample_library(client, library_id: str) -> tuple[str, list[str]]:
     used: list[str] = []
     for document in chosen:
         try:
-            content = await asyncio.to_thread(
-                partial(
-                    client.beta.libraries.documents.text_content,
-                    library_id=library_id,
-                    document_id=document["mistral_doc_id"],
-                )
+            content = await mistral_async.call(
+                client.beta.libraries.documents.text_content,
+                library_id=library_id,
+                document_id=document["mistral_doc_id"],
             )
             text = str(getattr(content, "text", "") or "").strip()
         except Exception as e:

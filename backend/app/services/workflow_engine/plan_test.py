@@ -16,6 +16,8 @@ plus the structural validation the builder runs.
 from __future__ import annotations
 
 import asyncio
+
+from app.services import mistral_async
 import logging
 
 from app.services.workflow_engine.models import StepType, WorkflowDefinition, WorkflowStep
@@ -93,5 +95,5 @@ async def _test_agent(step: WorkflowStep, client) -> dict:
         if (step.config or {}).get("model"):
             return {"result": "skipped", "detail": "inline model step — no agent to check"}
         return {"result": "failed", "detail": "No agent is bound to this step."}
-    agent = await asyncio.to_thread(client.beta.agents.get, agent_id=agent_id)
+    agent = await mistral_async.call(client.beta.agents.get, agent_id=agent_id)
     return {"result": "passed", "name": getattr(agent, "name", agent_id), "detail": "agent exists"}

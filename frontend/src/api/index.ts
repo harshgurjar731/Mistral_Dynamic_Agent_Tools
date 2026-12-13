@@ -20,6 +20,11 @@ import type {
   OntologyGraph,
   OntologyOverview,
   PrerequisiteReport,
+  PublishAgentsDecision,
+  UnservedAgent,
+  WorkflowSchedule,
+  WorkflowTriggers,
+  WorkflowWebhook,
   RebuildActivityResult,
   AnnotationMap,
   AnnotationRow,
@@ -233,6 +238,18 @@ export const connectorsApi = {
       ...params,
     }),
   create: (body: Record<string, unknown>) => post<Connector>("/api/connectors", body),
+  /** 5.10 (preview): register an API from its OpenAPI 3.x document as an HTTP connector. */
+  createHttp: (body: {
+    name?: string;
+    openapi_url: string;
+    description?: string;
+    headers?: Record<string, string>;
+  }) => post<Connector & { operations?: number }>("/api/connectors/http", body),
+  checkOpenapi: (url: string) =>
+    get<{ ok: boolean; problem?: string; title?: string; version?: string; operations?: number }>(
+      "/api/connectors/http/check",
+      { url },
+    ),
   remove: (id: string) => del<unknown>(`/api/connectors/${id}`),
   get: (id: string) => get<Connector>(`/api/connectors/${id}`),
   update: (id: string, body: Record<string, unknown>) =>
@@ -427,7 +444,50 @@ export const workflowsApi = {
   wireArguments: (definition: WorkflowDefinition, stepId: string) =>
     post<WireArgumentsResult>("/api/workflows/wire-arguments", { definition, step_id: stepId }),
   script: (name: string) => get<ScriptResult>(`/api/workflows/${name}/script`),
-  publish: (name: string) => post<Record<string, unknown>>(`/api/workflows/${name}/publish`),
+  /**
+   * Publish on Mistral. When agents in it are not served the first call answers
+   * 409 `unserved_agents` (see `publishQuestion`); repeat with the decision.
+   */
+  publish: (name: string, unservedAgents?: PublishAgentsDecision) =>
+    post<Record<string, unknown>>(
+      `/api/workflows/${name}/publish`,
+      unservedAgents ? { unserved_agents: unservedAgents } : undefined,
+    ),
+  /** Phase 7: schedule, webhooks and the chat-assistant flag. */
+  triggers: (name: string) => get<WorkflowTriggers>(`/api/workflows/${name}/triggers`),
+  setSchedule: (
+    name: string,
+    body: { cron: string; time_zone: string; input?: Record<string, unknown>; enabled: boolean },
+  ) =>
+    put<{ schedule: WorkflowSchedule; published: boolean; note?: string | null }>(
+      `/api/workflows/${name}/schedule`,
+      body,
+    ),
+  deleteSchedule: (name: string) => del<unknown>(`/api/workflows/${name}/schedule`),
+  runSchedule: (name: string) => post<unknown>(`/api/workflows/${name}/schedule/run`),
+  createWebhook: (name: string, note = "") =>
+    post<{ webhook: WorkflowWebhook; token: string; url: string }>(
+      `/api/workflows/${name}/webhooks`,
+      { note },
+    ),
+  rotateWebhook: (name: string, id: string) =>
+    post<{ webhook: WorkflowWebhook; token: string; url: string }>(
+      `/api/workflows/${name}/webhooks/${id}/rotate`,
+    ),
+  enableWebhook: (name: string, id: string, enabled: boolean) =>
+    patch<{ webhook: WorkflowWebhook }>(`/api/workflows/${name}/webhooks/${id}`, { enabled }),
+  deleteWebhook: (name: string, id: string) =>
+    del<unknown>(`/api/workflows/${name}/webhooks/${id}`),
+  setChatAssistant: (name: string, enabled: boolean) =>
+    put<{ available_in_chat: boolean; published: boolean; note?: string | null }>(
+      `/api/workflows/${name}/chat-assistant`,
+      { enabled },
+    ),
+  /** The workflow's agents that are not served, before publishing. */
+  publishAgents: (name: string) =>
+    get<{ unserved: UnservedAgent[]; question: string | null }>(
+      `/api/workflows/${name}/publish/agents`,
+    ),
   register: (name: string) => post<Record<string, unknown>>(`/api/workflows/${name}/register`),
   exportToMistral: (name: string) =>
     post<{ success?: boolean; file_path?: string; error?: string }>(

@@ -13,6 +13,8 @@ All methods in this service are async and safe to call inside FastAPI request ha
 """
 
 import asyncio
+
+from app.services import mistral_async
 import json
 import logging
 from functools import partial
@@ -92,22 +94,17 @@ async def create_conversational_agent(
 
     # Check if agent already exists with this name
     try:
-        existing_resp = await asyncio.to_thread(
-            client.beta.agents.list, page=0, page_size=200
-        )
-        existing_items = getattr(existing_resp, "data", None) or getattr(existing_resp, "items", []) or []
-        for agent in existing_items:
-            a_name = getattr(agent, "name", "") or (agent.get("name", "") if isinstance(agent, dict) else "")
-            if a_name == agent_name:
-                agent_id = getattr(agent, "id", None) or (agent.get("id") if isinstance(agent, dict) else None)
-                if agent_id:
-                    logger.info("Reusing existing le Chat gateway agent '%s' (%s)", agent_name, agent_id)
-                    return {
-                        "agent_id": agent_id,
-                        "agent_name": agent_name,
-                        "le_chat_url": f"https://chat.mistral.ai/chat?agent={agent_id}",
-                        "is_new": False,
-                    }
+        from app.services import agent_listing
+
+        agent_id = agent_listing.find_by_name(agent_name, await agent_listing.all_raw_async())
+        if agent_id:
+            logger.info("Reusing existing le Chat gateway agent '%s' (%s)", agent_name, agent_id)
+            return {
+                "agent_id": agent_id,
+                "agent_name": agent_name,
+                "le_chat_url": f"https://chat.mistral.ai/chat?agent={agent_id}",
+                "is_new": False,
+            }
     except Exception as e:
         logger.warning("Could not list existing agents for le Chat check: %s", e)
 
@@ -159,8 +156,8 @@ async def create_conversational_agent(
             if guardrails:
                 create_kwargs["guardrails"] = guardrails
 
-        agent_obj = await asyncio.to_thread(
-            partial(client.beta.agents.create, **create_kwargs)
+        agent_obj = await mistral_async.call(
+            client.beta.agents.create, **create_kwargs
         )
         agent_id = agent_obj.id
         rules_apply.finish_agent(agent_id, prepared, [], default_source="ai")
@@ -210,12 +207,10 @@ async def publish_as_le_chat(
     """
     if existing_agent_id:
         try:
-            await asyncio.to_thread(
-                partial(
-                    client.beta.agents.update,
-                    agent_id=existing_agent_id,
-                    deployment_chat=True,
-                )
+            await mistral_async.call(
+                client.beta.agents.update,
+                agent_id=existing_agent_id,
+                deployment_chat=True,
             )
             logger.info("Patched agent '%s' with deployment_chat=True", existing_agent_id)
             return {
