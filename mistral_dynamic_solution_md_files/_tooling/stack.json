@@ -1,17 +1,17 @@
 {
  "languages": {
-  "Python": 477,
-  "TypeScript (React)": 363,
-  "TypeScript": 113,
-  "JavaScript": 6,
-  "HTML": 5,
+  "Python": 543,
+  "TypeScript (React)": 274,
+  "TypeScript": 81,
+  "SQL": 10,
+  "JavaScript": 5,
   "Shell": 4,
-  "CSS": 3
+  "HTML": 4,
+  "CSS": 1
  },
  "manifests": [
   "backend/app/auth/setup.py",
   "backend/requirements.txt",
-  "frontend-3/package.json",
   "frontend/package.json",
   "package.json",
   "tool-service/requirements.txt"
@@ -22,16 +22,19 @@
    "uvicorn": "",
    "pydantic-settings": "",
    "python-dotenv": "",
-   "mistralai": ">=2.6.0",
+   "mistralai": ">=2.9.3,<3",
    "httpx": "",
    "argon2-cffi": ">=23.1",
    "jsonschema": ">=4.20",
    "paramiko": "",
    "sqlalchemy": "",
+   "psycopg2-binary": "",
+   "pymysql": "",
+   "pymssql": "",
    "watchfiles": "",
    "neo4j": ""
   },
-  "frontend-3/package.json": {
+  "frontend/package.json": {
    "@gsap/react": "2.1.2",
    "@hookform/resolvers": "^5.2.2",
    "@radix-ui/react-accordion": "^1.2.12",
@@ -116,51 +119,12 @@
    "typescript-eslint": "^8.56.1",
    "vite": "8.1.5"
   },
-  "frontend/package.json": {
-   "@hookform/resolvers": "^5.2.2",
-   "@react-sigma/core": "^5.0.6",
-   "@tanstack/react-query": "^5.100.5",
-   "@types/react-syntax-highlighter": "^15.5.13",
-   "@xyflow/react": "^12.10.2",
-   "axios": "^1.15.2",
-   "clsx": "^2.1.1",
-   "dagre": "^0.8.5",
-   "date-fns": "^4.1.0",
-   "framer-motion": "^12.38.0",
-   "graphology": "^0.26.0",
-   "lucide-react": "^1.11.0",
-   "react": "^19.2.5",
-   "react-dom": "^19.2.5",
-   "react-hook-form": "^7.74.0",
-   "react-markdown": "^10.1.0",
-   "react-router-dom": "^7.14.2",
-   "react-syntax-highlighter": "^16.1.1",
-   "remark-gfm": "^4.0.1",
-   "sigma": "^3.0.3",
-   "zod": "^4.3.6",
-   "zustand": "^5.0.12",
-   "@eslint/js": "^10.0.1",
-   "@tailwindcss/vite": "^4.2.4",
-   "@types/dagre": "^0.7.54",
-   "@types/node": "^24.12.2",
-   "@types/react": "^19.2.14",
-   "@types/react-dom": "^19.2.3",
-   "@vitejs/plugin-react": "^6.0.1",
-   "eslint": "^10.2.1",
-   "eslint-plugin-react-hooks": "^7.1.1",
-   "eslint-plugin-react-refresh": "^0.5.2",
-   "globals": "^17.5.0",
-   "tailwindcss": "^4.2.4",
-   "typescript": "~6.0.2",
-   "typescript-eslint": "^8.58.2",
-   "vite": "^8.0.10"
-  },
   "tool-service/requirements.txt": {
    "fastapi": "",
    "uvicorn": "",
    "pydantic-settings": "",
    "python-dotenv": "",
-   "mistralai": ">=2.8.0",
+   "mistralai": ">=2.9.3,<3",
    "httpx": "",
    "sqlalchemy": "",
    "jsonschema": ">=4.20",
@@ -182,9 +146,9 @@
  "runtimes": [
   "`backend/Dockerfile`: base image `python:3.12-slim`",
   "`backend/app/services/deploy_templates/Dockerfile`: base image `python:3.12-slim`",
-  "`frontend-3/Dockerfile`: base image `node:22-slim`",
-  "`frontend-3/Dockerfile`: base image `node:22-slim`",
-  "`tool-service/Dockerfile`: base image `python:3.11-slim`"
+  "`frontend/Dockerfile`: base image `node:22-slim`",
+  "`frontend/Dockerfile`: base image `node:22-slim`",
+  "`tool-service/Dockerfile`: base image `python:3.12-slim`"
  ],
  "infrastructure": [
   "backend/Dockerfile",
@@ -192,20 +156,18 @@
   "deploy/Caddyfile",
   "deploy/docker-compose.yml",
   "docker-compose.yml",
-  "frontend-3/Dockerfile",
+  "frontend/Dockerfile",
   "tool-service/Dockerfile",
   "tool-service/docker-compose.yml"
  ],
  "entry_points": [
   "backend/app/main.py",
-  "frontend-3/src/api/index.ts",
-  "frontend-3/src/server.ts",
-  "frontend-3/src/types/index.ts",
-  "frontend/src/main.tsx",
+  "frontend/src/api/index.ts",
+  "frontend/src/server.ts",
+  "frontend/src/types/index.ts",
   "tool-service/app/main.py"
  ],
  "lockfiles": [
-  "frontend-3/bun.lock",
-  "frontend/package-lock.json"
+  "frontend/bun.lock"
  ]
 }

@@ -13,7 +13,7 @@
 4. [Service Deep-Dives](#-service-deep-dives)
    - [Backend (FastAPI)](#-backend-fastapi--port-8000)
    - [Tool Service (Docker)](#-tool-service-docker--port-9000)
-   - [Frontend (React + Vite)](#-frontend-react--vite--port-5173)
+   - [Frontend (TanStack Start)](#-frontend-tanstack-start--port-8080)
    - [Mistral Workflows](#-mistral-workflows-module)
 5. [Core Subsystems](#-core-subsystems)
    - [Orchestration Engine](#orchestration-engine)
@@ -44,7 +44,7 @@ The system is built around three independently deployable services:
 |---|---|---|---|
 | `backend` | Python / FastAPI | `8000` | Orchestration, agent management, workflow planning, streaming |
 | `tool-service` | Python / FastAPI / Docker | `9000` | Tool synthesis, sandboxed execution, MCP proxying |
-| `frontend` | React 19 / Vite / TypeScript | `5173` | Full management UI with real-time SSE streaming |
+| `frontend` | React 19 / TanStack Start / Vite / TypeScript | `8080` | Full management UI with real-time SSE streaming |
 
 ---
 
@@ -199,43 +199,41 @@ Network:       tool-net (bridge)    (future MCP sidecar discovery)
 
 ---
 
-### 🟩 Frontend (React + Vite) — Port 5173
+### 🟩 Frontend (TanStack Start) — Port 8080
 
-**Entry point:** `frontend/src/App.tsx`
+**Location:** `frontend/` · **Router:** file-based routes in `frontend/src/routes/` (`__root.tsx` is the app shell; `routeTree.gen.ts` is generated)
 
-Built with React 19, Vite 8, TypeScript 6, and TailwindCSS 4.
+Built with React 19, TanStack Start/Router, Vite 8, TypeScript and Tailwind CSS 4 (shadcn/ui primitives in `src/components/ui/`).
+The app always calls relative URLs (`/api`, `/health`, `/uploads`): the Vite dev proxy forwards them to the backend locally,
+and Caddy does the same in production (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 
-#### Pages / Routes
-| Path | Component | Purpose |
-|---|---|---|
-| `/` | `OrchestratorChat` | Main chat with full dynamic orchestration + SSE streaming |
-| `/playground` | `GeneralChat` | Direct chat completions without orchestration |
-| `/agents` | `AgentStudio` | Browse, create, and edit Mistral agents |
-| `/agents/:id` | `AgentDetail` | View agent details, conversations, tool assignments |
-| `/tools` | `ToolLifecycle` | Tool registry, synthesis, approval/rejection, code editor |
-| `/workflows` | `WorkflowDashboard` | Workflow management hub |
-| `/workflows/new` | `WorkflowPlanner` | 5-phase SSE-driven workflow creation with live progress |
-| `/workflows/:name` | `WorkflowVisualizer` | Interactive DAG viewer (`@xyflow/react` + `dagre`) |
-| `/workflows/:name/execute` | `WorkflowExecutionPage` | Live workflow execution with step tracking |
-| `/workflows/archived` | `ArchivedWorkflows` | View persisted/deployed workflow history |
-| `/conversations` | `ConversationMgr` | Conversation history browser |
-| `/mcp` | `McpRegistry` | MCP server registration and health monitoring |
-| `/health` | `HealthDashboard` | System health overview (backend + tool-service) |
+#### Main areas (routes)
+| Path | Purpose |
+|---|---|
+| `/` | Orchestrator chat with SSE streaming |
+| `/playground` | Direct chat without orchestration |
+| `/agents`, `/agents/:id` | Agent studio and agent detail |
+| `/tools`, `/tools/:id` | Tool registry, synthesis and review |
+| `/workflows`, `/workflows/new/*` | Workflow list; AI, visual and blank workflow creation |
+| `/workflows/:name/*` | Workflow detail, editor, refine and execution |
+| `/workflows/activities`, `/workflows/archived` | Activity gallery and archived workflows |
+| `/connectors`, `/mcp`, `/remote-servers`, `/databases` | Integrations, MCP servers, deploy targets, database connections |
+| `/knowledge`, `/ontology`, `/libraries`, `/industry-knowledge`, `/processes` | Documents, knowledge graph, libraries and industry processes |
+| `/rules`, `/reviews`, `/logs`, `/health`, `/settings` | Rules, reviews, run logs, health and settings |
+| `/admin/*` | Admin console: users, roles, workspaces, audit, logs |
 
 #### Key Libraries
 | Library | Version | Usage |
 |---|---|---|
 | `react` | 19.2 | Core UI framework |
-| `@tanstack/react-query` | 5.x | Server state management, caching, background refetch |
-| `zustand` | 5.x | Global client state (active agent, settings) |
-| `framer-motion` | 12.x | Page transitions and micro-animations |
-| `@xyflow/react` | 12.x | DAG workflow visualizer |
-| `dagre` | 0.8 | Auto-layout for workflow DAGs |
-| `react-markdown` + `remark-gfm` | 10.x | Markdown rendering of agent responses |
-| `react-syntax-highlighter` | 16.x | Tool source code display |
-| `react-hook-form` + `zod` | 7.x / 4.x | Form validation |
-| `axios` | 1.x | HTTP client |
-| `lucide-react` | 1.x | Icon set |
+| `@tanstack/react-start` / `react-router` | 1.x | SSR app framework and file-based routing |
+| `@tanstack/react-query` | 5.x | Server state, caching, background refetch |
+| `zustand` | 5.x | Client state (`src/stores/`) |
+| `@xyflow/react` + `dagre` | 12.x / 0.8 | Workflow DAG views |
+| `react-markdown` | 10.x | Markdown rendering of agent responses |
+| `react-hook-form` + `zod` | 7.x / 3.x | Form validation |
+| `gsap`, `framer-motion` | 3.x / 13.x | Animations |
+| `lucide-react` | 0.5x | Icon set |
 
 ---
 
@@ -586,28 +584,19 @@ Mistral_Dynamic_Agent_Tools/
 │               ├── step_runners.py       # Per-step-type execution logic
 │               └── _worker_inner.py      # Temporal worker internals
 │
-├── frontend/                             # React 19 + Vite frontend
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── index.html
+├── frontend/                             # React 19 + TanStack Start frontend
+│   ├── package.json / bun.lock
+│   ├── vite.config.ts                    # Lovable TanStack config + dev proxy to the backend
+│   ├── Dockerfile                        # Production image (Nitro node-server)
 │   └── src/
-│       ├── App.tsx                       # Router setup (createBrowserRouter)
-│       ├── main.tsx                      # React root (MotionConfig wrapper)
-│       ├── index.css                     # Global styles + CSS variables
-│       ├── api/                          # Axios API client functions
-│       ├── components/
-│       │   └── layout/AppShell.tsx       # Sidebar + main layout wrapper
-│       ├── features/
-│       │   ├── agents/                   # AgentStudio, AgentDetail
-│       │   ├── chat/                     # OrchestratorChat, GeneralChat
-│       │   ├── conversations/            # ConversationManager
-│       │   ├── health/                   # HealthDashboard
-│       │   ├── mcp/                      # McpRegistry
-│       │   ├── tools/                    # ToolLifecycle
-│       │   └── workflows/                # WorkflowDashboard, Planner, Visualizer, Execution
-│       ├── lib/                          # Shared utilities
-│       ├── store/                        # Zustand global state
-│       └── styles/                       # Design tokens
+│       ├── routes/                       # File-based routes (__root.tsx = app shell)
+│       ├── api/                          # Typed API client per backend area
+│       ├── components/                   # Feature components + ui/ (shadcn primitives)
+│       ├── lib/                          # Shared utilities, run/ops helpers
+│       ├── stores/                       # Zustand stores
+│       ├── types/                        # Shared TypeScript types
+│       ├── router.tsx, server.ts, start.ts
+│       └── styles.css                    # Global styles + design tokens
 │
 ├── tool-service/                         # Dockerised tool sandbox
 │   ├── Dockerfile                        # python:3.11-slim, sandboxuser, ruff
@@ -707,7 +696,7 @@ Mistral_Dynamic_Agent_Tools/
 | `POST` | `/mcp/health-check` | Health-check all registered MCP servers |
 | `GET` | `/health` | Tool service health check |
 
-Full OpenAPI spec available at `/docs` (both services) and in [`openapi.yaml`](./openapi.yaml).
+Full OpenAPI spec available at `/docs` (both services) and in [`openapi.yaml`](docs/archive/openapi.yaml) (April 2026 snapshot; the live spec is at `/openapi.json`).
 
 ---
 
@@ -825,11 +814,11 @@ Swagger UI: **http://localhost:8000/docs**
 
 ```bash
 cd frontend
-npm install
-npm run dev
+bun install   # or: npm install
+bun run dev   # or: npm run dev (also works from the repo root)
 ```
 
-The UI will be available at **http://localhost:5173**.
+The UI will be available at **http://localhost:8080**. It proxies `/api`, `/health` and `/uploads` to `BACKEND_URL` (default http://localhost:8000).
 
 ---
 
@@ -860,13 +849,13 @@ The UI will be available at **http://localhost:5173**.
 | Technology | Version | Role |
 |---|---|---|
 | React | 19.2 | UI framework |
-| TypeScript | 6.0 | Type safety |
+| TanStack Start / Router | 1.x | SSR framework, file-based routing |
+| TypeScript | 5.x | Type safety |
 | Vite | 8.x | Build tool & dev server |
-| TailwindCSS | 4.x | Utility CSS |
+| Tailwind CSS | 4.x | Utility CSS |
 | @tanstack/react-query | 5.x | Server state |
 | Zustand | 5.x | Client state |
-| @xyflow/react + dagre | 12.x / 0.8 | DAG visualizer |
-| Framer Motion | 12.x | Animations |
+| @xyflow/react + dagre | 12.x / 0.8 | DAG views |
 
 ---
 

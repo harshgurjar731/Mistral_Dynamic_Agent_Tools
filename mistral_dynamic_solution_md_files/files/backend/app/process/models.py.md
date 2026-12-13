@@ -36,7 +36,7 @@ source_hash: db308ae6b2dd7c82
 
 **Imports - external packages:** `sqlalchemy`
 
-**Imported by (10)**
+**Imported by (11)**
 - [backend/app/db_setup.py](../db_setup.py.md)
 - [backend/app/process/store.py](store.py.md)
 - [backend/app/process/templates.py](templates.py.md)
@@ -45,6 +45,7 @@ source_hash: db308ae6b2dd7c82
 - [backend/tests/test_catalog_simplification.py](../../tests/test_catalog_simplification.py.md)
 - [backend/tests/test_goal_and_feedback.py](../../tests/test_goal_and_feedback.py.md)
 - [backend/tests/test_guidance_ingest.py](../../tests/test_guidance_ingest.py.md)
+- [backend/tests/test_industry_knowledge.py](../../tests/test_industry_knowledge.py.md)
 - [backend/tests/test_knowledge_context.py](../../tests/test_knowledge_context.py.md)
 - [backend/tests/test_recommendation_import.py](../../tests/test_recommendation_import.py.md)
 <!-- docsync:auto:end -->

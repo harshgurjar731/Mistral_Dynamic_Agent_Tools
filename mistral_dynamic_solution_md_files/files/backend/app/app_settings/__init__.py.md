@@ -21,7 +21,7 @@ source_hash: 090f435a4ca0d0bf
 
 **Self-description (docstring / first heading):** Central runtime configuration — see core.py for how a value is resolved.
 
-**Imported by (9)**
+**Imported by (11)**
 - [backend/app/app_settings/catalog.py](catalog.py.md)
 - [backend/app/cleanup/targets.py](../cleanup/targets.py.md)
 - [backend/app/core/decision.py](../core/decision.py.md)
@@ -30,7 +30,9 @@ source_hash: 090f435a4ca0d0bf
 - [backend/app/main.py](../main.py.md)
 - [backend/app/routes/settings.py](../routes/settings.py.md)
 - [backend/app/services/attachments.py](../services/attachments.py.md)
+- [backend/app/services/local_tools.py](../services/local_tools.py.md)
 - [backend/tests/test_app_settings.py](../../tests/test_app_settings.py.md)
+- [backend/tests/test_mistral2_local_tools.py](../../tests/test_mistral2_local_tools.py.md)
 <!-- docsync:auto:end -->
 
 <!--

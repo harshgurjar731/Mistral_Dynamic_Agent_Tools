@@ -35,7 +35,7 @@ services:
 
   frontend:
     build:
-      context: ../frontend-3
+      context: ../frontend
     restart: unless-stopped
 
   backend:

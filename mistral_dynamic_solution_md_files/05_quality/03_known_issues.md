@@ -29,8 +29,7 @@ narrative_hash: 3fed16eda20a3214
 | `backend/.env.example` sets `MISTRAL_WORKER_ENABLED=false` while the code default is True | Developers who copy the template never start the worker | Set it to true when needed | `backend/.env.example` | Align them |
 | `cryptography` is missing from `backend/requirements.txt` | A clean venv without paramiko fails on import | `pip install cryptography` (the Dockerfile does this) | `backend/requirements.txt` | Add it |
 | The built-in `send_email` tool is a mock that reports success; `calculate` uses `eval` | Agents may claim emails were sent; `eval` on model-provided input | Do not give these tools to production agents | `tool-service/app/seed_native_tools.py` | None recorded |
-| The root `README.md` describes the legacy frontend (port 5173) and has no accounts, Neo4j or deployment | Misleads new developers | Use `DEPLOYMENT.md` and these replication docs | `README.md` | Rewrite it |
-| `frontend/src/features/ontology/QueryTab.tsx` contains literal NUL separators | Tools treat it as binary (legacy frontend only) | None needed (not built) | `frontend/` | n/a (legacy) |
+| The root `README.md` has no accounts, Neo4j or deployment sections (its frontend sections were updated on 2026-12-14) | Misleads new developers | Use `docs/DEPLOYMENT.md` and these replication docs | `README.md` | Rewrite it |
 | `deploy/.env.example` is undocumented here | The production template's variables are known only from the compose file and `deploy.sh` | Read the file directly | `deploy/.env.example` | Document it once it can be read |
 
 ## Technical debt
@@ -41,8 +40,7 @@ narrative_hash: 3fed16eda20a3214
   - `backend/rewrite.py` is obsolete; `cleanup_fresh_start.py` is superseded by Settings → Cleanup;
   - `mock_tools/`, `scratch_tools.json` and `generate_report.py` at the root.
 - **Legacy aliases:** `backend/app/ontology/*` re-exports `app/catalog`; `backend/app/process_knowledge/*` re-exports `app/process`. They are kept for old imports.
-- **Superseded frontend:** `frontend/` (the Vite SPA) is still in the tree.
-- **Stale documents:** `openapi.yaml`, `architecture.md`, `analysis.md`, `implementation_plan.md`, `hybrid_architecture_implementation.md`, `api_documentation.md`, `mistral-agent-frontend-spec.md`, `LOVABLE_FRONTEND_SPEC.md`, `extracted_docs.txt`, `workflows_doc.txt`, `sitemap_summary.txt`.
+- **Stale documents:** `docs/archive/openapi.yaml`, `docs/architecture.md`, `docs/archive/analysis.md`, `docs/archive/implementation_plan.md`, `docs/archive/hybrid_architecture_implementation.md`, `docs/archive/api_documentation.md`, `docs/archive/mistral-agent-frontend-spec.md`, `docs/archive/LOVABLE_FRONTEND_SPEC.md`, `extracted_docs.txt`, `workflows_doc.txt`, `sitemap_summary.txt`.
 - **Duplicated logic:**
   - model routing exists in both services (`llm_routes.py` and `tool-service/app/llm/routes.py`, with different role tables);
   - the settings core is copied;

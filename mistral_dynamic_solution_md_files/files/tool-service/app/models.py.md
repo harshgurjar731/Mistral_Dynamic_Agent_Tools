@@ -34,9 +34,10 @@ source_hash: 80a585b41551de76
 
 **Imports - external packages:** `sqlalchemy`
 
-**Imported by (12)**
+**Imported by (13)**
 - [tool-service/app/database.py](database.py.md)
 - [tool-service/app/routes/management.py](routes/management.py.md)
+- [tool-service/app/routes/mcp_server.py](routes/mcp_server.py.md)
 - [tool-service/app/seed_native_tools.py](seed_native_tools.py.md)
 - [tool-service/app/services/execution_service.py](services/execution_service.py.md)
 - [tool-service/app/services/synthesis_service.py](services/synthesis_service.py.md)

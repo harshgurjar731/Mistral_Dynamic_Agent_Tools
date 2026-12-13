@@ -32,9 +32,10 @@ source_hash: f42d7c43155886ce
 
 **Imports - standard library:** `__future__`, `hmac`, `os`, `typing`
 
-**Imported by (3)**
+**Imported by (4)**
 - [backend/app/build_prereqs/ask.py](../build_prereqs/ask.py.md)
 - [backend/app/routes/cleanup.py](../routes/cleanup.py.md)
+- [backend/app/routes/db_connections.py](../routes/db_connections.py.md)
 - [backend/app/routes/vault.py](../routes/vault.py.md)
 <!-- docsync:auto:end -->
 

@@ -33,7 +33,8 @@ source_hash: 78aae6ff5a8b1dfb
 
 **Imports - standard library:** `logging`
 
-**Imported by (64)**
+**Imported by (74)**
+- [backend/app/agents_runtime/definitions.py](agents_runtime/definitions.py.md)
 - [backend/app/auth/cli.py](auth/cli.py.md)
 - [backend/app/auth/models.py](auth/models.py.md)
 - [backend/app/auth/scoping.py](auth/scoping.py.md)
@@ -44,6 +45,10 @@ source_hash: 78aae6ff5a8b1dfb
 - [backend/app/catalog/seed_loader.py](catalog/seed_loader.py.md)
 - [backend/app/catalog/store.py](catalog/store.py.md)
 - [backend/app/cleanup/targets.py](cleanup/targets.py.md)
+- [backend/app/db_connections/models.py](db_connections/models.py.md)
+- [backend/app/db_connections/portable.py](db_connections/portable.py.md)
+- [backend/app/db_connections/queries.py](db_connections/queries.py.md)
+- [backend/app/db_connections/store.py](db_connections/store.py.md)
 - [backend/app/db_setup.py](db_setup.py.md)
 - [backend/app/health.py](health.py.md)
 - [backend/app/knowledge/models.py](knowledge/models.py.md)
@@ -69,12 +74,7 @@ source_hash: 78aae6ff5a8b1dfb
 - [backend/app/rules/store.py](rules/store.py.md)
 - [backend/app/runs/models.py](runs/models.py.md)
 - [backend/app/runs/recovery.py](runs/recovery.py.md)
-- [backend/app/runs/store.py](runs/store.py.md)
-- [backend/app/safety/models.py](safety/models.py.md)
-- [backend/app/safety/store.py](safety/store.py.md)
-- [backend/app/services/deploy_knowledge.py](services/deploy_knowledge.py.md)
-- [backend/app/services/tool_registry.py](services/tool_registry.py.md)
-- ... and 24 more
+- ... and 34 more
 <!-- docsync:auto:end -->
 
 <!--

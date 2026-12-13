@@ -21,15 +21,20 @@ source_hash: 0a32d96a835d4ad8
 
 **Self-description (docstring / first heading):** Build prerequisites — what a build needs from its user, settled before it starts.
 
-**Imported by (8)**
+**Imported by (13)**
+- [backend/app/build_prereqs/apply.py](apply.py.md)
 - [backend/app/build_prereqs/code_check.py](code_check.py.md)
 - [backend/app/build_prereqs/layer.py](layer.py.md)
 - [backend/app/core/decision.py](../core/decision.py.md)
 - [backend/app/layers/agent/capability_gap_layer.py](../layers/agent/capability_gap_layer.py.md)
+- [backend/app/layers/agent/facets.py](../layers/agent/facets.py.md)
+- [backend/app/layers/agent/instruction_layer.py](../layers/agent/instruction_layer.py.md)
 - [backend/app/layers/workflow/design_layer.py](../layers/workflow/design_layer.py.md)
 - [backend/app/layers/workflow/tool_gap_layer.py](../layers/workflow/tool_gap_layer.py.md)
 - [backend/app/runs/runners.py](../runs/runners.py.md)
 - [backend/tests/test_build_prereqs.py](../../tests/test_build_prereqs.py.md)
+- [backend/tests/test_http_connectors.py](../../tests/test_http_connectors.py.md)
+- [backend/tests/test_integrations_and_databases.py](../../tests/test_integrations_and_databases.py.md)
 <!-- docsync:auto:end -->
 
 <!--

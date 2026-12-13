@@ -21,7 +21,7 @@ source_hash: 5f3232f3f1070e3a
 
 **Self-description (docstring / first heading):** Core framework — Pipeline, Layer, Context, and SSE event abstractions.
 
-**Imported by (15)**
+**Imported by (16)**
 - [backend/app/core/decision.py](decision.py.md)
 - [backend/app/layers/workflow/provisioning_layer.py](../layers/workflow/provisioning_layer.py.md)
 - [backend/app/services/workflow_engine/agent_call.py](../services/workflow_engine/agent_call.py.md)
@@ -31,6 +31,7 @@ source_hash: 5f3232f3f1070e3a
 - [backend/tests/test_goal_and_feedback.py](../../tests/test_goal_and_feedback.py.md)
 - [backend/tests/test_governance_runtime.py](../../tests/test_governance_runtime.py.md)
 - [backend/tests/test_guidance_ingest.py](../../tests/test_guidance_ingest.py.md)
+- [backend/tests/test_industry_knowledge.py](../../tests/test_industry_knowledge.py.md)
 - [backend/tests/test_knowledge_context.py](../../tests/test_knowledge_context.py.md)
 - [backend/tests/test_planning_failures.py](../../tests/test_planning_failures.py.md)
 - [backend/tests/test_process_knowledge.py](../../tests/test_process_knowledge.py.md)

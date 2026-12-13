@@ -56,13 +56,14 @@ source_hash: b4eba291cd1ba476
 
 **Imports - standard library:** `__future__`, `dataclasses`, `glob`, `hashlib`, `json`, `logging`, `os`, `time`, `typing`
 
-**Imported by (8)**
+**Imported by (9)**
 - [backend/app/health.py](../health.py.md)
 - [backend/app/layers/workflow/finalize_layers.py](../layers/workflow/finalize_layers.py.md)
 - [backend/app/remote_servers/deployers.py](../remote_servers/deployers.py.md)
 - [backend/app/routes/admin.py](../routes/admin.py.md)
 - [backend/app/routes/workflows.py](../routes/workflows.py.md)
 - [backend/app/services/mistral_worker.py](../services/mistral_worker.py.md)
+- [backend/app/services/workflow_triggers.py](../services/workflow_triggers.py.md)
 - [backend/tests/test_health.py](../../tests/test_health.py.md)
 - [backend/tests/test_workers.py](../../tests/test_workers.py.md)
 <!-- docsync:auto:end -->

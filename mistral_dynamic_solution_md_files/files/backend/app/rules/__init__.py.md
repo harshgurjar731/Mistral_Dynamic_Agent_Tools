@@ -21,7 +21,7 @@ source_hash: 0896bcf15c9e040c
 
 **Self-description (docstring / first heading):** Rules — what agents and workflows must follow, configured on the Rules page.
 
-**Imported by (25)**
+**Imported by (26)**
 - [backend/app/cleanup/targets.py](../cleanup/targets.py.md)
 - [backend/app/db_setup.py](../db_setup.py.md)
 - [backend/app/layers/agent/assembly_layer.py](../layers/agent/assembly_layer.py.md)
@@ -47,6 +47,7 @@ source_hash: 0896bcf15c9e040c
 - [backend/app/services/workflow_engine/rule_validation.py](../services/workflow_engine/rule_validation.py.md)
 - [backend/app/services/workflow_engine/step_runners.py](../services/workflow_engine/step_runners.py.md)
 - [backend/tests/test_graph_and_coverage_fixes.py](../../tests/test_graph_and_coverage_fixes.py.md)
+- [backend/tests/test_mistral2_local_tools.py](../../tests/test_mistral2_local_tools.py.md)
 <!-- docsync:auto:end -->
 
 <!--

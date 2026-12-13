@@ -84,15 +84,18 @@ source_hash: 93ad71e332944f73
 
 **Imports - standard library:** `contextlib`, `json`, `logging`, `typing`
 
-**Imported by (34)**
+**Imported by (38)**
 - [backend/app/catalog/match.py](match.py.md)
 - [backend/app/catalog/seed_loader.py](seed_loader.py.md)
 - [backend/app/catalog/tagging.py](tagging.py.md)
+- [backend/app/knowledge/industry.py](../knowledge/industry.py.md)
+- [backend/app/knowledge/industry_ingest.py](../knowledge/industry_ingest.py.md)
 - [backend/app/knowledge/ingest.py](../knowledge/ingest.py.md)
 - [backend/app/knowledge/reference.py](../knowledge/reference.py.md)
 - [backend/app/knowledge/retrieval.py](../knowledge/retrieval.py.md)
 - [backend/app/knowledge/store.py](../knowledge/store.py.md)
 - [backend/app/layers/agent/archetype.py](../layers/agent/archetype.py.md)
+- [backend/app/layers/revision/context_layer.py](../layers/revision/context_layer.py.md)
 - [backend/app/main.py](../main.py.md)
 - [backend/app/ontology/graph.py](../ontology/graph.py.md)
 - [backend/app/ontology/store.py](../ontology/store.py.md)
@@ -102,9 +105,9 @@ source_hash: 93ad71e332944f73
 - [backend/app/process/resolver.py](../process/resolver.py.md)
 - [backend/app/process/templates.py](../process/templates.py.md)
 - [backend/app/process/validation.py](../process/validation.py.md)
-- [backend/app/rag/domain_search.py](../rag/domain_search.py.md)
 - [backend/app/rag/library_domain.py](../rag/library_domain.py.md)
 - [backend/app/rag/unified_graph.py](../rag/unified_graph.py.md)
+- [backend/app/routes/industry_knowledge.py](../routes/industry_knowledge.py.md)
 - [backend/app/routes/ontology.py](../routes/ontology.py.md)
 - [backend/app/routes/processes.py](../routes/processes.py.md)
 - [backend/app/routes/rag.py](../routes/rag.py.md)
@@ -117,6 +120,7 @@ source_hash: 93ad71e332944f73
 - [backend/tests/test_catalog_simplification.py](../../tests/test_catalog_simplification.py.md)
 - [backend/tests/test_graph_and_coverage_fixes.py](../../tests/test_graph_and_coverage_fixes.py.md)
 - [backend/tests/test_guidance_ingest.py](../../tests/test_guidance_ingest.py.md)
+- [backend/tests/test_industry_knowledge.py](../../tests/test_industry_knowledge.py.md)
 - [backend/tests/test_knowledge_context.py](../../tests/test_knowledge_context.py.md)
 - [backend/tests/test_recommendation_import.py](../../tests/test_recommendation_import.py.md)
 <!-- docsync:auto:end -->

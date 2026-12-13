@@ -41,11 +41,14 @@ source_hash: 25d489b17ea47fa3
 
 **Imports - standard library:** `__future__`, `dataclasses`, `json`, `logging`, `os`, `pwd`, `shutil`, `subprocess`, `sys`, `tempfile`, `typing`
 
-**Imported by (5)**
+**Imported by (8)**
+- [tool-service/app/synthesis/agent_loop.py](agent_loop.py.md)
 - [tool-service/app/synthesis/layers/build.py](layers/build.py.md)
+- [tool-service/app/synthesis/live_sandbox.py](live_sandbox.py.md)
 - [tool-service/app/synthesis/profiles/base.py](profiles/base.py.md)
 - [tool-service/app/synthesis/registry.py](registry.py.md)
 - [tool-service/app/synthesis/verifiers.py](verifiers.py.md)
+- [tool-service/tests/test_live_sandbox.py](../../tests/test_live_sandbox.py.md)
 - [tool-service/tests/test_sandbox.py](../../tests/test_sandbox.py.md)
 <!-- docsync:auto:end -->
 

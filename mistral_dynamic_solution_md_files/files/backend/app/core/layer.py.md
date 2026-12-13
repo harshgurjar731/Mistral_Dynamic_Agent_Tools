@@ -35,7 +35,7 @@ source_hash: 3d4541603ff16807
 
 **Imports - standard library:** `__future__`, `abc`, `asyncio`, `logging`, `time`, `typing`
 
-**Imported by (23)**
+**Imported by (25)**
 - [backend/app/build_prereqs/layer.py](../build_prereqs/layer.py.md)
 - [backend/app/core/decision.py](decision.py.md)
 - [backend/app/core/pipeline.py](pipeline.py.md)
@@ -49,11 +49,13 @@ source_hash: 3d4541603ff16807
 - [backend/app/layers/agent/verification_layers.py](../layers/agent/verification_layers.py.md)
 - [backend/app/layers/cleanup_layer.py](../layers/cleanup_layer.py.md)
 - [backend/app/layers/execution_layer.py](../layers/execution_layer.py.md)
+- [backend/app/layers/industry_knowledge_layer.py](../layers/industry_knowledge_layer.py.md)
 - [backend/app/layers/knowledge_context_layer.py](../layers/knowledge_context_layer.py.md)
 - [backend/app/layers/revision/base.py](../layers/revision/base.py.md)
 - [backend/app/layers/revision/context_layer.py](../layers/revision/context_layer.py.md)
 - [backend/app/layers/revision/review_layers.py](../layers/revision/review_layers.py.md)
 - [backend/app/layers/workflow/base.py](../layers/workflow/base.py.md)
+- [backend/app/layers/workflow/database_layer.py](../layers/workflow/database_layer.py.md)
 - [backend/app/layers/workflow/inventory_layer.py](../layers/workflow/inventory_layer.py.md)
 - [backend/app/layers/workflow/oversight_layer.py](../layers/workflow/oversight_layer.py.md)
 - [backend/app/layers/workflow/pattern_expansion_layer.py](../layers/workflow/pattern_expansion_layer.py.md)

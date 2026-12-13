@@ -30,12 +30,14 @@ source_hash: a7fdf92ce40d5b1c
 - [tool-service/app/synthesis/profiles/base.py](base.py.md)
 - [tool-service/app/synthesis/profiles/tool.py](tool.py.md)
 
-**Imported by (9)**
+**Imported by (11)**
 - [tool-service/app/services/execution_service.py](../../services/execution_service.py.md)
 - [tool-service/app/services/synthesis_service.py](../../services/synthesis_service.py.md)
 - [tool-service/app/synthesis/layers/base.py](../layers/base.py.md)
 - [tool-service/app/synthesis/pipeline.py](../pipeline.py.md)
+- [tool-service/tests/test_agent_loop.py](../../../tests/test_agent_loop.py.md)
 - [tool-service/tests/test_build_budget.py](../../../tests/test_build_budget.py.md)
+- [tool-service/tests/test_live_sandbox.py](../../../tests/test_live_sandbox.py.md)
 - [tool-service/tests/test_llm_and_spec.py](../../../tests/test_llm_and_spec.py.md)
 - [tool-service/tests/test_rebuild_directives.py](../../../tests/test_rebuild_directives.py.md)
 - [tool-service/tests/test_registry_execution.py](../../../tests/test_registry_execution.py.md)

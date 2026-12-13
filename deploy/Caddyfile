@@ -1,5 +1,5 @@
 # Reverse proxy for the production stack — the deployed equivalent of the
-# Vite dev proxy in frontend-3/vite.config.ts.
+# Vite dev proxy in frontend/vite.config.ts.
 #
 # SITE_ADDRESS (deploy/.env):
 #   :80                 plain HTTP on the VM's IP (default)

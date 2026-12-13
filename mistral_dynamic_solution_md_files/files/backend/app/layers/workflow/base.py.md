@@ -35,11 +35,13 @@ source_hash: 466f3100f50c7b7b
 
 **Imports - standard library:** `logging`
 
-**Imported by (19)**
+**Imported by (21)**
 - [backend/app/build_prereqs/layer.py](../../build_prereqs/layer.py.md)
 - [backend/app/layers/agent/archetype_layer.py](../agent/archetype_layer.py.md)
+- [backend/app/layers/industry_knowledge_layer.py](../industry_knowledge_layer.py.md)
 - [backend/app/layers/knowledge_context_layer.py](../knowledge_context_layer.py.md)
 - [backend/app/layers/workflow/data_contract_layer.py](data_contract_layer.py.md)
+- [backend/app/layers/workflow/database_layer.py](database_layer.py.md)
 - [backend/app/layers/workflow/dataflow_layer.py](dataflow_layer.py.md)
 - [backend/app/layers/workflow/design_layer.py](design_layer.py.md)
 - [backend/app/layers/workflow/execution_mode_layer.py](execution_mode_layer.py.md)

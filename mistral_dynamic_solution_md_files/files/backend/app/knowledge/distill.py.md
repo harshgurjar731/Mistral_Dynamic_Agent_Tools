@@ -42,7 +42,8 @@ source_hash: c246f108705e060f
 
 **Imports - standard library:** `__future__`, `asyncio`, `logging`, `re`, `typing`
 
-**Imported by (3)**
+**Imported by (4)**
+- [backend/app/knowledge/industry_ingest.py](industry_ingest.py.md)
 - [backend/app/knowledge/ingest.py](ingest.py.md)
 - [backend/app/routes/knowledge.py](../routes/knowledge.py.md)
 - [backend/tests/test_guidance_ingest.py](../../tests/test_guidance_ingest.py.md)

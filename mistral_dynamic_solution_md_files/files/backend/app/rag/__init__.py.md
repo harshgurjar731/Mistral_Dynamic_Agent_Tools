@@ -21,7 +21,8 @@ source_hash: 4443b79e8cd5db12
 
 **Self-description (docstring / first heading):** Graph RAG — documents in, a knowledge graph out, both retrieved at query time.
 
-**Imported by (27)**
+**Imported by (29)**
+- [backend/app/agents_runtime/serving.py](../agents_runtime/serving.py.md)
 - [backend/app/app_settings/store.py](../app_settings/store.py.md)
 - [backend/app/auth/provision.py](../auth/provision.py.md)
 - [backend/app/cleanup/targets.py](../cleanup/targets.py.md)
@@ -49,6 +50,7 @@ source_hash: 4443b79e8cd5db12
 - [backend/app/services/library_service.py](../services/library_service.py.md)
 - [backend/app/services/tool_registry.py](../services/tool_registry.py.md)
 - [backend/tests/test_delete_rules.py](../../tests/test_delete_rules.py.md)
+- [backend/tests/test_industry_knowledge.py](../../tests/test_industry_knowledge.py.md)
 <!-- docsync:auto:end -->
 
 <!--

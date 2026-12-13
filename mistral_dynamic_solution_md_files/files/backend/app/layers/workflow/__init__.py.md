@@ -36,9 +36,10 @@ source_hash: b30eafeafd7d7997
 - [backend/app/layers/workflow/tool_gap_layer.py](tool_gap_layer.py.md)
 - [backend/app/layers/workflow/topology_layer.py](topology_layer.py.md)
 
-**Imported by (22)**
+**Imported by (25)**
 - [backend/app/build_prereqs/ask.py](../../build_prereqs/ask.py.md)
 - [backend/app/layers/__init__.py](../__init__.py.md)
+- [backend/app/layers/industry_knowledge_layer.py](../industry_knowledge_layer.py.md)
 - [backend/app/layers/knowledge_context_layer.py](../knowledge_context_layer.py.md)
 - [backend/app/layers/workflow/finalize_layers.py](finalize_layers.py.md)
 - [backend/app/layers/workflow/provisioning_layer.py](provisioning_layer.py.md)
@@ -54,6 +55,8 @@ source_hash: b30eafeafd7d7997
 - [backend/tests/test_dataflow_fallback.py](../../../tests/test_dataflow_fallback.py.md)
 - [backend/tests/test_fast_and_verified.py](../../../tests/test_fast_and_verified.py.md)
 - [backend/tests/test_goal_and_feedback.py](../../../tests/test_goal_and_feedback.py.md)
+- [backend/tests/test_integrations_and_databases.py](../../../tests/test_integrations_and_databases.py.md)
+- [backend/tests/test_mistral2_phase3.py](../../../tests/test_mistral2_phase3.py.md)
 - [backend/tests/test_plan_control.py](../../../tests/test_plan_control.py.md)
 - [backend/tests/test_planning_failures.py](../../../tests/test_planning_failures.py.md)
 - [backend/tests/test_reliability.py](../../../tests/test_reliability.py.md)

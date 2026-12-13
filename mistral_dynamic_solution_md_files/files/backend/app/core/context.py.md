@@ -34,7 +34,7 @@ source_hash: cf87e24c772e7e45
 
 **Imports - standard library:** `__future__`, `asyncio`, `copy`, `dataclasses`, `logging`, `typing`
 
-**Imported by (71)**
+**Imported by (77)**
 - [backend/app/build_prereqs/layer.py](../build_prereqs/layer.py.md)
 - [backend/app/core/decision.py](decision.py.md)
 - [backend/app/core/layer.py](layer.py.md)
@@ -52,6 +52,7 @@ source_hash: cf87e24c772e7e45
 - [backend/app/layers/agent/verification_layers.py](../layers/agent/verification_layers.py.md)
 - [backend/app/layers/cleanup_layer.py](../layers/cleanup_layer.py.md)
 - [backend/app/layers/execution_layer.py](../layers/execution_layer.py.md)
+- [backend/app/layers/industry_knowledge_layer.py](../layers/industry_knowledge_layer.py.md)
 - [backend/app/layers/knowledge_context_layer.py](../layers/knowledge_context_layer.py.md)
 - [backend/app/layers/revision/apply_layers.py](../layers/revision/apply_layers.py.md)
 - [backend/app/layers/revision/base.py](../layers/revision/base.py.md)
@@ -62,6 +63,7 @@ source_hash: cf87e24c772e7e45
 - [backend/app/layers/revision/review_layers.py](../layers/revision/review_layers.py.md)
 - [backend/app/layers/workflow/base.py](../layers/workflow/base.py.md)
 - [backend/app/layers/workflow/data_contract_layer.py](../layers/workflow/data_contract_layer.py.md)
+- [backend/app/layers/workflow/database_layer.py](../layers/workflow/database_layer.py.md)
 - [backend/app/layers/workflow/dataflow_layer.py](../layers/workflow/dataflow_layer.py.md)
 - [backend/app/layers/workflow/decomposition_layer.py](../layers/workflow/decomposition_layer.py.md)
 - [backend/app/layers/workflow/design_layer.py](../layers/workflow/design_layer.py.md)
@@ -73,9 +75,7 @@ source_hash: cf87e24c772e7e45
 - [backend/app/layers/workflow/oversight_layer.py](../layers/workflow/oversight_layer.py.md)
 - [backend/app/layers/workflow/pattern_expansion_layer.py](../layers/workflow/pattern_expansion_layer.py.md)
 - [backend/app/layers/workflow/plan_control.py](../layers/workflow/plan_control.py.md)
-- [backend/app/layers/workflow/provisioning_layer.py](../layers/workflow/provisioning_layer.py.md)
-- [backend/app/layers/workflow/reuse_layer.py](../layers/workflow/reuse_layer.py.md)
-- ... and 31 more
+- ... and 37 more
 <!-- docsync:auto:end -->
 
 <!--

@@ -73,7 +73,7 @@ source_hash: 195f12e1360748e6
 
 **Imports - standard library:** `asyncio`, `datetime`, `json`, `logging`, `typing`, `uuid`
 
-**Imported by (29)**
+**Imported by (30)**
 - [backend/app/auth/scoping.py](../../auth/scoping.py.md)
 - [backend/app/auth/setup.py](../../auth/setup.py.md)
 - [backend/app/auth/workers.py](../../auth/workers.py.md)
@@ -88,17 +88,18 @@ source_hash: 195f12e1360748e6
 - [backend/app/routes/remote_servers.py](../../routes/remote_servers.py.md)
 - [backend/app/routes/rules.py](../../routes/rules.py.md)
 - [backend/app/routes/workflow_deployment.py](../../routes/workflow_deployment.py.md)
+- [backend/app/routes/workflow_triggers.py](../../routes/workflow_triggers.py.md)
 - [backend/app/routes/workflows.py](../../routes/workflows.py.md)
 - [backend/app/runs/runners.py](../../runs/runners.py.md)
 - [backend/app/services/code_rebuild.py](../code_rebuild.py.md)
 - [backend/app/services/delete_rules.py](../delete_rules.py.md)
 - [backend/app/services/workflow_engine/executions.py](executions.py.md)
 - [backend/app/services/workflow_revision_service.py](../workflow_revision_service.py.md)
-- [backend/direct_recompile.py](../../../direct_recompile.py.md)
 - [backend/tests/test_auth.py](../../../tests/test_auth.py.md)
 - [backend/tests/test_code_rebuild.py](../../../tests/test_code_rebuild.py.md)
 - [backend/tests/test_delete_rules.py](../../../tests/test_delete_rules.py.md)
 - [backend/tests/test_fast_and_verified.py](../../../tests/test_fast_and_verified.py.md)
+- [backend/tests/test_mistral2_phase3.py](../../../tests/test_mistral2_phase3.py.md)
 - [backend/tests/test_plan_control.py](../../../tests/test_plan_control.py.md)
 - [backend/tests/test_resilient_runs.py](../../../tests/test_resilient_runs.py.md)
 - [backend/tests/test_verify_layers.py](../../../tests/test_verify_layers.py.md)

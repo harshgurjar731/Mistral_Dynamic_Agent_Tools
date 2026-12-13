@@ -18,7 +18,7 @@ exclude = [
   "**/*.secret", "**/.env", "**/.env.local", "**/*.db", "**/*.db-*", "**/*.sqlite*",
   # project-specific bulk folders (screenshots, recordings, uploaded samples, archives)
   "client_explainer/screenshots/**", "client_explainer/screenshots_hd/**",
-  "demo_video_recordings/**", "backend/uploads/**", "frontend/**", "client_explainer/**", "backend/_archived_workflows/**",
+  "demo_video_recordings/**", "backend/uploads/**", "client_explainer/**", "backend/_archived_workflows/**",
 ]
 
 # Files larger than this are listed but not analysed.

@@ -21,14 +21,16 @@ source_hash: cae54bdf069b9f25
 
 **Self-description (docstring / first heading):** Process knowledge — business-process documents that ground agent and workflow
 
-**Imported by (39)**
+**Imported by (46)**
 - [backend/app/catalog/store.py](../catalog/store.py.md)
 - [backend/app/catalog/tagging.py](../catalog/tagging.py.md)
 - [backend/app/cleanup/targets.py](../cleanup/targets.py.md)
 - [backend/app/core/decision.py](../core/decision.py.md)
 - [backend/app/db_setup.py](../db_setup.py.md)
+- [backend/app/knowledge/industry.py](../knowledge/industry.py.md)
 - [backend/app/knowledge/store.py](../knowledge/store.py.md)
 - [backend/app/layers/agent/archetype_layer.py](../layers/agent/archetype_layer.py.md)
+- [backend/app/layers/industry_knowledge_layer.py](../layers/industry_knowledge_layer.py.md)
 - [backend/app/layers/knowledge_context_layer.py](../layers/knowledge_context_layer.py.md)
 - [backend/app/layers/revision/context_layer.py](../layers/revision/context_layer.py.md)
 - [backend/app/layers/workflow/decomposition_layer.py](../layers/workflow/decomposition_layer.py.md)
@@ -38,10 +40,12 @@ source_hash: cae54bdf069b9f25
 - [backend/app/layers/workflow/rule_layers.py](../layers/workflow/rule_layers.py.md)
 - [backend/app/ontology/graph.py](../ontology/graph.py.md)
 - [backend/app/process/ai.py](ai.py.md)
+- [backend/app/process/context.py](context.py.md)
 - [backend/app/process/pipeline.py](pipeline.py.md)
 - [backend/app/process/recommendations.py](recommendations.py.md)
 - [backend/app/process/resolver.py](resolver.py.md)
 - [backend/app/process/store.py](store.py.md)
+- [backend/app/process/validation.py](validation.py.md)
 - [backend/app/process_knowledge/ai.py](../process_knowledge/ai.py.md)
 - [backend/app/process_knowledge/classifier.py](../process_knowledge/classifier.py.md)
 - [backend/app/process_knowledge/context.py](../process_knowledge/context.py.md)
@@ -51,16 +55,14 @@ source_hash: cae54bdf069b9f25
 - [backend/app/process_knowledge/store.py](../process_knowledge/store.py.md)
 - [backend/app/process_knowledge/templates.py](../process_knowledge/templates.py.md)
 - [backend/app/process_knowledge/validation.py](../process_knowledge/validation.py.md)
+- [backend/app/routes/industry_knowledge.py](../routes/industry_knowledge.py.md)
 - [backend/app/routes/knowledge.py](../routes/knowledge.py.md)
 - [backend/app/routes/ontology.py](../routes/ontology.py.md)
 - [backend/app/routes/processes.py](../routes/processes.py.md)
 - [backend/tests/test_archetype_precedence.py](../../tests/test_archetype_precedence.py.md)
 - [backend/tests/test_catalog_simplification.py](../../tests/test_catalog_simplification.py.md)
 - [backend/tests/test_goal_and_feedback.py](../../tests/test_goal_and_feedback.py.md)
-- [backend/tests/test_governance_runtime.py](../../tests/test_governance_runtime.py.md)
-- [backend/tests/test_guidance_process_ranking.py](../../tests/test_guidance_process_ranking.py.md)
-- [backend/tests/test_knowledge_context.py](../../tests/test_knowledge_context.py.md)
-- [backend/tests/test_recommendation_import.py](../../tests/test_recommendation_import.py.md)
+- ... and 6 more
 <!-- docsync:auto:end -->
 
 <!--

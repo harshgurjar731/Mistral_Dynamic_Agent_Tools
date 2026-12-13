@@ -21,22 +21,29 @@ source_hash: 0ba70cd569e2b000
 
 **Self-description (docstring / first heading):** Vault — encrypted storage for the credentials, service URLs and settings that
 
-**Imported by (16)**
+**Imported by (23)**
+- [backend/app/agents_runtime/providers.py](../agents_runtime/providers.py.md)
 - [backend/app/auth/mistral_keys.py](../auth/mistral_keys.py.md)
 - [backend/app/build_prereqs/analysis.py](../build_prereqs/analysis.py.md)
 - [backend/app/build_prereqs/ask.py](../build_prereqs/ask.py.md)
 - [backend/app/build_prereqs/code_check.py](../build_prereqs/code_check.py.md)
 - [backend/app/build_prereqs/resolve.py](../build_prereqs/resolve.py.md)
+- [backend/app/db_connections/store.py](../db_connections/store.py.md)
 - [backend/app/db_setup.py](../db_setup.py.md)
 - [backend/app/health.py](../health.py.md)
 - [backend/app/routes/connectors.py](../routes/connectors.py.md)
+- [backend/app/routes/db_connections.py](../routes/db_connections.py.md)
 - [backend/app/routes/vault.py](../routes/vault.py.md)
 - [backend/app/services/bundled_tools.py](../services/bundled_tools.py.md)
+- [backend/app/services/local_tools.py](../services/local_tools.py.md)
 - [backend/app/services/tool_resolver.py](../services/tool_resolver.py.md)
 - [backend/app/services/workflow_engine/prerequisites.py](../services/workflow_engine/prerequisites.py.md)
 - [backend/app/services/workflow_packager.py](../services/workflow_packager.py.md)
 - [backend/app/vault/store.py](store.py.md)
 - [backend/tests/test_build_prereqs.py](../../tests/test_build_prereqs.py.md)
+- [backend/tests/test_integrations_and_databases.py](../../tests/test_integrations_and_databases.py.md)
+- [backend/tests/test_mistral2_local_tools.py](../../tests/test_mistral2_local_tools.py.md)
+- [backend/tests/test_mistral2_serving.py](../../tests/test_mistral2_serving.py.md)
 - [backend/tests/test_vault.py](../../tests/test_vault.py.md)
 <!-- docsync:auto:end -->
 

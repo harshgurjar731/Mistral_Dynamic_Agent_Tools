@@ -1,252 +1,298 @@
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import { BotMessageSquare, Wrench, GitBranch, Server, Activity, Cpu, ChevronLeft, Sparkles, Terminal, ChevronDown, Plus, MessageCircle, Trash2, Edit2, Library, Plug, Network, Zap } from 'lucide-react';
-import { cn } from '../../lib/utils';
-import { useState, useMemo } from 'react';
-import { useSessionStore } from '../../store/sessionStore';
+import { Link } from "@tanstack/react-router";
+import { ChevronDown, Plus, Boxes, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { NavGroupId } from "./nav-items";
+import { NavLink, NavSection } from "./NavSection";
+import { useNavSections } from "./useNav";
+import { useSessionStore } from "@/stores/sessions";
+import { cn } from "@/lib/utils";
+import { useUiConfig } from "@/lib/uiConfig";
+import { WorkspaceSwitcher } from "@/components/auth/AccountMenus";
+import { ResizeHandle, type ResizablePanel } from "@/components/shared/ResizeHandle";
 
-interface NavItem {
-  to: string;
-  icon: any;
-  label: string;
-  expandable?: boolean;
-  type?: 'general';
-}
+/**
+ * The pages, and nothing else: brand, workspace, then the tabs by section.
+ * Status, runs, notifications, theme and account are in the top header
+ * (AppHeader), and so is the button that collapses this rail.
+ *
+ * Width comes from `--nav-w`, set by the app shell from `collapsed` and `resize`.
+ */
+export function Sidebar({
+  collapsed: railCollapsed,
+  mobileOpen,
+  onCloseMobile,
+  resize,
+}: {
+  collapsed: boolean;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  /** Present while expanded: the rail can then be dragged wider or narrower. */
+  resize?: ResizablePanel | undefined;
+}) {
+  const ui = useUiConfig();
+  const { sections, active } = useNavSections();
+  // The phone drawer always shows labels; only the desktop rail collapses to icons.
+  const collapsed = railCollapsed && !mobileOpen;
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [folded, setFolded] = useFoldedSections();
 
-const NAV: NavItem[] = [
-  { to: '/',              icon: BotMessageSquare, label: 'Orchestrator' },
-  { to: '/playground',    icon: Terminal,         label: 'Playground', expandable: true, type: 'general' },
-  { to: '/agents',        icon: Cpu,              label: 'Agents' },
-  { to: '/tools',         icon: Wrench,           label: 'Tools' },
-  { to: '/workflows',     icon: GitBranch,        label: 'Workflows' },
-  { to: '/workflows/activities', icon: Zap,       label: 'Activities' },
-  { to: '/connectors',    icon: Plug,             label: 'Connectors' },
-  { to: '/ontology',      icon: Network,          label: 'Ontology' },
-  { to: '/mcp',           icon: Server,           label: 'MCP Servers' },
-  { to: '/libraries',     icon: Library,          label: 'Libraries' },
-  { to: '/health',        icon: Activity,         label: 'Health' },
-];
+  const sessions = useSessionStore((s) => s.sessions);
+  const createSession = useSessionStore((s) => s.createSession);
+  const removeSession = useSessionStore((s) => s.removeSession);
+  const renameSession = useSessionStore((s) => s.renameSession);
 
-export default function Sidebar({ mobileMenuOpen, setMobileMenuOpen }: { mobileMenuOpen?: boolean, setMobileMenuOpen?: (open: boolean) => void }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [expandedNav, setExpandedNav] = useState<Record<string, boolean>>({
-    '/playground': true,
-  });
+  const generalSessions = useMemo(() => sessions.filter((s) => s.type === "general"), [sessions]);
 
-  const location = useLocation();
-  const navigate = useNavigate();
+  const isActive = (to: string) => to === active?.item.to;
 
-  const { sessions, activeSessionId, switchSession, createSession, deleteSession, renameSession } = useSessionStore();
-
-  const generalSessions = useMemo(() => {
-    return Object.values(sessions)
-      .filter(s => s.type === 'general')
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [sessions]);
-
-  const toggleNav = (to: string) => {
-    setExpandedNav(prev => ({ ...prev, [to]: !prev[to] }));
-  };
-
-  const handleSessionClick = (id: string, e: React.MouseEvent, type: 'general' | 'agent', agentId?: string) => {
-    e.stopPropagation();
-    switchSession(id);
-    if (type === 'general') {
-      navigate('/playground');
-    } else if (type === 'agent' && agentId) {
-      navigate(`/agents/${agentId}`);
-    }
-  };
-
-  const SessionItem = ({ session, type, agentId }: { session: any, type: 'general'|'agent', agentId?: string }) => {
-    const isActive = activeSessionId === session.id && (
-      (type === 'general' && location.pathname.startsWith('/playground')) ||
-      (type === 'agent' && location.pathname === `/agents/${agentId}`)
-    );
-    const [isEditing, setIsEditing] = useState(false);
-    const [editTitle, setEditTitle] = useState(session.title);
-
-    const handleRename = () => {
-      if (editTitle.trim() && editTitle !== session.title) {
-        renameSession(session.id, editTitle.trim());
-      }
-      setIsEditing(false);
-    };
-
-    return (
-      <div 
-        onClick={(e) => handleSessionClick(session.id, e, type, agentId)}
-        className={cn(
-          "group flex items-center justify-between px-3 py-1.5 mx-2 rounded-md text-sm cursor-pointer transition-colors",
-          isActive ? "bg-[var(--color-bg-hover)] text-white font-medium" : "text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:bg-[rgba(255,255,255,0.02)]"
-        )}
-      >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <MessageCircle size={14} className="flex-shrink-0 opacity-70" />
-          {isEditing ? (
-            <input 
-              autoFocus
-              value={editTitle}
-              onChange={e => setEditTitle(e.target.value)}
-              onBlur={handleRename}
-              onKeyDown={e => { if (e.key === 'Enter') handleRename(); if (e.key === 'Escape') { setEditTitle(session.title); setIsEditing(false); } }}
-              className="bg-[var(--color-bg-surface)] text-white text-xs px-1.5 py-0.5 rounded outline-none border border-[var(--color-border-focus)] w-full"
-              onClick={e => e.stopPropagation()}
-            />
-          ) : (
-            <span className="truncate text-xs">{session.title}</span>
-          )}
-        </div>
-        
-        {!isEditing && (
-          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button onClick={(e) => { e.stopPropagation(); setIsEditing(true); }} className="p-1 rounded text-[var(--color-text-muted)] hover:text-white hover:bg-[var(--color-bg-surface)]">
-              <Edit2 size={12} />
-            </button>
-            <button onClick={(e) => { e.stopPropagation(); deleteSession(session.id); }} className="p-1 rounded text-[var(--color-text-muted)] hover:text-red-400 hover:bg-[var(--color-bg-surface)]">
-              <Trash2 size={12} />
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  };
+  const showLabels = !collapsed;
 
   return (
     <>
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setMobileMenuOpen?.(false)}
-            className="fixed inset-0 bg-black/60 z-40 md:hidden backdrop-blur-sm"
-          />
-        )}
-      </AnimatePresence>
-      <motion.aside
-        layout
-        className={cn(
-          'flex flex-col flex-shrink-0 z-50',
-          'bg-[rgba(6,9,15,0.7)] backdrop-blur-xl md:bg-[rgba(6,9,15,0.5)] border-r border-[rgba(255,255,255,0.05)]',
-          'fixed inset-y-0 left-0 md:relative',
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
-        )}
-        initial={false}
-        animate={{ width: collapsed ? 72 : 280 }}
-        transition={{ type: "spring", stiffness: 300, damping: 30 }}
-      >
-      {/* Logo */}
-      <div className="h-14 flex items-center justify-between px-4 border-b border-[var(--color-border-subtle)] flex-shrink-0">
-        <div className="flex items-center gap-3 overflow-hidden">
-          <div className="w-7 h-7 rounded-md bg-white flex items-center justify-center flex-shrink-0">
-            <Sparkles size={14} className="text-black" />
-          </div>
-          {!collapsed && (
-            <motion.span 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="font-bold text-xl text-gradient-vibrant w-fit"
-            >
-              Agentic AI Design Patterns
-            </motion.span>
-          )}
-        </div>
-        {!collapsed && (
-          <button
-            onClick={() => setCollapsed(true)}
-            className="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-white hover:bg-[var(--color-bg-hover)] transition-colors"
-          >
-            <ChevronLeft size={14} />
-          </button>
-        )}
-      </div>
-
-      {collapsed && (
+      {mobileOpen ? (
         <button
-          onClick={() => setCollapsed(false)}
-          className="absolute top-14 right-[-12px] p-1 rounded-full border border-[var(--color-border-subtle)] bg-[var(--color-bg-base)] text-[var(--color-text-muted)] hover:text-white z-50 transform translate-y-2"
+          type="button"
+          aria-label="Close navigation"
+          onClick={onCloseMobile}
+          className="fixed inset-0 z-40 bg-background/70 backdrop-blur-sm md:hidden"
+        />
+      ) : null}
+
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 flex w-[min(18rem,85vw)] flex-col border-r border-border bg-sidebar backdrop-blur-xl md:w-[var(--nav-w)]",
+          resize?.dragging
+            ? "transition-transform duration-300 ease-out"
+            : "transition-[width,transform] duration-300 ease-out",
+          mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0",
+        )}
+      >
+        {resize ? (
+          <ResizeHandle panel={resize} label="Resize navigation" className="hidden md:flex" />
+        ) : null}
+        <div
+          className={cn(
+            "flex h-14 shrink-0 items-center gap-2.5 border-b border-border",
+            collapsed ? "justify-center px-2" : "px-4",
+          )}
         >
-          <ChevronLeft size={12} className="rotate-180" />
-        </button>
-      )}
+          <Link
+            to="/"
+            onClick={onCloseMobile}
+            title={collapsed ? ui.UI_BRAND_TITLE : undefined}
+            className="flex min-w-0 items-center gap-2.5"
+          >
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary shadow-sm ring-1 ring-primary/30">
+              <Boxes className="size-[18px] text-primary-foreground" />
+            </span>
+            {showLabels ? (
+              <span className="min-w-0">
+                <span className="block truncate font-display text-[15px] leading-tight font-bold text-foreground">
+                  {ui.UI_BRAND_TITLE}
+                </span>
+                <span className="block truncate text-[11px] leading-tight text-muted-foreground">
+                  {ui.UI_BRAND_SUBTITLE}
+                </span>
+              </span>
+            ) : null}
+          </Link>
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation"
+            className="ml-auto rounded-md p-1.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground md:hidden"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
 
-      {/* Nav */}
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto custom-scrollbar">
-        {NAV.map((navItem) => {
-          const { to, icon: Icon, label, expandable, type } = navItem;
-          const isActive = to === '/' ? location.pathname === '/' : location.pathname.startsWith(to);
-          const isExpanded = expandedNav[to];
-          
-          return (
-            <div key={to} className="flex flex-col">
-              <div className="flex items-center relative">
-                <NavLink
-                  to={to}
-                  className={cn(
-                    'flex-1 flex items-center gap-3 px-3 py-2.5 rounded-md text-sm transition-colors group relative',
-                    isActive ? 'text-white' : 'text-[var(--color-text-muted)] hover:text-white hover:bg-[rgba(255,255,255,0.02)]'
-                  )}
-                >
-                  {isActive && !expandable && (
-                    <motion.div layoutId="sidebar-active-indicator" className="absolute inset-0 bg-gradient-to-r from-[rgba(59,130,246,0.15)] to-[rgba(139,92,246,0.15)] rounded-md border border-[rgba(255,255,255,0.08)] shadow-[0_0_15px_rgba(139,92,246,0.15)]" transition={{ type: "spring", stiffness: 400, damping: 30 }} />
-                  )}
-                  <Icon size={16} className={cn('relative z-10', isActive ? 'text-white' : 'text-[var(--color-text-muted)] group-hover:text-white')} />
-                  {!collapsed && <span className="relative z-10 font-medium whitespace-nowrap">{label}</span>}
-                </NavLink>
+        <div className="px-2 pt-3 pb-1">
+          <WorkspaceSwitcher collapsed={collapsed} />
+        </div>
 
-                {!collapsed && expandable && (
-                  <button 
-                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleNav(to); }}
-                    className="absolute right-2 p-1.5 rounded hover:bg-[var(--color-bg-hover)] text-[var(--color-text-muted)] hover:text-white z-10 transition-colors"
-                  >
-                    <ChevronDown size={14} className={cn("transition-transform duration-200", isExpanded ? "rotate-180" : "")} />
-                  </button>
-                )}
-              </div>
-
-              {/* Sub-sections */}
-              <AnimatePresence>
-                {!collapsed && expandable && isExpanded && (
-                  <motion.div
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    className="overflow-hidden"
-                  >
-                    <div className="pl-4 py-1 space-y-1 relative before:content-[''] before:absolute before:left-5 before:top-0 before:bottom-0 before:w-[1px] before:bg-[var(--color-border-subtle)]">
-                      {/* General Sessions */}
-                      {type === 'general' && (
-                        <div className="py-1">
-                          <div className="flex items-center justify-between px-3 mb-1">
-                            <span className="text-[10px] font-semibold text-[var(--color-text-muted)] uppercase tracking-wider pl-4">Chats</span>
-                            <button 
-                              onClick={() => { const id = createSession('general'); switchSession(id); navigate('/playground'); }}
-                              className="p-1 rounded hover:bg-[var(--color-bg-hover)] text-[var(--color-text-muted)] hover:text-white"
+        <nav aria-label="Main" className="custom-scrollbar flex-1 overflow-y-auto px-2 pt-2 pb-4">
+          {sections.map(({ group, items }, index) => {
+            // The section holding the current page never folds away.
+            const holdsActive = items.some((i) => isActive(i.to));
+            const open = holdsActive || !folded.has(group.id);
+            return (
+              <NavSection
+                key={group.id}
+                label={group.label}
+                collapsed={collapsed}
+                first={index === 0}
+                open={open}
+                onToggle={holdsActive ? undefined : () => setFolded(group.id, open)}
+              >
+                {items.map((item) => {
+                  const key = item.expandable ?? item.to;
+                  const subOpen = Boolean(expanded[key]);
+                  return (
+                    <div key={item.to}>
+                      <NavLink
+                        to={item.to}
+                        label={item.label}
+                        icon={item.icon}
+                        active={isActive(item.to)}
+                        collapsed={collapsed}
+                        onNavigate={onCloseMobile}
+                        trailing={
+                          item.expandable ? (
+                            <button
+                              type="button"
+                              aria-label={`Toggle ${item.label} sessions`}
+                              aria-expanded={subOpen}
+                              onClick={() => setExpanded((e) => ({ ...e, [key]: !e[key] }))}
+                              className="rounded-md p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
                             >
-                              <Plus size={12} />
+                              <ChevronDown
+                                className={cn(
+                                  "size-3.5 transition-transform",
+                                  subOpen && "rotate-180",
+                                )}
+                              />
+                            </button>
+                          ) : null
+                        }
+                      />
+                      {item.expandable === "playground" && subOpen && showLabels ? (
+                        <div className="mt-0.5 mb-1 ml-[18px] space-y-0.5 border-l border-border pl-2">
+                          <div className="flex items-center justify-between px-1.5 py-1">
+                            <span className="eyebrow">Chats</span>
+                            <button
+                              type="button"
+                              aria-label="New chat session"
+                              onClick={() => createSession("general")}
+                              className="rounded-md p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                            >
+                              <Plus className="size-3.5" />
                             </button>
                           </div>
-                          {generalSessions.map(session => (
-                            <div className="pl-4" key={session.id}>
-                              <SessionItem session={session} type="general" />
-                            </div>
-                          ))}
-                          {generalSessions.length === 0 && (
-                            <div className="pl-7 pr-3 py-1 text-xs text-[var(--color-text-muted)] italic">No recent chats</div>
+                          {generalSessions.length === 0 ? (
+                            <p className="px-1.5 py-1 text-[11px] text-muted-foreground">
+                              No sessions
+                            </p>
+                          ) : (
+                            generalSessions.map((s) => (
+                              <SessionRow
+                                key={s.id}
+                                title={s.title}
+                                to="/playground"
+                                search={{ session: s.id }}
+                                onRename={(t) => renameSession(s.id, t)}
+                                onDelete={() => removeSession(s.id)}
+                                onNavigate={onCloseMobile}
+                              />
+                            ))
                           )}
                         </div>
-                      )}
+                      ) : null}
                     </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          );
-        })}
-      </nav>
-    </motion.aside>
+                  );
+                })}
+              </NavSection>
+            );
+          })}
+        </nav>
+      </aside>
     </>
+  );
+}
+
+const FOLDED_KEY = "nav-folded-sections";
+
+/** Sections folded shut, remembered in this browser. */
+function useFoldedSections(): [Set<NavGroupId>, (id: NavGroupId, fold: boolean) => void] {
+  const [folded, setState] = useState<Set<NavGroupId>>(() => new Set());
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(FOLDED_KEY);
+      const ids = raw ? (JSON.parse(raw) as unknown) : [];
+      if (Array.isArray(ids)) {
+        setState(new Set(ids.filter((x): x is NavGroupId => typeof x === "string")));
+      }
+    } catch {
+      // Storage unavailable: every section starts open.
+    }
+  }, []);
+  const set = (id: NavGroupId, fold: boolean) =>
+    setState((prev) => {
+      const next = new Set(prev);
+      if (fold) next.add(id);
+      else next.delete(id);
+      try {
+        window.localStorage.setItem(FOLDED_KEY, JSON.stringify([...next]));
+      } catch {
+        // Not remembered; it still applies now.
+      }
+      return next;
+    });
+  return [folded, set];
+}
+
+function SessionRow({
+  title,
+  to,
+  params,
+  search,
+  onRename,
+  onDelete,
+  onNavigate,
+}: {
+  title: string;
+  to: string;
+  params?: Record<string, string>;
+  search?: Record<string, string>;
+  onRename: (title: string) => void;
+  onDelete: () => void;
+  onNavigate: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          setEditing(false);
+          if (draft.trim()) onRename(draft.trim());
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            setDraft(title);
+            setEditing(false);
+          }
+        }}
+        className="w-full rounded-lg border border-border bg-background-elevated px-2 py-1 text-xs text-foreground outline-none"
+      />
+    );
+  }
+
+  return (
+    <div className="group flex items-center gap-1">
+      <Link
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        to={to as any}
+        params={params as never}
+        search={search as never}
+        onClick={onNavigate}
+        onDoubleClick={() => setEditing(true)}
+        className="min-w-0 flex-1 truncate rounded-lg px-1.5 py-1.5 text-xs text-muted-foreground transition hover:bg-surface-hover hover:text-foreground"
+      >
+        {title}
+      </Link>
+      <button
+        type="button"
+        aria-label="Delete session"
+        onClick={onDelete}
+        className="rounded-md p-1 text-muted-foreground opacity-0 transition hover:text-red group-hover:opacity-100"
+      >
+        <Trash2 className="size-3" />
+      </button>
+    </div>
   );
 }

@@ -21,25 +21,30 @@ source_hash: a3cd8ae81c1b843d
 
 **Self-description (docstring / first heading):** Accounts, workspaces and role-based access control.
 
-**Imported by (18)**
+**Imported by (23)**
 - [backend/app/auth/cli.py](cli.py.md)
 - [backend/app/auth/middleware.py](middleware.py.md)
 - [backend/app/auth/provision.py](provision.py.md)
 - [backend/app/auth/setup.py](setup.py.md)
 - [backend/app/auth/store.py](store.py.md)
 - [backend/app/auth/workers.py](workers.py.md)
+- [backend/app/db_connections/console.py](../db_connections/console.py.md)
 - [backend/app/dependencies.py](../dependencies.py.md)
 - [backend/app/health.py](../health.py.md)
 - [backend/app/observability/tracing.py](../observability/tracing.py.md)
 - [backend/app/routes/admin.py](../routes/admin.py.md)
 - [backend/app/routes/auth.py](../routes/auth.py.md)
 - [backend/app/services/mistral_worker.py](../services/mistral_worker.py.md)
+- [backend/scripts/backfill_agent_definitions.py](../../scripts/backfill_agent_definitions.py.md)
 - [backend/tests/conftest.py](../../tests/conftest.py.md)
 - [backend/tests/test_auth.py](../../tests/test_auth.py.md)
+- [backend/tests/test_database_sql_console.py](../../tests/test_database_sql_console.py.md)
 - [backend/tests/test_health.py](../../tests/test_health.py.md)
 - [backend/tests/test_observability_privacy.py](../../tests/test_observability_privacy.py.md)
 - [backend/tests/test_run_report.py](../../tests/test_run_report.py.md)
+- [backend/tests/test_tool_service_key.py](../../tests/test_tool_service_key.py.md)
 - [backend/tests/test_workers.py](../../tests/test_workers.py.md)
+- [backend/tests/test_workflow_triggers.py](../../tests/test_workflow_triggers.py.md)
 <!-- docsync:auto:end -->
 
 <!--

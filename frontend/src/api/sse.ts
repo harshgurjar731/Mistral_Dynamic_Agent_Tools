@@ -1,67 +1,123 @@
 export interface SSEEvent {
   type: string;
   data: string;
+  /** The frame's `id:` — set by streams that support resuming (background runs). */
+  id?: number | undefined;
 }
 
-export function createSSEStream(
-  url: string,
-  body: object,
-  onEvent: (event: SSEEvent) => void,
-  onDone?: () => void,
-  signal?: AbortSignal
-): () => void {
+/** Plain-string payload events — never JSON.parse these. */
+export const STRING_EVENTS = new Set([
+  "status",
+  "text_chunk",
+  "thinking_chunk",
+  "conversation_id",
+  "error",
+]);
+
+export function parseEventData<T>(e: SSEEvent): T | string {
+  if (STRING_EVENTS.has(e.type)) return e.data;
+  try {
+    return JSON.parse(e.data) as T;
+  } catch {
+    return e.data;
+  }
+}
+
+interface StreamOptions {
+  method?: "GET" | "POST";
+  body?: object | null;
+  onEvent: (e: SSEEvent) => void;
+  onDone?: () => void;
+  onError?: (err: unknown) => void;
+  onOpen?: () => void;
+  signal?: AbortSignal;
+}
+
+/**
+ * SSE reader built on fetch — works for both POST and GET streams and joins
+ * multi-line `data:` frames with "\n" before the consumer parses them.
+ */
+export function createSSEStream(url: string, opts: StreamOptions): () => void {
   const ctrl = new AbortController();
-  const combinedSignal = signal ?? ctrl.signal;
+  const sig = opts.signal ?? ctrl.signal;
+  const method = opts.method ?? (opts.body ? "POST" : "GET");
 
   (async () => {
+    const headers: Record<string, string> = { Accept: "text/event-stream" };
+    if (method === "POST") headers["Content-Type"] = "application/json";
+
     const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: combinedSignal,
+      method,
+      headers,
+      // The session cookie (same-origin, httpOnly) authenticates the stream.
+      credentials: "same-origin",
+      body: method === "POST" ? JSON.stringify(opts.body ?? {}) : null,
+      signal: sig,
     });
+
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const text = await res.text();
+        detail = text || detail;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail);
+    }
+
+    opts.onOpen?.();
 
     const reader = res.body?.getReader();
     if (!reader) return;
     const decoder = new TextDecoder();
 
-    let buffer = '';
-    let eventType = 'message';
+    let buffer = "";
+    let eventType = "message";
     let dataBuffer: string[] = [];
+    let eventId: number | undefined;
 
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
+    for (;;) {
       const { done, value } = await reader.read();
-      if (done) { 
-        if (dataBuffer.length > 0) {
-          onEvent({ type: eventType, data: dataBuffer.join('\n') });
+      if (done) {
+        if (dataBuffer.length) {
+          opts.onEvent({ type: eventType, data: dataBuffer.join("\n"), id: eventId });
         }
-        onDone?.(); 
-        break; 
+        opts.onDone?.();
+        break;
       }
       buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
 
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const cleanLine = line.replace(/\r$/, '');
-        if (cleanLine === '') {
-          if (dataBuffer.length > 0) {
-            onEvent({ type: eventType, data: dataBuffer.join('\n') });
+      for (const raw of lines) {
+        const line = raw.replace(/\r$/, "");
+        if (line === "") {
+          if (dataBuffer.length) {
+            opts.onEvent({ type: eventType, data: dataBuffer.join("\n"), id: eventId });
             dataBuffer = [];
           }
-          eventType = 'message';
-        } else if (cleanLine.startsWith('event:')) {
-          eventType = cleanLine.slice(6).trim();
-        } else if (cleanLine.startsWith('data:')) {
-          dataBuffer.push(cleanLine.startsWith('data: ') ? cleanLine.slice(6) : cleanLine.slice(5));
+          eventType = "message";
+          eventId = undefined;
+        } else if (line.startsWith("id:")) {
+          const n = Number(line.slice(3).trim());
+          eventId = Number.isFinite(n) ? n : undefined;
+        } else if (line.startsWith("event:")) {
+          eventType = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataBuffer.push(line.startsWith("data: ") ? line.slice(6) : line.slice(5));
         }
       }
     }
   })().catch((e) => {
-    if (e.name !== 'AbortError') console.error('SSE error', e);
+    if ((e as Error)?.name !== "AbortError") {
+      console.error("SSE error", e);
+      opts.onError?.(e);
+    }
   });
 
   return () => ctrl.abort();
 }
+
+export type LiveState =
+  "idle" | "connecting" | "live" | "reconnecting" | "closed" | "disconnected" | "error";

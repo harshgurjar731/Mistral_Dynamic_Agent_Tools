@@ -43,17 +43,19 @@ source_hash: 96b5da02f34dde92
 
 **Imports - standard library:** `logging`, `re`, `typing`
 
-**Imported by (14)**
+**Imported by (16)**
 - [backend/app/catalog/tagging.py](tagging.py.md)
+- [backend/app/knowledge/industry.py](../knowledge/industry.py.md)
 - [backend/app/knowledge/ingest.py](../knowledge/ingest.py.md)
-- [backend/app/knowledge/reference.py](../knowledge/reference.py.md)
 - [backend/app/knowledge/retrieval.py](../knowledge/retrieval.py.md)
+- [backend/app/layers/agent/capability_gap_layer.py](../layers/agent/capability_gap_layer.py.md)
 - [backend/app/layers/agent/inventory_layer.py](../layers/agent/inventory_layer.py.md)
 - [backend/app/layers/workflow/inventory_layer.py](../layers/workflow/inventory_layer.py.md)
 - [backend/app/ontology/matcher.py](../ontology/matcher.py.md)
 - [backend/app/process/recommendations.py](../process/recommendations.py.md)
 - [backend/app/process/resolver.py](../process/resolver.py.md)
 - [backend/app/rag/library_domain.py](../rag/library_domain.py.md)
+- [backend/app/routes/industry_knowledge.py](../routes/industry_knowledge.py.md)
 - [backend/app/routes/ontology.py](../routes/ontology.py.md)
 - [backend/app/routes/processes.py](../routes/processes.py.md)
 - [backend/app/services/connector_service.py](../services/connector_service.py.md)

@@ -42,9 +42,10 @@ source_hash: e9c91fa67d7f6184
 
 **Imports - standard library:** `__future__`, `logging`, `typing`
 
-**Imported by (12)**
+**Imported by (15)**
 - [backend/app/core/decision.py](../core/decision.py.md)
 - [backend/app/layers/agent/archetype_layer.py](../layers/agent/archetype_layer.py.md)
+- [backend/app/layers/industry_knowledge_layer.py](../layers/industry_knowledge_layer.py.md)
 - [backend/app/layers/knowledge_context_layer.py](../layers/knowledge_context_layer.py.md)
 - [backend/app/layers/revision/context_layer.py](../layers/revision/context_layer.py.md)
 - [backend/app/layers/workflow/decomposition_layer.py](../layers/workflow/decomposition_layer.py.md)
@@ -55,6 +56,8 @@ source_hash: e9c91fa67d7f6184
 - [backend/app/process_knowledge/pipeline.py](../process_knowledge/pipeline.py.md)
 - [backend/tests/test_archetype_precedence.py](../../tests/test_archetype_precedence.py.md)
 - [backend/tests/test_governance_runtime.py](../../tests/test_governance_runtime.py.md)
+- [backend/tests/test_industry_knowledge.py](../../tests/test_industry_knowledge.py.md)
+- [backend/tests/test_process_levels.py](../../tests/test_process_levels.py.md)
 <!-- docsync:auto:end -->
 
 <!--

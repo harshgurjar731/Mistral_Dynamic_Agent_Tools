@@ -41,12 +41,14 @@ source_hash: b108ae00e9ed9e01
 
 **Imports - standard library:** `__future__`, `dataclasses`, `logging`, `os`, `typing`
 
-**Imported by (8)**
+**Imported by (10)**
 - [tool-service/app/llm/__init__.py](__init__.py.md)
 - [tool-service/app/llm/client.py](client.py.md)
 - [tool-service/app/main.py](../main.py.md)
 - [tool-service/app/runtime_settings.py](../runtime_settings.py.md)
+- [tool-service/app/synthesis/agent_loop.py](../synthesis/agent_loop.py.md)
 - [tool-service/evals/run_evals.py](../../evals/run_evals.py.md)
+- [tool-service/tests/test_async_llm_client.py](../../tests/test_async_llm_client.py.md)
 - [tool-service/tests/test_llm_and_spec.py](../../tests/test_llm_and_spec.py.md)
 - [tool-service/tests/test_model_speed.py](../../tests/test_model_speed.py.md)
 - [tool-service/tests/test_rebuild_directives.py](../../tests/test_rebuild_directives.py.md)

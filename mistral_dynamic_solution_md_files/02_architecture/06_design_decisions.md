@@ -24,7 +24,7 @@ narrative_hash: 41b7135c8870f4d0
   - the choice is driven by measured model support, with one retry as text if a model refuses.
 - **Alternatives rejected:** always converting to text, which loses images and audio for capable models; sending everything natively, which is refused by many models.
 - **Consequences:** `services/attachments.py` owns the support matrix; the playground, agent chat and workflow inputs all use it; stored conversations never hold file bytes.
-- **Code:** `backend/app/services/attachments.py`, `routes/uploads.py`, `frontend-3/src/components/chat/*`.
+- **Code:** `backend/app/services/attachments.py`, `routes/uploads.py`, `frontend/src/components/chat/*`.
 
 ## 2026-11-16 — Default decision model is mistral-medium-2604, with hedging and a breaker
 - **Context:** planning with `mistral-large-4` was about 10 times slower, with the same correctness (measured).
@@ -70,7 +70,7 @@ narrative_hash: 41b7135c8870f4d0
   - every new workspace-owned model must be registered in `auth/setup.py`;
   - one worker process per workspace;
   - some tables remain platform-wide (see the known issues).
-- **Code:** `backend/app/auth/*`, `routes/auth.py`, `routes/admin.py`, `frontend-3/src/routes/admin.*`, `lib/policy.tsx`.
+- **Code:** `backend/app/auth/*`, `routes/auth.py`, `routes/admin.py`, `frontend/src/routes/admin.*`, `lib/policy.tsx`.
 
 ## 2026-11-02 — Simplify the ontology into a catalog, and add best-practice knowledge
 - **Context:** the SKOS-style ontology UI was too complex for users.
@@ -96,12 +96,12 @@ narrative_hash: 41b7135c8870f4d0
 - **Decision:** one compose stack (Caddy, frontend, backend, tool-service, neo4j) on a VM (Azure script). Only Caddy is published; the Tool Service and Neo4j are internal. SQLite on volumes.
 - **Alternatives rejected:** Kubernetes, managed databases (not needed at this scale).
 - **Consequences:** SQLite concurrency limits; the backend writes compiled workflows into the repo checkout mounted as a volume.
-- **Code:** `deploy/*`, `DEPLOYMENT.md`.
+- **Code:** `deploy/*`, `docs/DEPLOYMENT.md`.
 
-## 2026-09-10 — Replace the Vite SPA with frontend-3 (TanStack Start, generated from a Lovable template)
-- **Decision:** a new frontend with file-based routes, SSR (Nitro), shadcn/ui and a token-based theme. The old `frontend/` is kept for reference.
+## 2026-09-10 — Replace the Vite SPA with frontend (TanStack Start, generated from a Lovable template)
+- **Decision:** a new frontend with file-based routes, SSR (Nitro), shadcn/ui and a token-based theme. The old Vite SPA was removed on 2026-12-14 and this app was renamed from `frontend/` to `frontend/`.
 - **Consequences:** the Lovable Vite config must not be given duplicate plugins; the dev port is 8080; the README is outdated.
-- **Code:** `frontend-3/*`.
+- **Code:** `frontend/*`.
 
 ## 2026-07-06 — Layered pipeline architecture
 - **Decision:** move from monolithic orchestrator functions to `core.Pipeline` with layers and SSE events.

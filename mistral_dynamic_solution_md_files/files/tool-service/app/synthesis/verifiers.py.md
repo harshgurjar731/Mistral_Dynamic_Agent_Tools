@@ -52,9 +52,10 @@ source_hash: fe28e5a04aad4f69
 
 **Imports - standard library:** `__future__`, `ast`, `json`, `logging`, `math`, `shutil`, `subprocess`, `sys`, `typing`
 
-**Imported by (8)**
+**Imported by (9)**
 - [tool-service/app/services/execution_service.py](../services/execution_service.py.md)
 - [tool-service/app/services/synthesis_service.py](../services/synthesis_service.py.md)
+- [tool-service/app/synthesis/agent_loop.py](agent_loop.py.md)
 - [tool-service/app/synthesis/layers/build.py](layers/build.py.md)
 - [tool-service/app/synthesis/profiles/base.py](profiles/base.py.md)
 - [tool-service/tests/test_build_budget.py](../../tests/test_build_budget.py.md)

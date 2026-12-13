@@ -19,7 +19,7 @@ source_hash: 2099b4731ab122bc
 | Size | 1 lines - 22 bytes |
 | Content hash | `2099b4731ab122bc` |
 
-**Imported by (18)**
+**Imported by (20)**
 - [backend/app/cleanup/targets.py](cleanup/targets.py.md)
 - [backend/app/core/context.py](core/context.py.md)
 - [backend/app/health.py](health.py.md)
@@ -38,6 +38,8 @@ source_hash: 2099b4731ab122bc
 - [backend/tests/test_code_model_guard.py](../tests/test_code_model_guard.py.md)
 - [backend/tests/test_health.py](../tests/test_health.py.md)
 - [backend/tests/test_learning_loop.py](../tests/test_learning_loop.py.md)
+- [backend/tests/test_mistral2_phase6.py](../tests/test_mistral2_phase6.py.md)
+- [backend/tests/test_tool_service_key.py](../tests/test_tool_service_key.py.md)
 <!-- docsync:auto:end -->
 
 <!--

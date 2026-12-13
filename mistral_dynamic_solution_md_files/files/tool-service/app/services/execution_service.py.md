@@ -52,9 +52,10 @@ source_hash: e550e0faf71201cb
 
 **Imports - standard library:** `__future__`, `json`, `logging`, `os`, `typing`
 
-**Imported by (4)**
+**Imported by (5)**
 - [tool-service/app/main.py](../main.py.md)
 - [tool-service/app/routes/execution.py](../routes/execution.py.md)
+- [tool-service/app/routes/mcp_server.py](../routes/mcp_server.py.md)
 - [tool-service/tests/test_rebuild_directives.py](../../tests/test_rebuild_directives.py.md)
 - [tool-service/tests/test_registry_execution.py](../../tests/test_registry_execution.py.md)
 <!-- docsync:auto:end -->

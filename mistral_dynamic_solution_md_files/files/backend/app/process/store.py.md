@@ -57,7 +57,7 @@ source_hash: 6ab6fd3e8939a9ac
 
 **Imports - standard library:** `__future__`, `json`, `logging`, `typing`
 
-**Imported by (12)**
+**Imported by (14)**
 - [backend/app/catalog/store.py](../catalog/store.py.md)
 - [backend/app/knowledge/store.py](../knowledge/store.py.md)
 - [backend/app/ontology/graph.py](../ontology/graph.py.md)
@@ -65,9 +65,11 @@ source_hash: 6ab6fd3e8939a9ac
 - [backend/app/process/recommendations.py](recommendations.py.md)
 - [backend/app/process/resolver.py](resolver.py.md)
 - [backend/app/process_knowledge/store.py](../process_knowledge/store.py.md)
+- [backend/app/routes/industry_knowledge.py](../routes/industry_knowledge.py.md)
 - [backend/app/routes/processes.py](../routes/processes.py.md)
 - [backend/tests/test_catalog_simplification.py](../../tests/test_catalog_simplification.py.md)
 - [backend/tests/test_goal_and_feedback.py](../../tests/test_goal_and_feedback.py.md)
+- [backend/tests/test_industry_knowledge.py](../../tests/test_industry_knowledge.py.md)
 - [backend/tests/test_knowledge_context.py](../../tests/test_knowledge_context.py.md)
 - [backend/tests/test_recommendation_import.py](../../tests/test_recommendation_import.py.md)
 <!-- docsync:auto:end -->

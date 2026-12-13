@@ -24,20 +24,24 @@ source_hash: 6069351dcfbae938
 **Imports - internal**
 - [backend/app/catalog/vocab.py](vocab.py.md)
 
-**Imported by (52)**
+**Imported by (57)**
 - [backend/app/catalog/autotag.py](autotag.py.md)
 - [backend/app/catalog/backfill.py](backfill.py.md)
 - [backend/app/catalog/classifier.py](classifier.py.md)
 - [backend/app/catalog/match.py](match.py.md)
 - [backend/app/catalog/seed_loader.py](seed_loader.py.md)
 - [backend/app/catalog/tagging.py](tagging.py.md)
+- [backend/app/knowledge/industry.py](../knowledge/industry.py.md)
+- [backend/app/knowledge/industry_ingest.py](../knowledge/industry_ingest.py.md)
 - [backend/app/knowledge/ingest.py](../knowledge/ingest.py.md)
 - [backend/app/knowledge/reference.py](../knowledge/reference.py.md)
 - [backend/app/knowledge/retrieval.py](../knowledge/retrieval.py.md)
 - [backend/app/knowledge/store.py](../knowledge/store.py.md)
 - [backend/app/layers/agent/archetype.py](../layers/agent/archetype.py.md)
 - [backend/app/layers/agent/assembly_layer.py](../layers/agent/assembly_layer.py.md)
+- [backend/app/layers/agent/capability_gap_layer.py](../layers/agent/capability_gap_layer.py.md)
 - [backend/app/layers/agent/inventory_layer.py](../layers/agent/inventory_layer.py.md)
+- [backend/app/layers/revision/context_layer.py](../layers/revision/context_layer.py.md)
 - [backend/app/layers/workflow/inventory_layer.py](../layers/workflow/inventory_layer.py.md)
 - [backend/app/layers/workflow/provisioning_layer.py](../layers/workflow/provisioning_layer.py.md)
 - [backend/app/main.py](../main.py.md)
@@ -56,16 +60,12 @@ source_hash: 6069351dcfbae938
 - [backend/app/process/resolver.py](../process/resolver.py.md)
 - [backend/app/process/templates.py](../process/templates.py.md)
 - [backend/app/process/validation.py](../process/validation.py.md)
-- [backend/app/rag/domain_search.py](../rag/domain_search.py.md)
 - [backend/app/rag/library_domain.py](../rag/library_domain.py.md)
 - [backend/app/rag/unified_graph.py](../rag/unified_graph.py.md)
+- [backend/app/routes/industry_knowledge.py](../routes/industry_knowledge.py.md)
 - [backend/app/routes/ontology.py](../routes/ontology.py.md)
 - [backend/app/routes/processes.py](../routes/processes.py.md)
-- [backend/app/routes/rag.py](../routes/rag.py.md)
-- [backend/app/routes/workflows.py](../routes/workflows.py.md)
-- [backend/app/rules/engine.py](../rules/engine.py.md)
-- [backend/app/services/agent_service.py](../services/agent_service.py.md)
-- ... and 12 more
+- ... and 17 more
 <!-- docsync:auto:end -->
 
 <!--

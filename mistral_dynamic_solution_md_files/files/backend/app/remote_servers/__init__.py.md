@@ -21,7 +21,7 @@ source_hash: dc060419509c3bb9
 
 **Self-description (docstring / first heading):** Remote servers — deployment targets for dynamic tools and workflow packages.
 
-**Imported by (8)**
+**Imported by (10)**
 - [backend/app/db_setup.py](../db_setup.py.md)
 - [backend/app/remote_servers/accounts.py](accounts.py.md)
 - [backend/app/remote_servers/checks.py](checks.py.md)
@@ -30,6 +30,8 @@ source_hash: dc060419509c3bb9
 - [backend/app/remote_servers/store.py](store.py.md)
 - [backend/app/routes/remote_servers.py](../routes/remote_servers.py.md)
 - [backend/scripts/brev_deploy.py](../../scripts/brev_deploy.py.md)
+- [backend/tests/test_mistral2_phase3.py](../../tests/test_mistral2_phase3.py.md)
+- [backend/tests/test_mistral_managed_deploy.py](../../tests/test_mistral_managed_deploy.py.md)
 <!-- docsync:auto:end -->
 
 <!--

@@ -30,7 +30,7 @@ narrative_hash: 77161eaaf2a37d8e
 - [ ] User decisions show a countdown and take the default on timeout.
 - [ ] Settings changes take effect without restart and survive a restart; reset restores defaults.
 - [ ] Settings → Cleanup deletes the chosen areas locally and at Mistral, then re-seeds.
-- [ ] Every page in `frontend-3/src/routes/` exists with the same URL.
+- [ ] Every page in `frontend/src/routes/` exists with the same URL.
 
 ## Data parity
 - [ ] The backend database has exactly the 46 tables listed in 02_architecture/04_data_model.md, with the same column names, types, nullability and defaults, plus `workspace_id` on the scoped tables.

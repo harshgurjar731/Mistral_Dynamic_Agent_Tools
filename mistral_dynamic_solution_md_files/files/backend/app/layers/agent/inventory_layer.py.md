@@ -40,10 +40,11 @@ source_hash: c047ddcd07acc828
 
 **Imports - standard library:** `asyncio`, `logging`
 
-**Imported by (4)**
+**Imported by (5)**
 - [backend/app/layers/agent/__init__.py](__init__.py.md)
 - [backend/app/layers/agent/facets.py](facets.py.md)
 - [backend/app/layers/agent/library_provisioning_layer.py](library_provisioning_layer.py.md)
+- [backend/app/layers/industry_knowledge_layer.py](../industry_knowledge_layer.py.md)
 - [backend/app/layers/knowledge_context_layer.py](../knowledge_context_layer.py.md)
 <!-- docsync:auto:end -->
 

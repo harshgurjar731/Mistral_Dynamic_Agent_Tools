@@ -24,10 +24,12 @@ source_hash: 52858e71385e6ddd
 **Imports - internal**
 - [tool-service/app/synthesis/spec.py](spec.py.md)
 
-**Imported by (13)**
+**Imported by (18)**
 - [tool-service/app/routes/management.py](../routes/management.py.md)
+- [tool-service/app/routes/mcp_server.py](../routes/mcp_server.py.md)
 - [tool-service/app/services/execution_service.py](../services/execution_service.py.md)
 - [tool-service/app/services/synthesis_service.py](../services/synthesis_service.py.md)
+- [tool-service/app/synthesis/layers/build.py](layers/build.py.md)
 - [tool-service/app/synthesis/layers/finalize.py](layers/finalize.py.md)
 - [tool-service/app/synthesis/layers/intake.py](layers/intake.py.md)
 - [tool-service/app/synthesis/profiles/activity.py](profiles/activity.py.md)
@@ -35,7 +37,10 @@ source_hash: 52858e71385e6ddd
 - [tool-service/app/synthesis/prompts/oracle.py](prompts/oracle.py.md)
 - [tool-service/app/synthesis/verifiers.py](verifiers.py.md)
 - [tool-service/tests/conftest.py](../../tests/conftest.py.md)
+- [tool-service/tests/test_agent_loop.py](../../tests/test_agent_loop.py.md)
 - [tool-service/tests/test_jobs_routes.py](../../tests/test_jobs_routes.py.md)
+- [tool-service/tests/test_live_sandbox.py](../../tests/test_live_sandbox.py.md)
+- [tool-service/tests/test_mcp_server.py](../../tests/test_mcp_server.py.md)
 - [tool-service/tests/test_registry_execution.py](../../tests/test_registry_execution.py.md)
 - [tool-service/tests/test_static_policy.py](../../tests/test_static_policy.py.md)
 <!-- docsync:auto:end -->

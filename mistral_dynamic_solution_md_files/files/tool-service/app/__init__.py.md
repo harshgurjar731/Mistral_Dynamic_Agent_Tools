@@ -19,16 +19,23 @@ source_hash: 1e01849bba18e798
 | Size | 1 lines - 27 bytes |
 | Content hash | `1e01849bba18e798` |
 
-**Imported by (9)**
+**Imported by (16)**
 - [tool-service/app/llm/client.py](llm/client.py.md)
 - [tool-service/app/main.py](main.py.md)
 - [tool-service/app/services/execution_service.py](services/execution_service.py.md)
 - [tool-service/app/services/llm_fallback.py](services/llm_fallback.py.md)
+- [tool-service/app/synthesis/agent_loop.py](synthesis/agent_loop.py.md)
 - [tool-service/app/synthesis/layers/build.py](synthesis/layers/build.py.md)
 - [tool-service/app/synthesis/layers/finalize.py](synthesis/layers/finalize.py.md)
 - [tool-service/app/synthesis/layers/planning.py](synthesis/layers/planning.py.md)
+- [tool-service/app/synthesis/live_sandbox.py](synthesis/live_sandbox.py.md)
+- [tool-service/app/synthesis/prompts/common.py](synthesis/prompts/common.py.md)
 - [tool-service/evals/run_evals.py](../evals/run_evals.py.md)
+- [tool-service/scripts/publish_prompts.py](../scripts/publish_prompts.py.md)
+- [tool-service/tests/test_agent_loop.py](../tests/test_agent_loop.py.md)
 - [tool-service/tests/test_build_budget.py](../tests/test_build_budget.py.md)
+- [tool-service/tests/test_structured_and_prompts.py](../tests/test_structured_and_prompts.py.md)
+- [tool-service/tests/test_workspace_key.py](../tests/test_workspace_key.py.md)
 <!-- docsync:auto:end -->
 
 <!--

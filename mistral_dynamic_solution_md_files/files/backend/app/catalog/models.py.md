@@ -40,7 +40,7 @@ source_hash: 9d36f11109f8eeb4
 
 **Imports - external packages:** `sqlalchemy`
 
-**Imported by (10)**
+**Imported by (11)**
 - [backend/app/catalog/seed_loader.py](seed_loader.py.md)
 - [backend/app/catalog/store.py](store.py.md)
 - [backend/app/db_setup.py](../db_setup.py.md)
@@ -49,6 +49,7 @@ source_hash: 9d36f11109f8eeb4
 - [backend/tests/conftest.py](../../tests/conftest.py.md)
 - [backend/tests/test_catalog_simplification.py](../../tests/test_catalog_simplification.py.md)
 - [backend/tests/test_guidance_ingest.py](../../tests/test_guidance_ingest.py.md)
+- [backend/tests/test_industry_knowledge.py](../../tests/test_industry_knowledge.py.md)
 - [backend/tests/test_knowledge_context.py](../../tests/test_knowledge_context.py.md)
 - [backend/tests/test_recommendation_import.py](../../tests/test_recommendation_import.py.md)
 <!-- docsync:auto:end -->

@@ -57,15 +57,16 @@ source_hash: 24d90bcc063a3400
 
 **Imports - standard library:** `enum`
 
-**Imported by (30)**
+**Imported by (32)**
 - [backend/app/catalog/__init__.py](__init__.py.md)
 - [backend/app/catalog/match.py](match.py.md)
 - [backend/app/catalog/store.py](store.py.md)
 - [backend/app/catalog/tagging.py](tagging.py.md)
+- [backend/app/knowledge/industry.py](../knowledge/industry.py.md)
 - [backend/app/knowledge/ingest.py](../knowledge/ingest.py.md)
-- [backend/app/knowledge/reference.py](../knowledge/reference.py.md)
 - [backend/app/layers/agent/archetype.py](../layers/agent/archetype.py.md)
 - [backend/app/layers/agent/archetype_rules.py](../layers/agent/archetype_rules.py.md)
+- [backend/app/layers/revision/context_layer.py](../layers/revision/context_layer.py.md)
 - [backend/app/layers/workflow/governance_checks.py](../layers/workflow/governance_checks.py.md)
 - [backend/app/layers/workflow/inventory_layer.py](../layers/workflow/inventory_layer.py.md)
 - [backend/app/main.py](../main.py.md)
@@ -78,6 +79,7 @@ source_hash: 24d90bcc063a3400
 - [backend/app/process/templates.py](../process/templates.py.md)
 - [backend/app/rag/library_domain.py](../rag/library_domain.py.md)
 - [backend/app/rag/unified_graph.py](../rag/unified_graph.py.md)
+- [backend/app/routes/industry_knowledge.py](../routes/industry_knowledge.py.md)
 - [backend/app/routes/ontology.py](../routes/ontology.py.md)
 - [backend/app/routes/processes.py](../routes/processes.py.md)
 - [backend/app/routes/rag.py](../routes/rag.py.md)

@@ -29,12 +29,14 @@ source_hash: 4f68a22c2baf9f80
 
 **Imports - standard library:** `__future__`, `collections`, `threading`
 
-**Imported by (6)**
+**Imported by (8)**
 - [tool-service/app/llm/client.py](llm/client.py.md)
 - [tool-service/app/main.py](main.py.md)
 - [tool-service/app/services/execution_service.py](services/execution_service.py.md)
+- [tool-service/app/synthesis/agent_loop.py](synthesis/agent_loop.py.md)
 - [tool-service/app/synthesis/layers/build.py](synthesis/layers/build.py.md)
 - [tool-service/app/synthesis/layers/finalize.py](synthesis/layers/finalize.py.md)
+- [tool-service/app/synthesis/live_sandbox.py](synthesis/live_sandbox.py.md)
 - [tool-service/evals/run_evals.py](../evals/run_evals.py.md)
 <!-- docsync:auto:end -->
 

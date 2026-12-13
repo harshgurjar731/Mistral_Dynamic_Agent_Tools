@@ -48,11 +48,12 @@ source_hash: 3d42a7e785814bfa
 
 **Imports - standard library:** `__future__`, `os`
 
-**Imported by (4)**
+**Imported by (5)**
 - [backend/app/auth/middleware.py](middleware.py.md)
 - [backend/app/auth/store.py](store.py.md)
 - [backend/app/routes/admin.py](../routes/admin.py.md)
 - [backend/app/routes/auth.py](../routes/auth.py.md)
+- [backend/tests/test_auth.py](../../tests/test_auth.py.md)
 <!-- docsync:auto:end -->
 
 <!--

@@ -19,22 +19,37 @@ source_hash: ecbf5d9b15eb484d
 | Size | 1 lines - 27 bytes |
 | Content hash | `ecbf5d9b15eb484d` |
 
-**Imported by (63)**
+**Imported by (102)**
+- [backend/app/agents_runtime/serving.py](../agents_runtime/serving.py.md)
+- [backend/app/build_prereqs/apply.py](../build_prereqs/apply.py.md)
+- [backend/app/build_prereqs/ask.py](../build_prereqs/ask.py.md)
+- [backend/app/build_prereqs/resolve.py](../build_prereqs/resolve.py.md)
+- [backend/app/catalog/tagging.py](../catalog/tagging.py.md)
 - [backend/app/cleanup/targets.py](../cleanup/targets.py.md)
+- [backend/app/core/decision.py](../core/decision.py.md)
+- [backend/app/knowledge/embed.py](../knowledge/embed.py.md)
+- [backend/app/knowledge/extract.py](../knowledge/extract.py.md)
 - [backend/app/knowledge/ingest.py](../knowledge/ingest.py.md)
+- [backend/app/layers/agent/assembly_layer.py](../layers/agent/assembly_layer.py.md)
 - [backend/app/layers/agent/inventory_layer.py](../layers/agent/inventory_layer.py.md)
 - [backend/app/layers/agent/library_provisioning_layer.py](../layers/agent/library_provisioning_layer.py.md)
 - [backend/app/layers/agent/verification_layers.py](../layers/agent/verification_layers.py.md)
+- [backend/app/layers/cleanup_layer.py](../layers/cleanup_layer.py.md)
 - [backend/app/layers/execution_layer.py](../layers/execution_layer.py.md)
 - [backend/app/layers/revision/context_layer.py](../layers/revision/context_layer.py.md)
+- [backend/app/layers/workflow/finalize_layers.py](../layers/workflow/finalize_layers.py.md)
 - [backend/app/layers/workflow/inventory_layer.py](../layers/workflow/inventory_layer.py.md)
+- [backend/app/layers/workflow/pattern_expansion_layer.py](../layers/workflow/pattern_expansion_layer.py.md)
 - [backend/app/layers/workflow/plan_control.py](../layers/workflow/plan_control.py.md)
 - [backend/app/layers/workflow/provisioning_layer.py](../layers/workflow/provisioning_layer.py.md)
 - [backend/app/layers/workflow/verify_layers.py](../layers/workflow/verify_layers.py.md)
 - [backend/app/main.py](../main.py.md)
 - [backend/app/ontology/graph.py](../ontology/graph.py.md)
+- [backend/app/rag/ingest.py](../rag/ingest.py.md)
 - [backend/app/rag/inventory.py](../rag/inventory.py.md)
 - [backend/app/rag/library_domain.py](../rag/library_domain.py.md)
+- [backend/app/rag/ontology_agent.py](../rag/ontology_agent.py.md)
+- [backend/app/rag/optimizer.py](../rag/optimizer.py.md)
 - [backend/app/rag/rag_tools.py](../rag/rag_tools.py.md)
 - [backend/app/remote_servers/deployers.py](../remote_servers/deployers.py.md)
 - [backend/app/routes/agents.py](../routes/agents.py.md)
@@ -45,22 +60,7 @@ source_hash: ecbf5d9b15eb484d
 - [backend/app/routes/processes.py](../routes/processes.py.md)
 - [backend/app/routes/rag.py](../routes/rag.py.md)
 - [backend/app/routes/rules.py](../routes/rules.py.md)
-- [backend/app/routes/runs.py](../routes/runs.py.md)
-- [backend/app/routes/tools.py](../routes/tools.py.md)
-- [backend/app/routes/uploads.py](../routes/uploads.py.md)
-- [backend/app/routes/workflow_deployment.py](../routes/workflow_deployment.py.md)
-- [backend/app/routes/workflow_revisions.py](../routes/workflow_revisions.py.md)
-- [backend/app/routes/workflows.py](../routes/workflows.py.md)
-- [backend/app/runs/runners.py](../runs/runners.py.md)
-- [backend/app/services/chat_service.py](chat_service.py.md)
-- [backend/app/services/delete_rules.py](delete_rules.py.md)
-- [backend/app/services/deploy_templates/bootstrap_deploy.py](deploy_templates/bootstrap_deploy.py.md)
-- [backend/app/services/tool_registry.py](tool_registry.py.md)
-- [backend/app/services/workflow_engine/agent_call.py](workflow_engine/agent_call.py.md)
-- [backend/app/services/workflow_engine/prerequisites.py](workflow_engine/prerequisites.py.md)
-- [backend/app/services/workflow_engine/rule_validation.py](workflow_engine/rule_validation.py.md)
-- [backend/app/services/workflow_engine/step_runners.py](workflow_engine/step_runners.py.md)
-- ... and 23 more
+- ... and 62 more
 <!-- docsync:auto:end -->
 
 <!--

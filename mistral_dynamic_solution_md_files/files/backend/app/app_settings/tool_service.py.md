@@ -36,11 +36,13 @@ source_hash: 803bbc76d48aa285
 
 **Imports - standard library:** `__future__`, `typing`
 
-**Imported by (4)**
+**Imported by (6)**
 - [backend/app/app_settings/catalog.py](catalog.py.md)
 - [backend/app/cleanup/targets.py](../cleanup/targets.py.md)
 - [backend/app/routes/settings.py](../routes/settings.py.md)
+- [backend/app/services/local_tools.py](../services/local_tools.py.md)
 - [backend/tests/test_app_settings.py](../../tests/test_app_settings.py.md)
+- [backend/tests/test_mistral2_local_tools.py](../../tests/test_mistral2_local_tools.py.md)
 <!-- docsync:auto:end -->
 
 <!--

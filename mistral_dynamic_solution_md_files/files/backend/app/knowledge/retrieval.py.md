@@ -56,7 +56,8 @@ source_hash: 4afb45dbcad73026
 
 **Imports - standard library:** `__future__`, `logging`, `math`, `typing`
 
-**Imported by (9)**
+**Imported by (10)**
+- [backend/app/knowledge/industry_ingest.py](industry_ingest.py.md)
 - [backend/app/knowledge/ingest.py](ingest.py.md)
 - [backend/app/knowledge/pipeline.py](pipeline.py.md)
 - [backend/app/layers/knowledge_context_layer.py](../layers/knowledge_context_layer.py.md)

@@ -51,13 +51,15 @@ source_hash: 4ad88d8d2bed0d7f
 
 **Imports - standard library:** `__future__`, `hashlib`, `importlib`, `json`, `logging`, `os`, `tempfile`, `threading`, `typing`
 
-**Imported by (7)**
+**Imported by (9)**
 - [tool-service/app/routes/management.py](../routes/management.py.md)
+- [tool-service/app/routes/mcp_server.py](../routes/mcp_server.py.md)
 - [tool-service/app/services/execution_service.py](../services/execution_service.py.md)
 - [tool-service/app/services/synthesis_service.py](../services/synthesis_service.py.md)
 - [tool-service/app/synthesis/layers/finalize.py](layers/finalize.py.md)
 - [tool-service/app/synthesis/layers/intake.py](layers/intake.py.md)
 - [tool-service/tests/conftest.py](../../tests/conftest.py.md)
+- [tool-service/tests/test_mcp_server.py](../../tests/test_mcp_server.py.md)
 - [tool-service/tests/test_registry_execution.py](../../tests/test_registry_execution.py.md)
 <!-- docsync:auto:end -->
 

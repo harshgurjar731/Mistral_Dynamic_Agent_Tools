@@ -125,11 +125,12 @@ source_hash: f922678454d63689
 
 **Imports - standard library:** `__future__`, `collections`, `datetime`, `json`, `logging`, `os`, `re`, `threading`, `time`, `typing`, `uuid`
 
-**Imported by (15)**
+**Imported by (17)**
 - [backend/app/auth/cli.py](cli.py.md)
 - [backend/app/auth/middleware.py](middleware.py.md)
 - [backend/app/auth/provision.py](provision.py.md)
 - [backend/app/auth/setup.py](setup.py.md)
+- [backend/app/db_connections/console.py](../db_connections/console.py.md)
 - [backend/app/dependencies.py](../dependencies.py.md)
 - [backend/app/health.py](../health.py.md)
 - [backend/app/main.py](../main.py.md)
@@ -137,6 +138,7 @@ source_hash: f922678454d63689
 - [backend/app/routes/admin.py](../routes/admin.py.md)
 - [backend/app/routes/auth.py](../routes/auth.py.md)
 - [backend/app/services/mistral_worker.py](../services/mistral_worker.py.md)
+- [backend/scripts/backfill_agent_definitions.py](../../scripts/backfill_agent_definitions.py.md)
 - [backend/tests/test_auth.py](../../tests/test_auth.py.md)
 - [backend/tests/test_health.py](../../tests/test_health.py.md)
 - [backend/tests/test_observability_privacy.py](../../tests/test_observability_privacy.py.md)

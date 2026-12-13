@@ -36,16 +36,21 @@ source_hash: 97ee7a04f2da8bf2
 **Imports - internal**
 - [tool-service/app/synthesis/spec.py](../app/synthesis/spec.py.md)
 
-**Imported by (9)**
+**Imported by (14)**
+- [tool-service/tests/test_agent_loop.py](test_agent_loop.py.md)
 - [tool-service/tests/test_build_budget.py](test_build_budget.py.md)
 - [tool-service/tests/test_jobs_routes.py](test_jobs_routes.py.md)
+- [tool-service/tests/test_live_sandbox.py](test_live_sandbox.py.md)
 - [tool-service/tests/test_llm_and_spec.py](test_llm_and_spec.py.md)
+- [tool-service/tests/test_mcp_server.py](test_mcp_server.py.md)
 - [tool-service/tests/test_pipeline.py](test_pipeline.py.md)
 - [tool-service/tests/test_rebuild_directives.py](test_rebuild_directives.py.md)
 - [tool-service/tests/test_registry_execution.py](test_registry_execution.py.md)
 - [tool-service/tests/test_sandbox.py](test_sandbox.py.md)
 - [tool-service/tests/test_static_policy.py](test_static_policy.py.md)
+- [tool-service/tests/test_structured_and_prompts.py](test_structured_and_prompts.py.md)
 - [tool-service/tests/test_verification.py](test_verification.py.md)
+- [tool-service/tests/test_workspace_key.py](test_workspace_key.py.md)
 <!-- docsync:auto:end -->
 
 <!--

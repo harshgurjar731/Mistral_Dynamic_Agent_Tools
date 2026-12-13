@@ -21,15 +21,19 @@ source_hash: 519749e620f77f53
 
 **Self-description (docstring / first heading):** Synthesis prompts, split by purpose.
 
-**Imported by (8)**
+**Imported by (12)**
+- [tool-service/app/prompt_registry.py](../../prompt_registry.py.md)
 - [tool-service/app/synthesis/layers/build.py](../layers/build.py.md)
 - [tool-service/app/synthesis/layers/planning.py](../layers/planning.py.md)
 - [tool-service/app/synthesis/profiles/activity.py](../profiles/activity.py.md)
 - [tool-service/app/synthesis/profiles/tool.py](../profiles/tool.py.md)
 - [tool-service/app/synthesis/prompts/activity.py](activity.py.md)
+- [tool-service/app/synthesis/prompts/oracle.py](oracle.py.md)
+- [tool-service/app/synthesis/prompts/testplan.py](testplan.py.md)
 - [tool-service/app/synthesis/prompts/tool.py](tool.py.md)
 - [tool-service/tests/test_feedback_rebuild.py](../../../tests/test_feedback_rebuild.py.md)
 - [tool-service/tests/test_rebuild_directives.py](../../../tests/test_rebuild_directives.py.md)
+- [tool-service/tests/test_structured_and_prompts.py](../../../tests/test_structured_and_prompts.py.md)
 <!-- docsync:auto:end -->
 
 <!--
