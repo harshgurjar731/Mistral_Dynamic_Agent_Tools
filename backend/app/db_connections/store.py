@@ -422,10 +422,60 @@ def schema_text(name: str, *, tables: Optional[list[str]] = None, limit: int = 6
     return "\n".join(text)
 
 
-def describe(name: str, *, tables: Optional[list[str]] = None) -> dict[str, Any]:
-    """One connection for an agent's instructions or a query author's prompt."""
+def describe(name: str, *, tables: Optional[list[str]] = None, limit: int = 6000) -> dict[str, Any]:
+    """One connection for an agent's instructions or a query author's prompt.
+    ``tables`` are listed first; the rest follow while ``limit`` characters allow."""
     info = find(name) or {}
     return {"name": info.get("name") or name, "engine": info.get("engine_label") or "",
             "engine_key": info.get("engine") or "", "database": info.get("database") or "",
             "access": info.get("access") or "read_only",
-            "schema": schema_text(name, tables=tables)}
+            "schema_name": info.get("schema_name") or "",
+            "schema": schema_text(name, tables=tables, limit=limit)}
+
+
+def table_columns(name: str) -> dict[str, list[str]]:
+    """``{table (lower case): [column, …]}`` from the connection's schema snapshot."""
+    try:
+        info = get(name, with_schema=True)
+    except Exception:  # noqa: BLE001
+        return {}
+    return {str(t.get("name") or "").lower(): [str(c.get("name")) for c in t.get("columns") or []]
+            for t in info.get("schema") or [] if t.get("name")}
+
+
+def ensure_fresh(name: str, *, max_age_minutes: Optional[float] = None) -> dict[str, Any]:
+    """Re-test a connection whose schema snapshot is older than ``max_age_minutes``
+    (default: the ``DB_SCHEMA_MAX_AGE_MINUTES`` setting; 0 = always), so planning
+    writes SQL against the tables as they are now. Never raises: a connection that
+    cannot be reached keeps its last snapshot. Returns ``{"refreshed", "error"}``."""
+    from datetime import timedelta
+
+    if max_age_minutes is None:
+        from app.config import settings
+
+        max_age_minutes = float(getattr(settings, "DB_SCHEMA_MAX_AGE_MINUTES", 60) or 0)
+    if max_age_minutes < 0:
+        return {"refreshed": False, "error": ""}
+    try:
+        db = _session()
+        try:
+            row = _find(db, name)
+            if row is None:
+                return {"refreshed": False, "error": f"No database connection '{name}'."}
+            tested = row.last_tested_at
+            has_snapshot = bool(_loads(row.schema_snapshot, []))
+        finally:
+            db.close()
+        if has_snapshot and tested and max_age_minutes > 0 and \
+                _now() - tested < timedelta(minutes=max_age_minutes):
+            return {"refreshed": False, "error": ""}
+        result = test_saved(name)
+        test = result.get("test") or {}
+        error = "" if test.get("ok") and not test.get("schema_error") else \
+            str(test.get("schema_error") or test.get("error") or "")
+        if error:
+            logger.info("Schema refresh of %s failed — keeping the last snapshot: %s", name, error)
+        return {"refreshed": not error, "error": error}
+    except Exception as e:  # noqa: BLE001 — planning goes on with the last snapshot
+        logger.info("Schema refresh of %s skipped: %s", name, e)
+        return {"refreshed": False, "error": str(e)}

@@ -48,5 +48,7 @@ def user(spec: SynthesisSpec) -> str:
         + (("Method notes from the specification author:\n- " + "\n- ".join(notes) + "\n") if notes else "")
         + (("Industry rules and formulas the specification follows:\n"
             + "\n".join(common.industry_lines(spec)) + "\n") if spec.industry_knowledge else "")
+        + (("Process stage the function performs (decide outcomes by these conditions):\n"
+            + spec.process_stage + "\n") if spec.process_stage else "")
         + "\nAllowed imports: " + ", ".join(sorted(policy.ALLOWED_STDLIB)) + "\n"
     )

@@ -29,7 +29,10 @@ logger = logging.getLogger(__name__)
 #: SynthesisSpec v2 fields a rebuild carries over from the stored version.
 _SPEC_FIELDS = ("name", "description", "purpose", "kind", "input_schema", "output_schema",
                 "examples", "api_details", "secrets", "side_effects", "http_fixtures",
-                "regression_inputs")
+                "regression_inputs",
+                # The industry's rules and the process stage's rules: a rebuild
+                # after a failure still follows them.
+                "industry_knowledge", "process_stage")
 
 
 class RebuildError(ValueError):

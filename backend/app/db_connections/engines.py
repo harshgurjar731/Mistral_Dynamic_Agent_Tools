@@ -372,6 +372,108 @@ def run(url: str, sql: str, params: Optional[dict] = None, *, allow_write: bool 
         eng.dispose()
 
 
+#: A database error that says the statement itself is wrong — a table, column
+#: or function that does not exist, bad syntax, a type the column cannot take —
+#: as opposed to one about the data (a NOT NULL, unique, foreign-key or check
+#: constraint) that a trial with placeholder values is expected to hit.
+_SCHEMA_ERROR = re.compile(
+    r"does not exist|doesn't exist|no such (table|column|function)|unknown (column|table)|"
+    r"invalid (column|object) name|has no column named|syntax error|ambiguous|undefined|"
+    r"invalid input syntax|is of type .+ but expression is of type|operator does not exist|"
+    r"must appear in the group by|could not find|incorrect syntax", re.I)
+
+
+def schema_error(message: str) -> bool:
+    """Whether ``message`` (an :class:`EngineError`'s) faults the statement rather than the data."""
+    return bool(_SCHEMA_ERROR.search(str(message or "")))
+
+
+def trial(url: str, sql: str, params: Optional[dict] = None, *, max_rows: int = 1) -> dict:
+    """Run one statement — a read or a write — and undo it: a build-time check.
+
+    The statement runs in a transaction that is always rolled back, so the
+    database checks every table, column and type without anything being kept.
+    A read on PostgreSQL is also declared read-only. MySQL and MariaDB writes
+    are only planned (``EXPLAIN``), never run: a MyISAM table ignores a rollback.
+    Returns what :func:`run` returns, with ``"rolled_back": True``. Raises
+    :class:`EngineError`.
+    """
+    kind = classify(sql)
+    if kind == "multiple":
+        raise EngineError("Run one statement at a time.")
+    if kind == "destructive":
+        raise EngineError("Schema changes (DROP, ALTER, CREATE, TRUNCATE, GRANT…) are never run "
+                          "from a build.")
+    engine = engine_of(url)
+    statement = sql
+    explain_only = kind == "write" and engine in ("mysql", "mariadb")
+    if explain_only:
+        statement = "EXPLAIN " + _strip_comments(sql).strip().rstrip(";")
+    eng = _engine(url)
+    try:
+        from sqlalchemy import text
+
+        with eng.connect() as conn:
+            trans = conn.begin()
+            try:
+                if kind == "read" and engine == "postgresql":
+                    conn.execute(text("SET TRANSACTION READ ONLY"))
+                result = conn.execute(text(statement), dict(params or {}))
+                if result.returns_rows and not explain_only:
+                    columns = list(result.keys())
+                    rows = []
+                    for i, row in enumerate(result.mappings()):
+                        if i >= max(1, int(max_rows or 1)):
+                            break
+                        rows.append({k: _jsonable(v) for k, v in dict(row).items()})
+                    out = {"kind": kind, "columns": columns, "rows": rows, "row_count": len(rows)}
+                    if kind == "write":
+                        out["rows_affected"] = len(rows)
+                else:
+                    out = {"kind": kind, "rows_affected": 0 if explain_only else int(result.rowcount or 0)}
+                    if explain_only:
+                        out["explained_only"] = True
+                return {**out, "rolled_back": True}
+            finally:
+                if trans.is_active:
+                    trans.rollback()
+    except EngineError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise EngineError(f"Database error: {_friendly(e, url)}") from e
+    finally:
+        eng.dispose()
+
+
+def distinct_values(url: str, table: str, columns: list[str], *, schema: str = "",
+                    limit: int = 10) -> list[dict]:
+    """Up to ``limit`` distinct non-null combinations of ``columns`` in ``table``,
+    highest first (recent identifiers usually sort last). Read-only, rolled back.
+    Built with SQLAlchemy so names are quoted and the row limit fits the dialect."""
+    if not table or not columns:
+        return []
+    eng = _engine(url)
+    try:
+        from sqlalchemy import and_, column, desc, select, table as table_clause
+
+        t = table_clause(table, *[column(c) for c in columns], schema=schema or None)
+        stmt = (select(*[t.c[c] for c in columns]).distinct()
+                .where(and_(*[t.c[c].isnot(None) for c in columns]))
+                .order_by(*[desc(t.c[c]) for c in columns])
+                .limit(max(1, min(int(limit), 50))))
+        with eng.connect() as conn:
+            trans = conn.begin()
+            try:
+                return [{k: _jsonable(v) for k, v in dict(r).items()}
+                        for r in conn.execute(stmt).mappings()]
+            finally:
+                trans.rollback()
+    except Exception as e:  # noqa: BLE001
+        raise EngineError(f"Database error: {_friendly(e, url)}") from e
+    finally:
+        eng.dispose()
+
+
 def _jsonable(value: Any) -> Any:
     from datetime import date, datetime, time as dtime
     from decimal import Decimal

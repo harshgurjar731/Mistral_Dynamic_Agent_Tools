@@ -49,6 +49,8 @@ from app.layers.workflow.base import WorkflowDecisionLayer, WorkflowStepLayer
 logger = logging.getLogger(__name__)
 
 SCENARIOS_KEY = "dry_run_scenarios"
+#: What scenario design is told about the workflow's database (``db_connections.scenario_data``).
+SCENARIO_DB_KEY = "dry_run_scenario_database"
 RESULT_KEY = "dry_run"
 #: ``async (revision, failed) -> bool`` — asked before a repair is applied. Set when the
 #: user owns the design (a builder test); the planner applies its own repairs.
@@ -82,6 +84,11 @@ workflow's own rules determine for it.
   compute it step by step before writing it, and never round or simplify it
   "for convenience" — a wrong expectation fails a correct workflow. When you
   are not certain of a figure, expect the decision it leads to instead.
+- When a DATABASE section is given, the workflow reads that database: every
+  identifier a query looks up must be a value that exists there (pick from the
+  values listed), the rest of the input must agree with the rows returned for
+  it, and expectations follow from those rows. This applies to the first
+  scenario too — replace any invented identifier in the designed example.
 
 ## Output
 {
@@ -141,8 +148,28 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
 
         return super().should_run(ctx) and settings.WORKFLOW_DRY_RUN and _definition(ctx) is not None
 
+    async def process(self, ctx: PipelineContext, next):  # noqa: A002 — the pipeline's name
+        """Read what the database holds for the workflow's queries first (in a
+        thread); after the decision, make the run form's example a scenario
+        that works on that database."""
+        from app.db_connections import scenario_data
+
+        definition = _definition(ctx)
+        try:
+            ctx.metadata[SCENARIO_DB_KEY] = await asyncio.to_thread(scenario_data.context_for, definition)
+        except Exception as e:  # noqa: BLE001 — scenarios are still designed without it
+            logger.warning("Database context for scenarios unavailable: %s", e)
+            ctx.metadata[SCENARIO_DB_KEY] = {}
+
+        async def then(c: PipelineContext):
+            await _align_example(c, self.name)
+            return await next(c)
+
+        return await super().process(ctx, then)
+
     def build_prompt(self, ctx: PipelineContext) -> tuple[str, str]:
         from app.config import settings
+        from app.db_connections import scenario_data
         from app.layers.workflow.data_contract_layer import wiring_block
 
         definition = _definition(ctx)
@@ -153,7 +180,8 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
             steps=json.dumps(steps, indent=2),
             input_schema=json.dumps(definition.input_schema, indent=2)[:12000],
             example=json.dumps(_example(definition), indent=2)[:6000],
-            contract=wiring_block(ctx.workflow_spec),
+            contract=wiring_block(ctx.workflow_spec)
+                     + scenario_data.block(ctx.metadata.get(SCENARIO_DB_KEY)),
             count=max(1, settings.WORKFLOW_DRY_RUN_SCENARIOS),
         )
 
@@ -192,10 +220,58 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
                                     "step_<an existing step id>_output")
         return problems
 
+    async def apostconditions(self, ctx: PipelineContext) -> list[str]:
+        """The checks above, then: every key a single-row database read looks up
+        exists (each read is tried with the scenario's values, rolled back)."""
+        from app.db_connections import scenario_data
+
+        problems = self.postconditions(ctx)
+        db = ctx.metadata.get(SCENARIO_DB_KEY)
+        if db and db.get("queries"):
+            try:
+                problems += await asyncio.to_thread(
+                    scenario_data.scenario_problems, ctx.metadata.get(SCENARIOS_KEY) or [], db)
+            except Exception as e:  # noqa: BLE001 — never block scenarios on the probe
+                logger.warning("Scenario database check skipped: %s", e)
+        return problems
+
     def fallback(self, ctx: PipelineContext) -> None:
         definition = _definition(ctx)
         ctx.metadata[SCENARIOS_KEY] = [{"name": "Designed example", "description": "The run form's example.",
                                         "input": _example(definition), "expect": []}]
+
+
+async def _align_example(ctx: PipelineContext, layer_name: str) -> None:
+    """On a workflow that reads a database, the run form's example becomes the
+    first scenario's input — values that exist there — once the scenarios passed
+    their checks. A field keeps its example when the scenario's value would be
+    refused for it."""
+    from app.services.workflow_engine.engine import save_workflow
+    from app.workflow_inputs.designer import example_problem
+
+    db = ctx.metadata.get(SCENARIO_DB_KEY) or {}
+    scenarios = ctx.metadata.get(SCENARIOS_KEY) or []
+    definition = _definition(ctx)
+    if not db.get("queries") or not scenarios or definition is None \
+            or (ctx.metadata.get("unresolved_postconditions") or {}).get(layer_name):
+        return
+    typical = scenarios[0].get("input") or {}
+    changed = []
+    for field in definition.input_schema or []:
+        name = field.get("name") if isinstance(field, dict) else None
+        if not name or name not in typical or field.get("example") == typical[name]:
+            continue
+        if example_problem(field, typical[name]) is None:
+            field["example"] = json.loads(json.dumps(typical[name], default=str))
+            changed.append(name)
+    if not changed:
+        return
+    try:
+        await asyncio.to_thread(save_workflow, definition)
+        logger.info("Run-form example of '%s' now uses database values (%s)",
+                    definition.name, ", ".join(changed))
+    except Exception as e:  # noqa: BLE001 — the scenarios still run
+        logger.warning("Run-form example not updated: %s", e)
 
 
 # ── Running a scenario ─────────────────────────────────────────────────────

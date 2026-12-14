@@ -526,6 +526,11 @@ class CodeNeed:
     #: standards — from the run's industry pack, ranked for this need
     #: (``app.knowledge.industry.code_items``). Empty: none in scope.
     industry_knowledge: list[dict] = field(default_factory=list)
+    #: The rules of the business-process stage this code performs — its
+    #: decision and outcome conditions, controls, regulations, exceptions,
+    #: risks and data (``app.process.pipeline.code_text``). Empty: process
+    #: knowledge is off, or the step performs no stage.
+    process_stage: str = ""
 
 
 @dataclass
@@ -561,6 +566,11 @@ class CodeRequirement:
     industry_knowledge: list[dict] = field(default_factory=list)
     #: The ``industry:N`` refs the specification author said it applied. Not sent.
     industry_refs: list[str] = field(default_factory=list)
+    #: The process stage's rules the code was specified against, sent to the
+    #: tool service like the industry knowledge and kept for every rebuild.
+    process_stage: str = ""
+    #: The process refs (``control:x``, ``exception:y`` …) the author applied. Not sent.
+    process_refs: list[str] = field(default_factory=list)
 
     def as_request(self) -> dict:
         request = {
@@ -579,6 +589,8 @@ class CodeRequirement:
             request["regression_inputs"] = self.regression_inputs
         if self.industry_knowledge:
             request["industry_knowledge"] = self.industry_knowledge
+        if self.process_stage:
+            request["process_stage"] = self.process_stage
         return request
 
     @classmethod

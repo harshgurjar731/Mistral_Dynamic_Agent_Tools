@@ -189,6 +189,9 @@ def spec_block(spec: SynthesisSpec) -> str:
     industry = industry_block(spec)
     if industry:
         parts.append(industry)
+    process = process_block(spec)
+    if process:
+        parts.append(process)
     parts.append(f"## Data source\n{spec.api_details}")
     if spec.http_fixtures:
         sample = {k: v for k, v in spec.http_fixtures[0].items() if k != "for_input"}
@@ -228,6 +231,19 @@ def industry_block(spec: SynthesisSpec) -> str:
             "a clear error or flag (never a silent pass); never do what a PROHIBITED item rules "
             "out; use the standards for field formats and codes. Where the input schema or the "
             "worked examples are more specific, they win.\n" + "\n".join(lines))
+
+
+def process_block(spec: SynthesisSpec) -> str:
+    """The process stage the code performs, for the generator. "" without one."""
+    if not spec.process_stage:
+        return ""
+    return ("## Business-process stage this code performs\n"
+            "From the business's process document. Decide each outcome by its condition and "
+            "return which outcome applies; enforce MANDATORY controls as explicit checks that "
+            "report a clear error or flag (never a silent pass); handle each listed exception "
+            "the way it says; use the data fields, units and allowed values given. Where the "
+            "input schema, output schema or worked examples are more specific, they win.\n"
+            + spec.process_stage)
 
 
 def feedback_block(feedback: dict) -> str:

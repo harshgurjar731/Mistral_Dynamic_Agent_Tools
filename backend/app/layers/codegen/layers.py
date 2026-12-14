@@ -278,38 +278,72 @@ class ReuseResolutionLayer:
                        reason=str(data.get("reason") or ""))
 
 
+def _record_misfit(have: Any, want: Any, where: str, problems: list[str], *, depth: int = 0) -> None:
+    """Every field ``want`` requires is a field ``have`` guarantees (required),
+    at every depth — records nested in records and in lists included.
+
+    For an input, ``have`` is the contract's record (what the step is given) and
+    ``want`` the activity's parameter (what its code needs); for an output,
+    ``have`` is the activity's output and ``want`` the contract's record."""
+    if depth > 8 or not isinstance(have, dict) or not isinstance(want, dict):
+        return
+    if isinstance(want.get("items"), dict) or isinstance(have.get("items"), dict):
+        _record_misfit(have.get("items"), want.get("items"), f"{where}[]", problems, depth=depth + 1)
+        return
+    have_props = have.get("properties")
+    want_props = want.get("properties") if isinstance(want.get("properties"), dict) else {}
+    if not isinstance(have_props, dict) or not have_props:
+        return  # an undeclared record: nothing to compare
+    guaranteed = set(have.get("required") or [])
+    absent = [f for f in want.get("required") or [] if f not in have_props]
+    optional = [f for f in want.get("required") or [] if f in have_props and f not in guaranteed]
+    if absent:
+        problems.append(f"{where} needs {', '.join(absent)}, which the other side does not have "
+                        f"(it has {', '.join(sorted(have_props)[:12])})")
+    if optional:
+        problems.append(f"{where} needs {', '.join(optional)}, which the other side may leave out")
+    if want.get("additionalProperties") is False and want_props:
+        extra = sorted(set(have_props) - set(want_props))
+        if extra:
+            problems.append(f"{where} refuses fields it would be given: {', '.join(extra[:12])}")
+    for name, sub in want_props.items():
+        if name in have_props:
+            _record_misfit(have_props[name], sub, f"{where}.{name}", problems, depth=depth + 1)
+
+
 def contract_misfit(contract: dict, tool: dict) -> list[str]:
     """Why an existing activity cannot serve a contract-bound step; [] when it fits.
 
-    Its parameters must include every consumed record (with the record's
-    required fields), and its output must hold the produced record (with its
-    required fields).
+    Inputs: it must take every consumed record, and every field it *requires*
+    of that record — at any depth, list items included — must be one the
+    record always carries. (An activity built for another plan's record —
+    ``order_id`` where this one has ``order_no``, ``lines[].line_id`` where it
+    has ``line_no`` — would fail every call with an input-schema error.)
+    Outputs: it must return the produced record with every field the contract
+    requires of it, at any depth.
     """
     if not contract:
         return []
     fn = (tool.get("schema") or {}).get("function", {}) if isinstance(tool.get("schema"), dict) else {}
-    params = (fn.get("parameters") or {}).get("properties") or {}
+    parameters = fn.get("parameters") or {}
+    params = parameters.get("properties") or {}
     out = (tool.get("output_schema") or {}).get("properties") or {}
     problems: list[str] = []
+    contract_in = (contract.get("input_schema") or {}).get("properties") or {}
 
-    def lacks(have: dict, want: dict, where: str) -> None:
-        have_props = (have or {}).get("properties") if isinstance(have, dict) else None
-        if not isinstance(have_props, dict):
-            return  # an undeclared record: nothing to compare
-        missing = [f for f in (want or {}).get("required") or [] if f not in have_props]
-        if missing:
-            problems.append(f"{where} lacks {', '.join(missing)}")
-
-    for name, schema in ((contract.get("input_schema") or {}).get("properties") or {}).items():
+    for name, schema in contract_in.items():
         if name not in params:
             problems.append(f"takes no '{name}'")
         else:
-            lacks(params[name], schema, f"its '{name}'")
+            _record_misfit(schema, params[name], f"its parameter '{name}'", problems)
+    for name in parameters.get("required") or []:
+        if name not in contract_in:
+            problems.append(f"requires the parameter '{name}', which the step is not given")
     for name, schema in ((contract.get("output_schema") or {}).get("properties") or {}).items():
         if name not in out:
             problems.append(f"returns no '{name}'")
         else:
-            lacks(out[name], schema, f"its returned '{name}'")
+            _record_misfit(out[name], schema, f"its returned '{name}'", problems)
     return problems
 
 
@@ -381,7 +415,19 @@ def requirement_from_answer(data: dict, need: CodeNeed, normalised: dict) -> Cod
         checks=clean_checks(data.get("checks")),
         industry_knowledge=[dict(i) for i in need.industry_knowledge or []],
         industry_refs=_industry_refs(data, need),
+        process_stage=str(getattr(need, "process_stage", "") or ""),
+        process_refs=_process_refs(data, need),
     )
+
+
+def _process_refs(data: dict, need: CodeNeed) -> list[str]:
+    """The process refs the author applied — only ones its stage text gave it."""
+    text = getattr(need, "process_stage", "") or ""
+    if not text:
+        return []
+    from app.process import pipeline as process_knowledge
+
+    return process_knowledge.applied_refs(text, data.get("process_refs"))
 
 
 def _industry_refs(data: dict, need: CodeNeed) -> list[str]:

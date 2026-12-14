@@ -102,6 +102,18 @@ async def _activity_catalog() -> dict:
             tools = []
         if tools:  # an empty listing means the service is unreachable, not "no activities"
             _listing["catalog"] = catalog_from_listing(tools)
+        # Saved database queries (dbq_*) are activities the platform runs itself:
+        # the tool service does not list them, but their declared input and output
+        # (the data contract) are checked the same way.
+        try:
+            from app.db_connections import queries
+            from app.services.workflow_engine.argument_shapes import catalog_from_inventory
+
+            saved = await asyncio.to_thread(queries.list_queries)
+            _listing["catalog"] = {**_listing["catalog"],
+                                   **catalog_from_inventory(queries.catalogue_entry(q) for q in saved)}
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Saved database queries unavailable for validation: %s", e)
     return _listing["catalog"]
 
 

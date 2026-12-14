@@ -33,6 +33,26 @@ def snake(text: str) -> str:
     return value[:64]
 
 
+def process_stage_block(text: str, *, refs: bool = True) -> str:
+    """The specification author's block: the process stage the code performs."""
+    if not text:
+        return ""
+    lines = ["## Business-process stage this code performs",
+             "From the business's process document. Put its rules in the logic: compute each "
+             "decision outcome from its condition and return which outcome applies; enforce "
+             "MANDATORY controls as explicit checks that report a clear error or flag (never a "
+             "silent pass); handle each listed exception the way it says; use the data fields, "
+             "units and allowed values given. Add a worked example for each decision outcome and "
+             "threshold. Where a rule needs a value the inputs do not carry, say so in the "
+             "description rather than inventing it. The input and output schema you are given "
+             "win over any field name here.",
+             "", text]
+    if refs:
+        lines += ["", 'Also return "process_refs": the [stage:…]/[control:…]/[exception:…] refs the '
+                      'specification applies (empty if none).']
+    return "\n".join(lines)
+
+
 class RequirementProfile:
     purpose = "tool"
     noun = "agent tool"
@@ -62,6 +82,8 @@ class RequirementProfile:
             from app.knowledge.industry import render_for_code
 
             parts.append(render_for_code(need.industry_knowledge))
+        if getattr(need, "process_stage", ""):
+            parts.append(process_stage_block(need.process_stage))
         if issues and previous is not None:
             parts.append("## Your previous specification was rejected\n"
                          + json.dumps(previous.as_request(), indent=2, default=str)

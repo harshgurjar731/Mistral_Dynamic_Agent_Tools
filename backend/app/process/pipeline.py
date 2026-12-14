@@ -48,6 +48,32 @@ def block(ctx, view: str, *, focus: Optional[str] = None, refs: bool = True,
     return "\n\n" + text + (pk_context.refs_instruction(extra_instruction) if refs else "")
 
 
+def code_text(ctx, stage: Optional[str]) -> str:
+    """The rules of the process stage a step performs, for its code or SQL.
+
+    "" when the feature is off, found nothing, or the step performs no stage.
+    """
+    pc = active(ctx)
+    if not pc or not stage:
+        return ""
+    try:
+        return pk_context.stage_for_code(pc, stage)
+    except Exception as e:
+        logger.warning("Process stage '%s' could not be rendered for code: %s", stage, e)
+        return ""
+
+
+def applied_refs(text: str, answer: Any) -> list[str]:
+    """The refs a writer said it applied (``process_refs``) that ``text`` gave it."""
+    given = set(pk_context.refs_in(text))
+    out: list[str] = []
+    for r in answer if isinstance(answer, list) else []:
+        ref = str(r.get("ref") if isinstance(r, dict) else r or "").strip().strip("[]")
+        if ref in given and ref not in out:
+            out.append(ref)
+    return out
+
+
 def record(ctx, layer: str, items: list[dict]) -> list[dict]:
     """Record what ``layer`` used. Unknown refs are dropped, so only real
     elements of the selected documents are ever reported."""

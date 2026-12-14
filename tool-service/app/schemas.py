@@ -41,6 +41,9 @@ class SynthesizeRequest(BaseModel):
     # Industry rules, formulas and standards the code must follow:
     # [{"ref", "title", "category", "force", "body", "jurisdiction", "as_of"}]
     industry_knowledge: list[dict] = Field(default_factory=list)
+    # The rules of the business-process stage an activity performs: its decision
+    # and outcome conditions, controls, exceptions and data, as text.
+    process_stage: str = ""
 
 
 class SynthesizeResponse(BaseModel):

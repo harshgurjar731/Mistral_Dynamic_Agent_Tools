@@ -95,6 +95,7 @@ class ActivityGapLayer(WorkflowStepLayer):
         by_id = {c.id: c for c in spec.capabilities}
 
         from app.knowledge import industry_pipeline
+        from app.process import pipeline as process_knowledge
 
         needs = []
         for cap in activity_caps:
@@ -126,6 +127,8 @@ class ActivityGapLayer(WorkflowStepLayer):
                 guidance=prerequisites.code_guidance(ctx, cap.id),
                 # The industry's rules, formulas and standards for this step.
                 industry_knowledge=industry_pipeline.code_items(ctx, f"{cap.name} {cap.purpose}"),
+                # The rules of the process stage this step performs.
+                process_stage=process_knowledge.code_text(ctx, cap.process_stage),
             ))
 
         from app.core.stages import emit_sublayer
@@ -271,6 +274,10 @@ class ActivityGapLayer(WorkflowStepLayer):
                     if req is not None and req.industry_refs:
                         industry_pipeline.record_items(ctx, self.name, req.industry_refs, target=cap.id,
                                                        how=f"applied in the code of {resolution.name}")
+                    if req is not None and req.process_refs:
+                        process_knowledge.record(ctx, self.name, [
+                            {"ref": r, "how": f"applied in the code of {resolution.name}", "target": cap.id}
+                            for r in req.process_refs])
                     built.append({
                         **row,
                         "status": resolution.status,

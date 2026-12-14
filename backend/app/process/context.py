@@ -420,6 +420,107 @@ def _v2_view(ctx: dict, view: str, stages: list[dict]) -> list[str]:
     return [o for o in out if o]
 
 
+# ── The stage, for code ────────────────────────────────────────────────────
+#
+# An activity's code and a database step's SQL are written for one stage of
+# the process. The writer needs that stage's rules, not the whole process:
+# its decision and the condition of each outcome, the controls and the
+# regulations behind them, the exceptions and how each is handled, the risks
+# and the data it reads and writes, field by field. Reference ids stay in, so
+# the writer can say which of them the code applies.
+
+#: Upper bound on the stage text for code. Roughly 1.5k tokens.
+CODE_STAGE_CHARS = 6000
+
+
+def _names(values) -> set[str]:
+    return {str(v).strip().lower() for v in values or [] if str(v).strip()}
+
+
+def _stage_data(ctx: dict, stage: dict) -> list[dict]:
+    """The data entities the stage reads or produces."""
+    names = _names(stage.get("inputs")) | _names(stage.get("outputs"))
+    sid = str(stage.get("id") or "").lower()
+    out = []
+    for d in ctx.get("data_entities") or []:
+        produced = _names(d.get("produced_by") if isinstance(d.get("produced_by"), list)
+                          else str(d.get("produced_by") or "").split(","))
+        if str(d.get("name") or "").strip().lower() in names or sid in produced:
+            out.append(d)
+    return out
+
+
+def stage_for_code(ctx: dict, focus: Optional[str], *, limit: int = CODE_STAGE_CHARS) -> str:
+    """The rules of one stage, as plain text for an activity's code or a SQL step.
+
+    "" when ``focus`` names no stage of the process: a step that performs no
+    stage gets nothing, and its prompt is unchanged.
+    """
+    stages = _focus_stages(ctx or {}, focus)
+    if not stages:
+        return ""
+    stage = stages[0]
+    sid = str(stage.get("id") or "")
+    ids = {sid, sid.lower()}
+    stage_controls = {str(c) for c in stage.get("controls") or []}
+    controls = _related_to(ctx.get("controls") or [], ids, stage_controls)
+    reg_names = {str(c.get("regulation")).strip().lower() for c in controls if c.get("regulation")}
+    regulations = [r for r in ctx.get("regulations") or []
+                   if str(r.get("id") or "").lower() in reg_names
+                   or str(r.get("name") or "").strip().lower() in reg_names]
+
+    lines = [f"[{stage['_ref']}] {stage.get('name') or sid}"
+             + (f" — {stage['purpose']}" if stage.get("purpose") else "")]
+    if stage.get("inputs"):
+        lines.append(f"Reads: {', '.join(map(str, stage['inputs']))}")
+    if stage.get("outputs"):
+        lines.append(f"Produces: {', '.join(map(str, stage['outputs']))}")
+    decision = stage.get("decision") if isinstance(stage.get("decision"), dict) else {}
+    outcomes = [o for o in decision.get("outcomes") or [] if isinstance(o, dict) and o.get("label")]
+    if outcomes:
+        lines.append("Decision" + (f": {decision['question']}" if decision.get("question") else "")
+                     + "\n" + "\n".join(
+                         f"  - {o['label']}" + (f" when {o['condition']}" if o.get("condition") else "")
+                         + (f" (then stage {o['next_stage']})" if o.get("next_stage") else "")
+                         for o in outcomes))
+    for key, label in (("notes", "Notes"), ("sla", "Time limit"), ("execution", "Runs as")):
+        if stage.get(key):
+            lines.append(f"{label}: {stage[key]}")
+    parts = ["\n".join(lines)]
+    parts.append(_section("Controls the code must enforce", _simple(controls, "description", "regulation")))
+    parts.append(_section("Regulations behind them", _simple(regulations, "name", "requirement")))
+    parts.append(_section("Exceptions and how each is handled",
+                          _simple(_related_to(ctx.get("exceptions") or [], ids, set()),
+                                  "condition", "handling", "escalate_to")))
+    parts.append(_section("Risks", _simple(_related_to(ctx.get("risks") or [], ids, set()),
+                                           "description", "mitigation")))
+    parts.append(_section("Data it reads and produces (fields with types, units or allowed values)", [
+        f"- [{d['_ref']}] {d.get('name')}"
+        + (f" ({d['classification']})" if d.get("classification") else "")
+        + (f": {', '.join(map(str, d['fields']))}" if d.get("fields") else "")
+        for d in _stage_data(ctx, stage)]))
+    glossary = ctx.get("glossary") if isinstance(ctx.get("glossary"), dict) else {}
+    if glossary:
+        parts.append("Glossary: " + "; ".join(f"{k} = {v}" for k, v in list(glossary.items())[:20]))
+    parts = [p for p in parts if p]
+    if len("\n\n".join(parts)) > limit:
+        parts = _fit(parts, limit)
+    head = ctx.get("process") or {}
+    name = head.get("name") or (ctx["documents"][0].get("title") if ctx.get("documents") else "")
+    return (f"Process: {name}\n" if name else "") + "\n\n".join(parts)
+
+
+def refs_in(text: str) -> list[str]:
+    """The reference ids a rendered text names, in order, once each."""
+    import re
+
+    out: list[str] = []
+    for ref in re.findall(r"\[([a-z_]+:[^\]\s]+)\]", text or ""):
+        if ref not in out:
+            out.append(ref)
+    return out
+
+
 # ── Text for ranking build guidance ────────────────────────────────────────
 #
 # Guidance is ranked against what the build is about. The goal is one line;

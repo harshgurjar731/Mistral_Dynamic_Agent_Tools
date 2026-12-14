@@ -934,6 +934,14 @@ DEFS: list[SettingDef] = [
                "asked for.", type="bool",
                impact=("Build prerequisites",), used_in=("build_prereqs/layer.py",
                                                          "build_prereqs/analysis.py")),
+    SettingDef("DB_SCHEMA_MAX_AGE_MINUTES", "build_prereqs", "Database schema refresh",
+               "Before a build writes SQL for a database step, or designs test scenarios on a "
+               "database, the connection's saved table list is re-read when it is older than "
+               "this. 0 re-reads it on every build; a negative value never does (the snapshot "
+               "from the last connection test is used).",
+               type="float", minimum=-1, maximum=10080, unit="minutes",
+               impact=("Build prerequisites", "Workflow planning speed"),
+               used_in=("db_connections/store.py — ensure_fresh",)),
     SettingDef("PREREQ_UNATTENDED_POLICY", "build_prereqs", "When nobody can be asked",
                "A build started without a live page (the plain streaming endpoints, API "
                "clients) cannot ask. Proceed: build anyway — code that needs a missing "
@@ -1161,6 +1169,9 @@ def _route_defs() -> list[SettingDef]:
 #: shown under the control with the default, minimum and maximum. Every int and
 #: float setting must have an entry (tests/test_app_settings.py).
 EFFECTS: dict[str, tuple[str, str]] = {
+    "DB_SCHEMA_MAX_AGE_MINUTES": (
+        "Never re-read: SQL is written against the table list from the last connection test.",
+        "Re-read at most once a week — a table added or renamed since may be missed."),
     "MODEL_CATALOG_REFRESH_HOURS": (
         "0 turns automatic refresh off; the model list only updates when you press Refresh.",
         "The list is re-read only once a month; new or deprecated models are noticed late."),

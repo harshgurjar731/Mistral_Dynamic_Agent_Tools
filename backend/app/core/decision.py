@@ -445,8 +445,15 @@ class DecisionLayer(Layer):
         """
         return []
 
+    async def apostconditions(self, ctx: PipelineContext) -> list[str]:
+        """:meth:`postconditions` for checks that wait on I/O (a database, a
+        service). Override this instead of ``postconditions`` to check without
+        blocking the event loop; the default runs ``postconditions``."""
+        return self.postconditions(ctx)
+
     def _checks(self) -> bool:
-        return type(self).postconditions is not DecisionLayer.postconditions
+        return (type(self).postconditions is not DecisionLayer.postconditions
+                or type(self).apostconditions is not DecisionLayer.apostconditions)
 
     def model_for(self, ctx: PipelineContext) -> str:
         from app.config import settings
@@ -553,7 +560,7 @@ class DecisionLayer(Layer):
             # asked again — shown the problems — until they hold.
             if self._checks():
                 for attempt in range(self.max_repairs + 1):
-                    issues = self.postconditions(ctx)
+                    issues = await self.apostconditions(ctx)
                     check_id = "check" if attempt == 0 else f"check_{attempt + 1}"
                     if not issues:
                         emit_sublayer(ctx, self.name, check_id, "completed", label="Check the decision",

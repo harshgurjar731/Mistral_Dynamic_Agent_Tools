@@ -231,6 +231,13 @@ class _Checker:
             self.report(path, f"receives {source}, which is {_describe(got)}, but the activity "
                               f"expects {_describe(expected_schema)}.")
             return
+        if expected == "array" and kind == "array":
+            # A list of records: each item must carry the fields the activity
+            # requires of an item (order.lines[].line_id), however deep.
+            items_got, items_want = got.get("items"), expected_schema.get("items")
+            if isinstance(items_got, dict) and isinstance(items_want, dict):
+                self.schemas(items_got, items_want, f"{path}[]", f"{source}[]")
+            return
         if expected != "object" or kind != "object":
             return
         got_props = got.get("properties")

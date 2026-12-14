@@ -141,6 +141,12 @@ class SynthesisSpec:
     #: Shown to the generator and to the reference implementation, so both
     #: compute the same thing the industry's way.
     industry_knowledge: list[dict] = field(default_factory=list)
+    #: The rules of the business-process stage an activity performs — its
+    #: decision and the condition of each outcome, controls, regulations,
+    #: exceptions and the data it reads and produces — as text from the
+    #: business's process document. Shown to the generator, the reference
+    #: implementation and the test planner. "" for code outside a process.
+    process_stage: str = ""
 
     # ── Construction ────────────────────────────────────────────────────
 
@@ -181,6 +187,7 @@ class SynthesisSpec:
             feedback=_feedback(kw.get("feedback")),
             regression_inputs=_regressions(kw.get("regression_inputs")),
             industry_knowledge=_industry(kw.get("industry_knowledge")),
+            process_stage=str(kw.get("process_stage") or "").strip()[:PROCESS_STAGE_CHARS],
         )
 
     @classmethod
@@ -219,6 +226,7 @@ class SynthesisSpec:
                 **({"feedback": self.feedback} if self.feedback else {}),
                 **({"regression_inputs": self.regression_inputs} if self.regression_inputs else {}),
                 **({"industry_knowledge": self.industry_knowledge} if self.industry_knowledge else {}),
+                **({"process_stage": self.process_stage} if self.process_stage else {}),
             },
             sort_keys=True,
             default=str,
@@ -364,6 +372,9 @@ def _regressions(raw) -> list[dict]:
             out.append(item)
     return out[-20:]
 
+
+#: Upper bound on the process stage text (the backend sends at most 6000).
+PROCESS_STAGE_CHARS = 8000
 
 _INDUSTRY_KEYS = {"ref": 40, "title": 200, "category": 40, "force": 20, "body": 1200,
                   "jurisdiction": 24, "as_of": 20, "path": 200}

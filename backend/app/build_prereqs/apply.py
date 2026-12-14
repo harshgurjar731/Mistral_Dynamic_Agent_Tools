@@ -24,6 +24,7 @@ attached and the database tools added, whatever the facet decisions picked.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Optional
 
@@ -34,6 +35,9 @@ logger = logging.getLogger(__name__)
 #: ``ctx.metadata`` key: capability id → database connection name, for the
 #: steps that become database query activities.
 DATABASE_STEPS_KEY = "database_steps"
+#: ``ctx.metadata`` key: capability id → the tables the prerequisite answer
+#: says the step works with — listed first when its SQL is written.
+DATABASE_TABLES_KEY = "database_step_tables"
 
 
 def _applies(used_by: list[str], cap_id: Optional[str]) -> bool:
@@ -96,9 +100,22 @@ async def apply_to_workflow(ctx: Any) -> list[str]:
                 changes.append(f"{cap.name}: an activity calling {item.service or item.label}")
 
     steps = ctx.metadata.setdefault(DATABASE_STEPS_KEY, {})
+    step_tables = ctx.metadata.setdefault(DATABASE_TABLES_KEY, {})
+    refreshed: set[str] = set()
     for item in guidance.databases(ctx):
         name = item.connection_name or item.name
+        if item.status == "database" and name not in refreshed:
+            # Planning starts from the tables as they are now, not as they were
+            # at the last connection test (DB_SCHEMA_MAX_AGE_MINUTES).
+            refreshed.add(name)
+            from app.db_connections import store as db_store
+
+            fresh = await asyncio.to_thread(db_store.ensure_fresh, name)
+            if fresh.get("refreshed"):
+                changes.append(f"{name}: schema re-read")
         for cap_id in item.used_by:
+            if item.tables:
+                step_tables[cap_id] = list(dict.fromkeys([*step_tables.get(cap_id, []), *item.tables]))
             cap = by_id.get(cap_id)
             if cap is None:
                 continue

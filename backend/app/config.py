@@ -241,6 +241,9 @@ class Settings(BaseSettings):
     PREREQ_ASK_WHEN_SATISFIED: bool = False
     PREREQ_ASK_FOR_INFORMATION: bool = True
     PREREQ_ASK_INTEGRATIONS: bool = True
+    #: A database connection's schema snapshot older than this is re-read before
+    #: planning writes SQL against it (0 = every build; negative = never).
+    DB_SCHEMA_MAX_AGE_MINUTES: float = 60
     PREREQ_UNATTENDED_POLICY: str = "proceed"
     PREREQ_CODE_CHECK: bool = True
     PREREQ_BLOCK_RUN_ON_MISSING: bool = True

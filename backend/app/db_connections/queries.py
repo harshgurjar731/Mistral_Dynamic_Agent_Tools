@@ -298,6 +298,240 @@ def catalogue_entry(q: dict) -> dict:
             "database": q["connection_name"]}
 
 
+def parameters_from(q: dict, arguments: dict) -> dict:
+    """The statement's parameter values, read from the step's ``arguments``."""
+    mapping = q.get("param_map") or {}
+    return {p: _dig(arguments or {}, mapping.get(p, p)) for p in engines.bound_parameters(q["sql"])}
+
+
+def shape(q: dict, result: dict, params: Optional[dict] = None) -> tuple[Optional[dict], Optional[str]]:
+    """``(data, None)`` — the envelope's ``data`` for an engine ``result`` — or
+    ``(None, message)`` when a single-row query found no row."""
+    path = q.get("output_path") or ""
+    if result.get("kind") == "write" and not result.get("columns"):
+        data: dict[str, Any] = {"rows_affected": result.get("rows_affected", 0)}
+        if result.get("dry_run"):
+            data["dry_run"] = True
+        return (_place(path, data) if path else data), None
+    rows = result.get("rows") or []
+    if path:
+        if q.get("returns") == "one":
+            if not rows:
+                return None, (f"No row matched in {q.get('connection_name')} "
+                              f"for {json.dumps(params or {}, default=str)[:300]}.")
+            return _place(path, rows[0]), None
+        return _place(path, rows), None
+    if q.get("returns") == "one":
+        return {"found": bool(rows), **(rows[0] if rows else {})}, None
+    return {"rows": rows, "row_count": result.get("row_count", len(rows)),
+            "truncated": bool(result.get("truncated"))}, None
+
+
+def _contract_schema(q: dict) -> Optional[dict]:
+    """The output schema to hold the query to — only a workflow's data contract
+    (a query placed at ``output_path``); a hand-made query's generic envelope is not checked."""
+    schema = q.get("output_schema")
+    path = str(q.get("output_path") or "")
+    if not path or not isinstance(schema, dict) or not isinstance(schema.get("properties"), dict):
+        return None
+    # A contract record holds the path's first part; the generic envelope
+    # (rows / row_count, found) saved for a query without a contract does not.
+    return schema if path.split(".", 1)[0] in schema["properties"] else None
+
+
+def output_problems(q: dict, data: Any, limit: int = 6) -> list[str]:
+    """Where ``data`` (shaped by :func:`shape`) breaks the query's output contract.
+
+    Optional fields the database left NULL are dropped and values are coerced
+    the way an activity's arguments are before the check, so only a real
+    mismatch — a missing or renamed field, a record where a list belongs — is
+    reported."""
+    schema = _contract_schema(q)
+    if schema is None or data is None:
+        return []
+    try:
+        import jsonschema
+
+        from app.services.workflow_engine.conform import conform, drop_optional_nulls_deep
+    except ImportError:  # pragma: no cover
+        return []
+    value = conform(drop_optional_nulls_deep(data, schema), schema)
+    problems = []
+    for error in sorted(jsonschema.Draft7Validator(schema).iter_errors(value),
+                        key=lambda e: list(e.absolute_path)):
+        where = "/".join(str(p) for p in error.absolute_path) or "output"
+        got = ""
+        if error.validator == "required" and isinstance(error.instance, dict):
+            got = f" (the row has: {', '.join(sorted(error.instance)[:20])})"
+        problems.append(f"{where}: {error.message[:200]}{got}")
+        if len(problems) >= limit:
+            break
+    return problems
+
+
+def _schema_at(schema: Any, path: str) -> Any:
+    for part in [p for p in str(path or "").split(".") if p]:
+        if not isinstance(schema, dict):
+            return None
+        schema = (schema.get("properties") or {}).get(part)
+    return schema
+
+
+def required_fields(schema: Any, prefix: str = "", depth: int = 0) -> list[str]:
+    """Every required field of ``schema`` as a dot path (``[]`` marks a list's items)."""
+    if not isinstance(schema, dict) or depth > 6:
+        return []
+    out: list[str] = []
+    if schema.get("type") == "array" or isinstance(schema.get("items"), dict):
+        return required_fields(schema.get("items"), f"{prefix}[]", depth + 1)
+    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    for name in schema.get("required") or []:
+        path = f"{prefix}.{name}" if prefix else name
+        out.append(path)
+        out += required_fields(props.get(name), path, depth + 1)
+    return out
+
+
+def column_problems(q: dict, columns: list[str]) -> list[str]:
+    """The record fields a read must select, missing from the ``columns`` it selects.
+    Checked even when the trial returned no row (column names are always known)."""
+    schema = _contract_schema(q)
+    if schema is None or not columns:
+        return []
+    target = _schema_at(schema, q.get("output_path") or "")
+    if q.get("returns") != "one" and isinstance(target, dict):
+        target = target.get("items") if isinstance(target.get("items"), dict) else target
+    if not isinstance(target, dict) or not isinstance(target.get("properties"), dict):
+        return []
+    have = {str(c) for c in columns}
+    missing = [f for f in target.get("required") or [] if f not in have]
+    if not missing:
+        return []
+    return [f"the statement selects {', '.join(sorted(have)[:20])}, but the record at "
+            f"'{q.get('output_path')}' requires {', '.join(missing)} — alias the columns to those "
+            "exact names (or compute them in SQL)"]
+
+
+# ── Real values from the database (build-time checks and test scenarios) ──
+
+_TABLE_REF = re.compile(
+    r'\b(?:from|join)\s+((?:"?[A-Za-z_][\w$]*"?\.)?"?[A-Za-z_][\w$]*"?)(?:\s+(?:as\s+)?("?[A-Za-z_]\w*"?))?',
+    re.I)
+_NOT_ALIAS = {"on", "where", "join", "left", "right", "inner", "outer", "full", "cross", "group",
+              "order", "limit", "using", "natural", "union", "having", "lateral", "select", "with",
+              "offset", "fetch", "window", "set", "values", "returning", "top"}
+
+
+def _unquote(name: str) -> str:
+    return str(name or "").replace('"', "").replace("`", "").replace("[", "").replace("]", "")
+
+
+def referenced_tables(sql: str) -> dict[str, str]:
+    """``{alias or table: table}`` (lower case, schema prefix dropped) for the
+    tables a statement reads (FROM / JOIN) — a best-effort reading."""
+    out: dict[str, str] = {}
+    body = engines._without_literals(engines._strip_comments(sql))
+    for m in _TABLE_REF.finditer(body):
+        table = _unquote(m.group(1)).split(".")[-1].lower()
+        alias = _unquote(m.group(2) or "").lower()
+        out[table] = table
+        if alias and alias not in _NOT_ALIAS:
+            out[alias] = table
+    for m in re.finditer(r"\b(?:update|into)\s+((?:\"?\w+\"?\.)?\"?\w+\"?)", body, re.I):
+        table = _unquote(m.group(1)).split(".")[-1].lower()
+        out.setdefault(table, table)
+    return out
+
+
+def param_columns(sql: str, tables: dict[str, list[str]]) -> dict[str, tuple[str, str]]:
+    """``{parameter: (table, column)}`` for parameters compared with a column
+    (``col = :p``, ``t.col = :p``, ``:p = col``, ``col IN (:p)``, ``col LIKE :p``).
+    ``tables`` is the schema: ``{table (lower): [column, …]}``."""
+    refs = referenced_tables(sql)
+    body = engines._without_literals(engines._strip_comments(sql))
+    out: dict[str, tuple[str, str]] = {}
+    for p in engines.bound_parameters(sql):
+        found = None
+        for pattern in (
+                rf'(?:("?\w+"?)\.)?("?\w+"?)\s*(?:=|<>|!=|>=|<=|>|<|\bin\s*\(|\blike\b|\bilike\b)\s*:{p}\b',
+                rf':{p}\s*=\s*(?:("?\w+"?)\.)?("?\w+"?)'):
+            m = re.search(pattern, body, re.I)
+            if m:
+                found = (_unquote(m.group(1) or "").lower(), _unquote(m.group(2)))
+                break
+        if not found:
+            continue
+        qualifier, col = found
+        candidates = [refs[qualifier]] if qualifier and qualifier in refs else list(dict.fromkeys(refs.values()))
+        for table in candidates:
+            cols = {c.lower(): c for c in tables.get(table) or []}
+            if col.lower() in cols:
+                out[p] = (table, cols[col.lower()])
+                break
+    return out
+
+
+def sample_inputs(q: dict, url: str, *, schema_name: str = "", tables: Optional[dict] = None,
+                  want: int = 3, probe: int = 10) -> list[dict]:
+    """Parameter values that exist in the database, with what the query returns for them.
+
+    Each parameter compared with a column gets that column's real values; the
+    statement is then tried (rolled back) with up to ``probe`` combinations and
+    the first ``want`` that return a row are kept: ``[{"params", "data", "rows"}]``.
+    Empty when a parameter cannot be traced to a column or nothing matches."""
+    from app.db_connections import store
+
+    params = engines.bound_parameters(q["sql"])
+    if not params:
+        try:
+            result = engines.trial(url, q["sql"], {}, max_rows=3)
+        except EngineError:
+            return []
+        if not result.get("rows"):
+            return []
+        data, _ = shape(q, {**result, "kind": "read"}, {})
+        return [{"params": {}, "data": data, "rows": result["rows"]}]
+    tables = tables if tables is not None else store.table_columns(q["connection_name"])
+    mapped = param_columns(q["sql"], tables)
+    if any(p not in mapped for p in params):
+        return []
+    by_table: dict[str, list[str]] = {}
+    for p in params:
+        table, col = mapped[p]
+        if col not in by_table.setdefault(table, []):
+            by_table[table].append(col)
+    values: dict[str, list[dict]] = {}
+    for table, cols in by_table.items():
+        try:
+            values[table] = engines.distinct_values(url, table, cols, schema=schema_name, limit=probe)
+        except EngineError as e:
+            logger.info("Sample values of %s unavailable: %s", table, e)
+            return []
+        if not values[table]:
+            return []
+    found = []
+    for i in range(probe):
+        combo = {}
+        for p in params:
+            table, col = mapped[p]
+            rows = values[table]
+            combo[p] = rows[min(i, len(rows) - 1)].get(col)
+        if found and any(f["params"] == combo for f in found):
+            continue
+        try:
+            result = engines.trial(url, q["sql"], combo, max_rows=3)
+        except EngineError:
+            continue
+        if result.get("rows"):
+            data, _ = shape(q, {**result, "kind": "read"}, combo)
+            found.append({"params": combo, "data": data, "rows": result["rows"]})
+            if len(found) >= want:
+                break
+        if all(len(values[t]) <= i + 1 for t in values):
+            break
+    return found
+
+
 def execute(name: str, arguments: dict) -> str:
     """Run a saved query; the standard activity envelope, as JSON."""
     from app.db_connections import store
@@ -308,7 +542,7 @@ def execute(name: str, arguments: dict) -> str:
         return json.dumps({"status": "error", "error_type": "not_found",
                            "message": f"Query activity '{name}' does not exist on this platform."})
     mapping = q["param_map"] or {}
-    params = {p: _dig(arguments or {}, mapping.get(p, p)) for p in engines.bound_parameters(q["sql"])}
+    params = parameters_from(q, arguments)
     if mapping:
         missing = [f"{p} (from {mapping.get(p, p)})" for p, v in params.items() if v is None]
     else:
@@ -330,28 +564,20 @@ def execute(name: str, arguments: dict) -> str:
                              max_rows=q["max_rows"], dry_run=dry_run.active())
     except EngineError as e:
         return json.dumps({"status": "error", "error_type": "database_error", "message": str(e)})
-    path = q["output_path"]
-    if result["kind"] == "write":
-        data: dict[str, Any] = {"rows_affected": result.get("rows_affected", 0)}
-        if result.get("dry_run"):
-            data["dry_run"] = True
-        if path:
-            data = _place(path, data)
-    elif path:
-        rows = result.get("rows") or []
-        if q["returns"] == "one":
-            if not rows:
-                return json.dumps({"status": "error", "error_type": "not_found",
-                                   "message": f"No row matched in {q['connection_name']} "
-                                              f"for {json.dumps(params, default=str)[:300]}."})
-            data = _place(path, rows[0])
-        else:
-            data = _place(path, rows)
-    elif q["returns"] == "one":
-        rows = result.get("rows") or []
-        data = {"found": bool(rows), **(rows[0] if rows else {})}
-    else:
-        data = {"rows": result.get("rows") or [], "row_count": result.get("row_count", 0),
-                "truncated": bool(result.get("truncated"))}
+    data, not_found = shape(q, result, params)
+    if not_found:
+        return json.dumps({"status": "error", "error_type": "not_found", "message": not_found})
+    # The query's output is the workflow's data contract: a row that does not fit
+    # it fails here, naming the query and the fields — not later, in the step
+    # that reads it, as an argument error that points at the wrong place.
+    if result.get("kind") == "read":
+        problems = output_problems(q, data)
+        if problems:
+            return json.dumps({
+                "status": "error", "error_type": "output_contract_error",
+                "message": (f"Query activity '{q['name']}' returned data that does not match its "
+                            f"output record: " + "; ".join(problems)
+                            + ". Fix its SQL on the Databases page so the selected columns carry the "
+                              "record's field names.")})
     return json.dumps({"status": "success", "data": data, "source": f"database:{q['connection_name']}"},
                       default=str)

@@ -12,11 +12,25 @@ inventory with the data contract's input and output, so data flow wires it.
 
 Per step, one decision on the ``database_query`` route writes the statement:
 parameters as ``:names`` mapped to fields of the step's input records, the
-result placed where the contract's output record expects it. A read is then
-run once with empty parameters — the database itself checks every table and
-column — and a failure goes back to the model once with the error. A step
-that still has no sound statement is handed to an agent with the database
-tools (nothing is left unbound), and the plan records a warning.
+result placed where the contract's output record expects it. The schema shown
+is re-read first when its snapshot is stale (``DB_SCHEMA_MAX_AGE_MINUTES``),
+with the tables the prerequisite answer named for the step listed first.
+
+Then the database checks the statement, every time in a transaction that is
+rolled back:
+
+* a read runs with empty parameters — every table and column is resolved, and
+  the selected column names must carry the output record's required fields;
+* a read runs again with real key values from the database
+  (``queries.sample_inputs``) and the row it returns, shaped as the step will
+  return it, must validate against the output record — nested lists included;
+* a write runs (MySQL/MariaDB: is planned with EXPLAIN) with empty parameters;
+  an error that faults the statement (unknown column, bad syntax) is a
+  problem, a constraint the placeholder values break is not.
+
+A problem goes back to the model with the error, up to twice. A step that
+still has no sound statement is handed to an agent with the database tools
+(nothing is left unbound), and the plan records a warning.
 """
 
 from __future__ import annotations
@@ -24,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 
 from app.core.context import PipelineContext
 from app.core.layer import NextFn
@@ -44,21 +59,38 @@ Rules:
 - Every value that comes from the step's input is a named parameter (:policy_id),
   never written into the SQL. Map each parameter to where its value is in the
   step's INPUT, as a dot path from a top-level input field ("claim_request.policy_id").
-- Alias the selected columns to the field names the OUTPUT expects. "output_path"
-  is where the result goes: for "returns": "many" the path of the list of records
-  (e.g. "policy_claims.claims", or "policy_claims" when that record is itself a
-  list); for "returns": "one" the path of the single record (its fields are the
-  selected columns). A write puts {{"rows_affected"}} at output_path.
+- Alias the selected columns to the field names the OUTPUT expects — EXACTLY those
+  names, never the table's own column names when they differ (SELECT o.order_no AS
+  order_number when the record calls it order_number). Every field in REQUIRED
+  OUTPUT FIELDS must be selected under its name; a value that is not stored (today's
+  date, a constant) is computed in SQL (CURRENT_DATE AS as_of_date).
+- A nested list in the record (e.g. order.lines[]) is built with the dialect's JSON
+  aggregation (PostgreSQL json_agg(json_build_object('line_id', l.line_no, ...)),
+  MySQL JSON_ARRAYAGG(JSON_OBJECT(...)), SQL Server FOR JSON PATH, SQLite
+  json_group_array(json_object(...))) with keys that are exactly the item's field
+  names, every required item field included.
+- "output_path" is where the result goes: for "returns": "many" the path of the list
+  of records (e.g. "policy_claims.claims", or "policy_claims" when that record is
+  itself a list); for "returns": "one" the path of the single record (its fields are
+  the selected columns). A write puts {{"rows_affected"}} at output_path.
 - Bound result sizes: add ORDER BY and a row limit appropriate to the dialect
   when a read can return many rows.
 - If the step cannot be done by one statement on this schema (the data is not
   there, it needs judgement, or several unrelated queries), say so in "cannot".
+- PROCESS STAGE, when given, is the business process step this statement performs.
+  Apply the rules of it that decide WHICH rows qualify or WHAT a write sets —
+  statuses, thresholds, eligibility, date windows, allowed values — in the WHERE
+  clause, the joins or the SET values, using the stage's own values. A rule that
+  needs a column SCHEMA does not have is left out, never guessed. A decision a
+  later step makes from the data is not made here; an outcome is computed (CASE
+  WHEN … AS <field>) only when OUTPUT has a field for it.
 
 Return ONLY JSON:
 {{"sql": "<the statement>", "mode": "read" | "write", "returns": "one" | "many",
   "param_map": {{"<parameter>": "<dot path into INPUT>"}},
   "output_path": "<dot path into OUTPUT>",
   "description": "<one sentence: what it returns>",
+  "process_refs": ["<[stage:…]/[control:…]/[exception:…] refs from PROCESS STAGE the statement applies>"],
   "cannot": "<why not, or null>"}}"""
 
 _USER = """\
@@ -75,7 +107,54 @@ INPUT (the step's arguments — JSON Schema):
 
 OUTPUT (what the step must return as data — JSON Schema):
 {output_schema}
-{feedback}"""
+
+REQUIRED OUTPUT FIELDS (dot paths into OUTPUT; [] = each item of a list):
+{required}
+{process}{feedback}"""
+
+#: Writes tried per step before it is handed to an agent.
+ATTEMPTS = 3
+
+
+def _check_statement(draft: dict, kind: str, url: str, schema_name: str,
+                     tables: dict) -> tuple[list[str], bool]:
+    """Let the database check a drafted statement (always rolled back).
+    Returns ``(problems, tested)``; blocking — run it in a thread."""
+    from app.db_connections import engines, queries
+
+    sql = draft["sql"]
+    empty = {p: None for p in engines.bound_parameters(sql)}
+    if kind != "read":
+        try:
+            engines.trial(url, sql, empty)
+            return [], True
+        except engines.EngineError as e:
+            if engines.schema_error(str(e)):
+                return [str(e)], False
+            # A NOT NULL / foreign-key / check constraint the empty placeholder
+            # values break: the statement itself resolved, which is what is checked.
+            logger.info("Write trial inconclusive (placeholder values): %s", e)
+            return [], False
+    try:
+        result = engines.trial(url, sql, empty, max_rows=1)
+    except engines.EngineError as e:
+        return [str(e)], False
+    problems = queries.column_problems(draft, result.get("columns") or [])
+    if problems:
+        return problems, True
+    # Then with key values that exist: the real row, shaped as the step returns
+    # it, must be the output record — nested lists and computed fields included.
+    try:
+        samples = queries.sample_inputs(draft, url, schema_name=schema_name, tables=tables, want=1)
+    except Exception as e:  # noqa: BLE001 — the column check above still holds
+        logger.info("Sample row for %s unavailable: %s", draft.get("connection_name"), e)
+        samples = []
+    if samples:
+        problems = queries.output_problems(draft, samples[0]["data"])
+        if problems:
+            return [f"with {json.dumps(samples[0]['params'], default=str)[:200]} the row it returns "
+                    f"does not match the output record — " + "; ".join(problems)], True
+    return [], True
 
 
 def _dialect(engine_key: str) -> str:
@@ -106,6 +185,12 @@ class DatabaseQueryLayer(WorkflowStepLayer):
         ctx.emit("status", f"Writing {len(steps)} database step(s) against the real schema…")
         for cid in steps:
             emit_sublayer(ctx, self.name, f"query:{cid}", "pending", label=f"Query for {by_id[cid].name}")
+        # Write against the tables as they are now: a stale snapshot is re-read
+        # once per connection (a no-op when planning just re-read it).
+        from app.db_connections import store as db_store
+
+        for connection in sorted(set(steps.values())):
+            await asyncio.to_thread(db_store.ensure_fresh, connection)
 
         results = await asyncio.gather(*(self._one(ctx, by_id[cid], name) for cid, name in steps.items()),
                                        return_exceptions=True)
@@ -127,6 +212,12 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                 if q["name"] not in {a.get("name") for a in catalogue}:
                     catalogue.append(queries.catalogue_entry(q))
                 cap.mode_rationale = f"A database query on {connection}: {q['description']}"
+                if result.get("process_refs"):
+                    from app.process import pipeline as process_knowledge
+
+                    process_knowledge.record(ctx, self.name, [
+                        {"ref": r, "how": f"applied in the SQL of {q['name']}", "target": cid}
+                        for r in result["process_refs"]])
                 emit_sublayer(ctx, self.name, f"query:{cid}", "completed",
                               label=f"Query for {cap.name}", summary=f"{q['name']} ({q['mode']})")
                 report.append({"capability": cid, "name": q["name"], "connection": connection,
@@ -156,20 +247,36 @@ class DatabaseQueryLayer(WorkflowStepLayer):
         return await next(ctx)
 
     async def _one(self, ctx: PipelineContext, cap, connection: str) -> dict:
+        from app.build_prereqs.apply import DATABASE_TABLES_KEY
         from app.core.decision import decide, parse_json
         from app.db_connections import engines, queries, store
         from app.layers.workflow.data_contract_layer import input_schema_for, output_schema_for
 
         spec = ctx.workflow_spec
-        info = await asyncio.to_thread(store.describe, connection)
+        # The tables the prerequisite answer named for this step, then tables the
+        # step's own words name — listed first, so a large schema cut to fit the
+        # prompt never cuts the one the step needs.
+        hinted = list((ctx.metadata.get(DATABASE_TABLES_KEY) or {}).get(cap.id) or [])
+        all_tables = await asyncio.to_thread(store.table_columns, connection)
+        words = set(re.findall(r"[a-z0-9]+", f"{cap.name} {cap.purpose}".lower()))
+        named = [t for t in all_tables
+                 if t in words or t.rstrip("s") in words or set(t.split("_")) <= words]
+        info = await asyncio.to_thread(store.describe, connection, tables=[*hinted, *named], limit=12000)
         if not info.get("schema"):
             return {"error": f"{connection} has no schema snapshot — test the connection first"}
         input_schema = input_schema_for(spec, cap.id)
         output_schema = output_schema_for(spec, cap.id)
+        required = queries.required_fields(output_schema) if output_schema else []
         url = await asyncio.to_thread(store.url_for, connection,
                                       consumer=f"planning:{spec.workflow_name or 'workflow'}")
+        # The rules of the process stage this step performs; "" without one.
+        from app.process import pipeline as process_knowledge
+
+        stage_text = process_knowledge.code_text(ctx, cap.process_stage)
+        process = (f"\nPROCESS STAGE THIS STEP PERFORMS (from the business's process document):\n"
+                   f"{stage_text}\n" if stage_text else "")
         feedback, last_error = "", ""
-        for attempt in range(2):
+        for attempt in range(ATTEMPTS):
             raw = await decide(
                 ctx.client, route="database_query", phase="database query",
                 system=_SYSTEM.format(dialect=_dialect(info.get("engine_key", ""))),
@@ -182,7 +289,8 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                                             indent=1)[:4000],
                     output_schema=json.dumps(output_schema or {"note": "no contract — return rows"},
                                              indent=1)[:4000],
-                    feedback=feedback))
+                    required="\n".join(f"- {r}" for r in required[:80]) or "(none)",
+                    process=process, feedback=feedback))
             data = parse_json(raw, None)
             if not isinstance(data, dict):
                 last_error = "the answer was not JSON"
@@ -200,14 +308,12 @@ class DatabaseQueryLayer(WorkflowStepLayer):
             param_map = data.get("param_map") if isinstance(data.get("param_map"), dict) else {}
             problems = (queries.check_param_map(sql, param_map, input_schema) if input_schema else [])
             tested = False
-            if not problems and kind == "read" and url:
-                try:
-                    await asyncio.to_thread(engines.run, url, sql,
-                                            {p: None for p in engines.bound_parameters(sql)},
-                                            allow_write=False, max_rows=1)
-                    tested = True
-                except engines.EngineError as e:
-                    problems.append(str(e))
+            if not problems and url:
+                draft = {"sql": sql, "connection_name": connection, "returns": str(data.get("returns") or "many"),
+                         "output_path": str(data.get("output_path") or "") if output_schema else "",
+                         "output_schema": output_schema, "param_map": param_map}
+                problems, tested = await asyncio.to_thread(
+                    _check_statement, draft, kind, url, info.get("schema_name") or "", all_tables)
             if problems:
                 last_error = "; ".join(problems)
                 feedback = (f"\nYOUR LAST STATEMENT FAILED:\n{sql}\nPROBLEM: {last_error}\n"
@@ -227,5 +333,6 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                 last_error = str(e)
                 feedback = f"\nYOUR LAST STATEMENT COULD NOT BE SAVED: {last_error}. Fix it."
                 continue
-            return {"query": q, "tested": tested}
+            return {"query": q, "tested": tested,
+                    "process_refs": process_knowledge.applied_refs(stage_text, data.get("process_refs"))}
         return {"error": last_error or "no statement was written"}

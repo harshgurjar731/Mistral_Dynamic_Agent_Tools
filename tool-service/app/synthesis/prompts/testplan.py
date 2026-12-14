@@ -43,4 +43,9 @@ def user(spec: SynthesisSpec) -> str:
         + (("Industry rules, thresholds and formats the function follows (make case 3 sit near "
             "one of these thresholds):\n" + "\n".join(common.industry_lines(spec)) + "\n")
            if spec.industry_knowledge else "")
+        # One case per decision outcome and exception of the stage, so each
+        # rule the code takes from the process is exercised.
+        + (("Process stage the function performs (cover each decision outcome and listed "
+            "exception across the cases):\n" + spec.process_stage + "\n")
+           if spec.process_stage else "")
     )
