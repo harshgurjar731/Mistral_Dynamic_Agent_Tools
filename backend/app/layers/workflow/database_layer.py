@@ -173,21 +173,9 @@ def tables_first(ctx: PipelineContext, cap, all_tables: dict) -> list[str]:
 def field_sources(ctx: PipelineContext, cap_id: str) -> str:
     """Where each field of the step's records comes from, as agreed when the
     contract was matched to the tables (``DatabaseContractLayer``); "" without."""
-    from app.layers.workflow.data_contract_layer import contract_of
-    from app.layers.workflow.database_contract_layer import SOURCES_KEY
+    from app.layers.workflow.database_contract_layer import SQL_INTRO, sources_block
 
-    agreed = ctx.metadata.get(SOURCES_KEY) or {}
-    b = ((contract_of(ctx.workflow_spec) or {}).get("bindings") or {}).get(cap_id) or {}
-    lines = []
-    for rec in [b.get("produces"), *(b.get("consumes") or [])]:
-        for path, src in (agreed.get(rec) or {}).items() if rec else []:
-            joint = "" if path.startswith("[]") else "."
-            lines.append(f"- {rec}{joint}{path} ← {src}")
-    if not lines:
-        return ""
-    return ("\nFIELD SOURCES (agreed when the records were matched to these tables — select each "
-            "field from its column, compute the computed ones, alias each to its field name):\n"
-            + "\n".join(lines[:120]) + "\n")
+    return sources_block(ctx, cap_id, intro=SQL_INTRO)
 
 
 def _dialect(engine_key: str) -> str:

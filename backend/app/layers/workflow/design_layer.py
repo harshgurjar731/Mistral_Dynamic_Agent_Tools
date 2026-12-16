@@ -33,6 +33,16 @@ logger = logging.getLogger(__name__)
 _VALID_TIERS = {"foundation", "domain", "use_case"}
 
 
+def _database_sources(ctx: PipelineContext, cap_id: str) -> str:
+    """For an agent step that reads the user's database: where each field of its
+    records comes from, as agreed with the real tables; "" for any other agent."""
+    from app.layers.workflow.database_contract_layer import AGENT_INTRO, database_steps, sources_block
+
+    if database_steps(ctx).get(cap_id, ("", ""))[1] != "agent":
+        return ""
+    return sources_block(ctx, cap_id, intro=AGENT_INTRO)
+
+
 def _kept(selected, valid: list[str]) -> list[str]:
     if not isinstance(selected, (list, tuple)):
         return []
@@ -156,7 +166,7 @@ class AgentDesignLayer(WorkflowStepLayer):
                         library_descriptions=inv.get("library_descriptions", ""),
                         library_ids=json.dumps(inv.get("library_ids", [])),
                     ) + process_block + guidance_text + industry_text + prerequisites.block(ctx, cap.id)
-                    + design_block(spec, cap) + selectable_models_block(),
+                    + design_block(spec, cap) + _database_sources(ctx, cap.id) + selectable_models_block(),
                     phase=f"agent design ({cap.id})",
                     timeout_ms=LONG_TIMEOUT_MS,
                     temperature=0.2,

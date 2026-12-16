@@ -10,7 +10,9 @@ decimal. The SQL writer then cannot satisfy the record, the step is handed to
 an agent, or an activity downstream is written for fields that never arrive.
 
 This layer runs right after the prerequisites, before anything is reused or
-built, and only when there are database steps. Per record a database step
+built, and only when there are database steps — query steps (one SQL
+statement) or agent steps that read a connected database with the database
+tools. Per record a database step
 produces or reads, the model is shown the step, the tables (the step's own
 first), the record and the steps that read it, and returns the record revised:
 
@@ -20,8 +22,9 @@ first), the record and the steps that read it, and returns the record revised:
 * every field says where it comes from (``sources``), and every field that
   disappeared is accounted for (``renamed`` / ``dropped``).
 
-Checked before it is accepted: every required field of a produced record has a
-source; every source names a real table and column of the step's connection;
+Checked before it is accepted: every required field of a record a query step
+produces has a source (an agent may also produce fields of its own judgement,
+so its records need sources only for the fields that are table data); every source names a real table and column of the step's connection;
 types fit; the contract stays sound (``check_contract``). When the checks still
 fail after the repairs, the original contract is kept and a warning is added —
 never a half-aligned contract. The sources are kept for the SQL writer
@@ -55,9 +58,10 @@ SYSTEM_PROMPT = """\
 You align a workflow's data contract with the user's real database, before any
 code or SQL is written.
 
-Some steps run ONE SQL statement on the user's database (DATABASE STEPS). The
-record such a step PRODUCES is filled from table columns; the records it READS
-are bound to the statement's parameters. The records were designed from the
+Some steps work on the user's database (DATABASE STEPS). A QUERY step runs ONE
+SQL statement: the record it PRODUCES is filled from table columns and the
+records it READS are bound to the statement's parameters. An AGENT step reads
+the database with tools (describe and query) and may add its own judgement. The records were designed from the
 goal before the database was known, so a field may not exist in the tables, may
 be named differently, or may have the wrong type.
 
@@ -81,15 +85,19 @@ For every record under RECORDS TO ALIGN, return its revised JSON Schema:
   top-level shape (object, or list of objects).
 - A record a step only READS: align the fields it looks up with the key columns
   (name and type); leave its other fields alone.
+- A record an AGENT step PRODUCES: its fields that are table data take the
+  columns' names and types, with "<table>.<column>" sources; its fields that are
+  the agent's own judgement, assessment or summary stay as they are, with the
+  source "agent: <what it decides>". Never drop a field an agent can produce.
 
 Field paths use dots, and [] for a list's items: "order_data.lines[].line_no".
-Every REQUIRED field of a record a database step PRODUCES needs a source, and
+Every REQUIRED field of a record a QUERY step PRODUCES needs a source, and
 every "<table>.<column>" source must be a real table and column of that step's
 connection.
 
 Return ONLY JSON:
 {"records": {"<record>": <its JSON Schema>},
- "sources": {"<record>.<field path>": "<table>.<column>" | "computed: <how>" | "input: <record.field>"},
+ "sources": {"<record>.<field path>": "<table>.<column>" | "computed: <how>" | "input: <record.field>" | "agent: <what it decides>"},
  "renamed": {"<record>.<old field path>": "<new field path>"},
  "dropped": [{"field": "<record>.<old field path>", "why": "<reason>"}],
  "reasoning": "<what changed and why>"}"""
@@ -202,29 +210,70 @@ def type_problem(json_type: Optional[str], column_type: str) -> Optional[str]:
     return None
 
 
+# ── What later steps are told ──────────────────────────────────────────────
+
+SQL_INTRO = ("FIELD SOURCES (agreed when the records were matched to these tables \u2014 select each "
+             "field from its column, compute the computed ones, alias each to its field name):")
+AGENT_INTRO = ("FIELD SOURCES (agreed when the records were matched to the database tables \u2014 the "
+               "agent reads each field from its column with the database tools, computes the computed "
+               "ones, and decides the fields marked agent; write this into agent_instructions):")
+
+
+def sources_block(ctx: PipelineContext, cap_id: str, *, intro: str = SQL_INTRO) -> str:
+    """Where each field of the step's records comes from, as agreed by this
+    layer (``SOURCES_KEY``); "" when nothing was agreed for them."""
+    from app.layers.workflow.data_contract_layer import contract_of
+
+    agreed = ctx.metadata.get(SOURCES_KEY) or {}
+    b = ((contract_of(ctx.workflow_spec) or {}).get("bindings") or {}).get(cap_id) or {}
+    lines = []
+    for rec in [b.get("produces"), *(b.get("consumes") or [])]:
+        for path, src in (agreed.get(rec) or {}).items() if rec else []:
+            joint = "" if path.startswith("[]") else "."
+            lines.append(f"- {rec}{joint}{path} \u2190 {src}")
+    if not lines:
+        return ""
+    return "\n" + intro + "\n" + "\n".join(lines[:120]) + "\n"
+
+
 # ── The layer ──────────────────────────────────────────────────────────────
 
 
+def database_steps(ctx: PipelineContext) -> dict[str, tuple[str, str]]:
+    """``{capability id: (connection, "query" | "agent")}`` — the steps on the user's
+    database: query steps, then agent steps that read a connected database."""
+    from app.build_prereqs.apply import AGENT_DATABASE_STEPS_KEY, DATABASE_STEPS_KEY
+
+    by_id = {c.id: c for c in ctx.workflow_spec.capabilities}
+    out = {cid: (conn, "query") for cid, conn in (ctx.metadata.get(DATABASE_STEPS_KEY) or {}).items()
+           if cid in by_id}
+    for cid, conn in (ctx.metadata.get(AGENT_DATABASE_STEPS_KEY) or {}).items():
+        if cid in by_id and cid not in out and by_id[cid].kind == "agent":
+            out[cid] = (conn, "agent")
+    return out
+
+
 def targets(ctx: PipelineContext) -> dict[str, dict]:
-    """``{record: {"produced_by": cap id or None, "read_by": [cap ids], "connections": [..]}}``
-    for every record a database step produces or reads."""
-    from app.build_prereqs.apply import DATABASE_STEPS_KEY
+    """``{record: {"produced_by": cap id or None, "producer_kind": "query" | "agent" | None,
+    "read_by": [cap ids], "connections": [..]}}`` for every record a database step
+    produces or reads."""
     from app.layers.workflow.data_contract_layer import contract_of
 
     contract = contract_of(ctx.workflow_spec)
-    steps = ctx.metadata.get(DATABASE_STEPS_KEY) or {}
+    steps = database_steps(ctx)
     if not contract or not steps:
         return {}
     records, bindings = contract["records"], contract.get("bindings") or {}
     out: dict[str, dict] = {}
-    for cid, conn in steps.items():
+    for cid, (conn, kind) in steps.items():
         b = bindings.get(cid) or {}
         for rec in [b.get("produces"), *(b.get("consumes") or [])]:
             if not rec or rec not in records:
                 continue
-            entry = out.setdefault(rec, {"produced_by": None, "read_by": [], "connections": []})
+            entry = out.setdefault(rec, {"produced_by": None, "producer_kind": None, "read_by": [],
+                                         "connections": []})
             if rec == b.get("produces"):
-                entry["produced_by"] = cid
+                entry["produced_by"], entry["producer_kind"] = cid, kind
             else:
                 entry["read_by"].append(cid)
             if conn not in entry["connections"]:
@@ -293,16 +342,14 @@ class DatabaseContractLayer(WorkflowDecisionLayer):
         bindings = ctx.metadata[_ORIGINAL_KEY].get("bindings") or {}
         by_id = {c.id: c for c in spec.capabilities}
         context = ctx.metadata.get(_CONTEXT_KEY) or {}
-        from app.build_prereqs.apply import DATABASE_STEPS_KEY
 
         steps = []
-        for cid, conn in (ctx.metadata.get(DATABASE_STEPS_KEY) or {}).items():
-            cap = by_id.get(cid)
-            if cap is None:
-                continue
+        for cid, (conn, kind) in database_steps(ctx).items():
+            cap = by_id[cid]
             b = bindings.get(cid) or {}
             access = ((context.get(conn) or {}).get("describe") or {}).get("access") or ""
-            steps.append(f"- {cid} ({cap.name}): {cap.purpose}\n  connection {conn} ({access}); "
+            how = "QUERY step (one SQL statement)" if kind == "query" else "AGENT step (database tools)"
+            steps.append(f"- {cid} ({cap.name}), {how}: {cap.purpose}\n  connection {conn} ({access}); "
                          f"reads {', '.join(b.get('consumes') or []) or 'nothing'}; "
                          f"produces {b.get('produces') or 'nothing'}")
         blocks = []
@@ -310,7 +357,7 @@ class DatabaseContractLayer(WorkflowDecisionLayer):
             readers = [f"{c.id} ({c.name}: {c.purpose})" for c in spec.capabilities
                        if rec in ((bindings.get(c.id) or {}).get("consumes") or [])
                        and c.id not in t["read_by"]]
-            role = (f"PRODUCED by database step {t['produced_by']}" if t["produced_by"]
+            role = (f"PRODUCED by {t['producer_kind'].upper()} step {t['produced_by']}" if t["produced_by"]
                     else "READ by database step(s) " + ", ".join(t["read_by"]))
             blocks.append(f"### {rec} — {role}; connection(s) {', '.join(t['connections'])}\n"
                           f"Description: {records[rec].get('description') or ''}\n"
@@ -358,6 +405,7 @@ class DatabaseContractLayer(WorkflowDecisionLayer):
         ctx.emit("database_contract", json.dumps({
             "records": [{"name": rec,
                          "produced_by": aligned[rec]["produced_by"],
+                         "producer_kind": aligned[rec]["producer_kind"],
                          "fields": [p for p, _, _ in leaves((contract["records"][rec].get("schema")))],
                          "sources": sources.get(rec, {}),
                          "renamed": renamed.get(rec, {}),
@@ -387,7 +435,7 @@ class DatabaseContractLayer(WorkflowDecisionLayer):
                     problems.append(f"source for '{rec}.{path}', which is not a field of the record")
                     continue
                 problems += self._source_problems(rec, path, fields[path][0], src, columns, types)
-            if t["produced_by"]:
+            if t["producer_kind"] == "query":
                 for path, (_, req) in fields.items():
                     if req and path not in given:
                         problems.append(
@@ -409,7 +457,7 @@ class DatabaseContractLayer(WorkflowDecisionLayer):
     def _source_problems(rec: str, path: str, field: dict, src: str,
                          columns: dict[str, dict], types: dict[str, dict]) -> list[str]:
         low = src.lower()
-        if low.startswith(("computed", "input")):
+        if low.startswith(("computed", "input", "agent")):
             return []
         parts = [p.strip().strip('"`[]') for p in src.split(".") if p.strip()]
         if len(parts) < 2:

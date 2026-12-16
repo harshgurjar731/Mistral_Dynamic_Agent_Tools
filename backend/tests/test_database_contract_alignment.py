@@ -126,7 +126,7 @@ def _run(layer, ctx, answers, monkeypatch):
 def test_the_records_database_steps_touch_are_matched_to_the_tables(o2c, monkeypatch):  # noqa: F811
     ctx, seen = _run(dcl.DatabaseContractLayer(), _ctx(), [BAD_ANSWER, GOOD_ANSWER], monkeypatch)
     # Shown the tables, the record and who reads it.
-    assert "TABLE customer_orders" in seen[0] and "PRODUCED by database step load_order" in seen[0]
+    assert "TABLE customer_orders" in seen[0] and "PRODUCED by QUERY step load_order" in seen[0]
     assert "check (Check feasibility" in seen[0]
     # The bad answer was sent back with each problem named.
     repair = seen[1].split("## YOUR PREVIOUS ANSWER", 1)[1]
@@ -148,6 +148,77 @@ def test_the_original_contract_is_kept_when_it_cannot_be_matched(o2c, monkeypatc
     assert ctx.workflow_spec.data_contract["records"]["order_data"]["schema"] == GUESSED_ORDER
     assert dcl.SOURCES_KEY not in ctx.metadata
     assert any(i["code"] == "database.contract" for i in ctx.metadata["build_issues"])
+
+
+# ── Agent steps that read the database ─────────────────────────────────────
+
+
+GUESSED_ASSESSMENT = {"type": "object", "properties": {
+    "order_number": {"type": "string", **_d("Order number")},
+    "status": {"type": "string", **_d("Order status")},
+    "risk_note": {"type": "string", **_d("The agent's view of the delivery risk")}},
+    "required": ["order_number", "status", "risk_note"]}
+ALIGNED_ASSESSMENT = {"type": "object", "properties": {
+    "order_no": {"type": "string", **_d("Order number")},
+    "order_status": {"type": "string", **_d("Order status")},
+    "risk_note": {"type": "string", **_d("The agent's view of the delivery risk")}},
+    "required": ["order_no", "order_status", "risk_note"]}
+
+
+def _agent_ctx():
+    ctx = PipelineContext(query="q", client=object())
+    ctx.workflow_spec = WorkflowSpec(goal="Assess delivery risk", workflow_name="o2c", capabilities=[
+        CapabilitySpec(id="assess", name="Assess order", purpose="Look the order up and judge its risk",
+                       kind="agent")], inventory={"activities": []})
+    ctx.workflow_spec.data_contract = {
+        "records": {"order_request": {"origin": "run_input", "description": "the order",
+                                      "schema": copy.deepcopy(GUESSED_REQUEST)},
+                    "assessment": {"origin": "assess", "description": "the assessment",
+                                   "schema": copy.deepcopy(GUESSED_ASSESSMENT)}},
+        "bindings": {"assess": {"consumes": ["order_request"], "produces": "assessment"}}}
+    ctx.metadata[apply.AGENT_DATABASE_STEPS_KEY] = {"assess": "O2C_DB"}
+    return ctx
+
+
+AGENT_GOOD = {
+    "records": {"order_request": ALIGNED_REQUEST, "assessment": ALIGNED_ASSESSMENT},
+    # The judgement field needs no source; the table fields have real columns.
+    "sources": {"order_request.order_no": "customer_orders.order_no",
+                "assessment.order_no": "customer_orders.order_no",
+                "assessment.order_status": "customer_orders.order_status"},
+    "renamed": {"order_request.order_number": "order_no", "assessment.order_number": "order_no",
+                "assessment.status": "order_status"},
+    "dropped": [], "reasoning": "r"}
+AGENT_BAD = {**AGENT_GOOD, "sources": {**AGENT_GOOD["sources"],
+                                       "assessment.order_status": "customer_orders.state"}}
+
+
+def test_an_agent_step_on_the_database_has_its_records_matched(o2c, monkeypatch):  # noqa: F811
+    ctx, seen = _run(dcl.DatabaseContractLayer(), _agent_ctx(), [AGENT_BAD, AGENT_GOOD], monkeypatch)
+    assert "assess (Assess order), AGENT step (database tools)" in seen[0]
+    assert "PRODUCED by AGENT step assess" in seen[0] and "TABLE customer_orders" in seen[0]
+    assert "customer_orders has no column state" in seen[1].split("## YOUR PREVIOUS ANSWER", 1)[1]
+    assert ctx.workflow_spec.data_contract["records"]["assessment"]["schema"] == ALIGNED_ASSESSMENT
+    assert not (ctx.metadata.get("unresolved_postconditions") or {}).get("database_contract")
+
+
+def test_the_agent_design_is_told_where_each_field_comes_from(o2c, monkeypatch):  # noqa: F811
+    from app.layers.workflow.design_layer import _database_sources
+
+    ctx, _ = _run(dcl.DatabaseContractLayer(), _agent_ctx(), [AGENT_GOOD], monkeypatch)
+    text = _database_sources(ctx, "assess")
+    assert text.startswith("\n" + dcl.AGENT_INTRO)
+    assert "- assessment.order_status ← customer_orders.order_status" in text
+    ctx.metadata[apply.AGENT_DATABASE_STEPS_KEY] = {}
+    assert _database_sources(ctx, "assess") == ""               # an agent that does not read it
+
+
+def test_an_agent_on_a_database_that_is_not_connected_is_not_aligned():
+    ctx = _agent_ctx()
+    ctx.workflow_spec.capabilities[0].kind = "activity"         # no longer an agent step
+    assert dcl.database_steps(ctx) == {}
+    ctx = _agent_ctx()
+    assert dcl.database_steps(ctx) == {"assess": ("O2C_DB", "agent")}
 
 
 def test_it_runs_only_when_a_step_is_on_the_database():

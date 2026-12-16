@@ -263,6 +263,8 @@ def test_the_plan_follows_the_answers(dbs, monkeypatch):
     assert "search_issues(jql)" in ctx.workflow_spec.inventory["connector_descriptions"]
     assert ctx.metadata[apply.DATABASE_STEPS_KEY] == {"load_claims": "CLAIMS_DB"}
     assert caps["triage"].agent_needs_tools
+    # The agent reading the connected database is recorded, so its records are aligned too.
+    assert ctx.metadata[apply.AGENT_DATABASE_STEPS_KEY] == {"triage": "CLAIMS_DB"}
 
     agent = AgentSpec(tools=[], connectors=[])
     apply.equip_agent_spec(ctx, agent, "triage")

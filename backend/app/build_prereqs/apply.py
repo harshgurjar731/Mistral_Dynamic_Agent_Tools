@@ -38,6 +38,9 @@ DATABASE_STEPS_KEY = "database_steps"
 #: ``ctx.metadata`` key: capability id → the tables the prerequisite answer
 #: says the step works with — listed first when its SQL is written.
 DATABASE_TABLES_KEY = "database_step_tables"
+#: ``{capability id: connection name}`` — agent steps that read a connected
+#: database with the database tools (``DatabaseContractLayer`` aligns their records).
+AGENT_DATABASE_STEPS_KEY = "database_agent_steps"
 
 
 def _applies(used_by: list[str], cap_id: Optional[str]) -> bool:
@@ -101,6 +104,7 @@ async def apply_to_workflow(ctx: Any) -> list[str]:
 
     steps = ctx.metadata.setdefault(DATABASE_STEPS_KEY, {})
     step_tables = ctx.metadata.setdefault(DATABASE_TABLES_KEY, {})
+    agent_steps = ctx.metadata.setdefault(AGENT_DATABASE_STEPS_KEY, {})
     refreshed: set[str] = set()
     for item in guidance.databases(ctx):
         name = item.connection_name or item.name
@@ -130,6 +134,8 @@ async def apply_to_workflow(ctx: Any) -> list[str]:
                 changes.append(f"{cap.name}: an agent with the database tools ({name} not connected)")
             elif cap.kind == "agent":
                 cap.agent_needs_tools = True
+                if item.status == "database":
+                    agent_steps[cap.id] = name
     if changes:
         logger.info("Prerequisite choices applied to the plan: %s", "; ".join(changes))
     return changes
