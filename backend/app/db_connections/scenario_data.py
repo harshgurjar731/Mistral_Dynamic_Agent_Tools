@@ -161,13 +161,29 @@ def context_for(definition: Any) -> dict:
     return out
 
 
-def block(data: Optional[dict]) -> str:
+_SCENARIO_INTRO = ("DATABASE — these steps run saved SQL on a real database. In the dry run every READ "
+                   "runs on that database with the scenario's values (writes are not made), so a key value "
+                   "that does not exist there makes the read find nothing and the step fail.")
+_SCENARIO_RULES = (
+    "DATABASE RULES: use, for every key value a query looks up, a value listed above (or one "
+    "that otherwise exists in these tables) — never an invented identifier. Choose values whose "
+    "rows exercise each scenario's outcome, and compute every expected figure from the rows the "
+    "database returns for those values, not from imagined data.")
+_EXAMPLE_INTRO = ("DATABASE — these steps run saved SQL on the user's real database with the run's "
+                  "input. The example is what a person runs first: a key value that does not exist "
+                  "there makes the step find nothing and the run fail.")
+_EXAMPLE_RULES = (
+    "EXAMPLE RULES: every key value a query looks up must be one listed above (or one that "
+    "otherwise exists in these tables) — never an invented identifier. Fill the example's other "
+    "fields consistently with the row the database returns for that key (the same customer, "
+    "items, quantities, dates and statuses), in the input's own field names and formats.")
+
+
+def block(data: Optional[dict], *, intro: str = _SCENARIO_INTRO, rules: str = _SCENARIO_RULES) -> str:
     """The prompt section for scenario design; "" without database steps."""
     if not data or not data.get("queries"):
         return ""
-    parts = ["\n\nDATABASE — these steps run saved SQL on a real database. In the dry run every READ "
-             "runs on that database with the scenario's values (writes are not made), so a key value "
-             "that does not exist there makes the read find nothing and the step fail."]
+    parts = ["\n\n" + intro]
     for q in data["queries"]:
         src = ", ".join(f":{p} ← {path or 'another step'}" for p, path in q["sources"].items()) or "none"
         parts.append(f"\n- Step {q['step_id']} runs {q['name']} on {q['connection']} "
@@ -183,12 +199,19 @@ def block(data: Optional[dict]) -> str:
             parts.append(f"\nTABLES READ ON {conn}:\n{text}")
     for note in data.get("notes") or []:
         parts.append(f"\nNote: {note}")
-    parts.append(
-        "\nDATABASE RULES: use, for every key value a query looks up, a value listed above (or one "
-        "that otherwise exists in these tables) — never an invented identifier. Choose values whose "
-        "rows exercise each scenario's outcome, and compute every expected figure from the rows the "
-        "database returns for those values, not from imagined data.")
+    parts.append("\n" + rules)
     return "\n".join(parts)
+
+
+def example_block(data: Optional[dict]) -> str:
+    """The prompt section for the run form's example; "" without database steps."""
+    return block(data, intro=_EXAMPLE_INTRO, rules=_EXAMPLE_RULES)
+
+
+def example_problems(payload: Optional[dict], data: Optional[dict]) -> list[str]:
+    """Lookups the run form's example would not find in the database."""
+    return scenario_problems([{"name": "example", "label": "the example run input",
+                               "input": payload or {}}], data)
 
 
 def scenario_problems(scenarios: list[dict], data: Optional[dict]) -> list[str]:
@@ -222,8 +245,9 @@ def scenario_problems(scenarios: list[dict], data: Optional[dict]) -> list[str]:
                 continue
             shown = {q["sources"][p]: v for p, v in values.items()}
             hint = "; ".join(json.dumps(c["input"], default=str) for c in q["candidates"][:4])
+            who = sc.get("label") or f"scenario '{sc.get('name')}'"
             problems.append(
-                f"scenario '{sc.get('name')}': step {q['step_id']} ({q['name']}) finds no row in "
+                f"{who}: step {q['step_id']} ({q['name']}) finds no row in "
                 f"{conn} for {json.dumps(shown, default=str)} — the step would fail. Use values that "
                 f"exist" + (f", e.g. {hint}" if hint else " in the database") + ".")
     return problems

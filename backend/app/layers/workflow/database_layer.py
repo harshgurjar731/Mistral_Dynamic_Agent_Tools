@@ -110,7 +110,7 @@ OUTPUT (what the step must return as data — JSON Schema):
 
 REQUIRED OUTPUT FIELDS (dot paths into OUTPUT; [] = each item of a list):
 {required}
-{process}{feedback}"""
+{sources}{process}{feedback}"""
 
 #: Writes tried per step before it is handed to an agent.
 ATTEMPTS = 3
@@ -155,6 +155,39 @@ def _check_statement(draft: dict, kind: str, url: str, schema_name: str,
             return [f"with {json.dumps(samples[0]['params'], default=str)[:200]} the row it returns "
                     f"does not match the output record — " + "; ".join(problems)], True
     return [], True
+
+
+def tables_first(ctx: PipelineContext, cap, all_tables: dict) -> list[str]:
+    """The tables to list first for ``cap``: those the prerequisite answer named
+    for the step, then those the step's own words name — so a large schema cut
+    to fit a prompt never cuts the one the step needs."""
+    from app.build_prereqs.apply import DATABASE_TABLES_KEY
+
+    hinted = list((ctx.metadata.get(DATABASE_TABLES_KEY) or {}).get(cap.id) or [])
+    words = set(re.findall(r"[a-z0-9]+", f"{cap.name} {cap.purpose}".lower()))
+    named = [t for t in all_tables
+             if t in words or t.rstrip("s") in words or set(t.split("_")) <= words]
+    return list(dict.fromkeys([*hinted, *named]))
+
+
+def field_sources(ctx: PipelineContext, cap_id: str) -> str:
+    """Where each field of the step's records comes from, as agreed when the
+    contract was matched to the tables (``DatabaseContractLayer``); "" without."""
+    from app.layers.workflow.data_contract_layer import contract_of
+    from app.layers.workflow.database_contract_layer import SOURCES_KEY
+
+    agreed = ctx.metadata.get(SOURCES_KEY) or {}
+    b = ((contract_of(ctx.workflow_spec) or {}).get("bindings") or {}).get(cap_id) or {}
+    lines = []
+    for rec in [b.get("produces"), *(b.get("consumes") or [])]:
+        for path, src in (agreed.get(rec) or {}).items() if rec else []:
+            joint = "" if path.startswith("[]") else "."
+            lines.append(f"- {rec}{joint}{path} ← {src}")
+    if not lines:
+        return ""
+    return ("\nFIELD SOURCES (agreed when the records were matched to these tables — select each "
+            "field from its column, compute the computed ones, alias each to its field name):\n"
+            + "\n".join(lines[:120]) + "\n")
 
 
 def _dialect(engine_key: str) -> str:
@@ -247,21 +280,14 @@ class DatabaseQueryLayer(WorkflowStepLayer):
         return await next(ctx)
 
     async def _one(self, ctx: PipelineContext, cap, connection: str) -> dict:
-        from app.build_prereqs.apply import DATABASE_TABLES_KEY
         from app.core.decision import decide, parse_json
         from app.db_connections import engines, queries, store
         from app.layers.workflow.data_contract_layer import input_schema_for, output_schema_for
 
         spec = ctx.workflow_spec
-        # The tables the prerequisite answer named for this step, then tables the
-        # step's own words name — listed first, so a large schema cut to fit the
-        # prompt never cuts the one the step needs.
-        hinted = list((ctx.metadata.get(DATABASE_TABLES_KEY) or {}).get(cap.id) or [])
         all_tables = await asyncio.to_thread(store.table_columns, connection)
-        words = set(re.findall(r"[a-z0-9]+", f"{cap.name} {cap.purpose}".lower()))
-        named = [t for t in all_tables
-                 if t in words or t.rstrip("s") in words or set(t.split("_")) <= words]
-        info = await asyncio.to_thread(store.describe, connection, tables=[*hinted, *named], limit=12000)
+        info = await asyncio.to_thread(store.describe, connection, tables=tables_first(ctx, cap, all_tables),
+                                       limit=12000)
         if not info.get("schema"):
             return {"error": f"{connection} has no schema snapshot — test the connection first"}
         input_schema = input_schema_for(spec, cap.id)
@@ -275,6 +301,7 @@ class DatabaseQueryLayer(WorkflowStepLayer):
         stage_text = process_knowledge.code_text(ctx, cap.process_stage)
         process = (f"\nPROCESS STAGE THIS STEP PERFORMS (from the business's process document):\n"
                    f"{stage_text}\n" if stage_text else "")
+        sources = field_sources(ctx, cap.id)
         feedback, last_error = "", ""
         for attempt in range(ATTEMPTS):
             raw = await decide(
@@ -290,7 +317,7 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                     output_schema=json.dumps(output_schema or {"note": "no contract — return rows"},
                                              indent=1)[:4000],
                     required="\n".join(f"- {r}" for r in required[:80]) or "(none)",
-                    process=process, feedback=feedback))
+                    sources=sources, process=process, feedback=feedback))
             data = parse_json(raw, None)
             if not isinstance(data, dict):
                 last_error = "the answer was not JSON"

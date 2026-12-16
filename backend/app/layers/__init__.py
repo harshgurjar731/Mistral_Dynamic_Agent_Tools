@@ -20,6 +20,7 @@ register it here:
 
 from app.build_prereqs.layer import BuildPrerequisitesLayer
 from app.layers.workflow.database_layer import DatabaseQueryLayer
+from app.layers.workflow.database_contract_layer import DatabaseContractLayer
 from app.core.layer import ParallelGroup
 from app.core.pipeline import Pipeline
 from app.core.stages import Stage
@@ -200,6 +201,9 @@ workflow_pipeline.add(Stage("plan", "Plan the agents",
     # prerequisites so a type that needs something is caught early.
     AgentArchetypeLayer("workflow"),
     BuildPrerequisitesLayer("workflow"),
+    # Once the steps on the user's database are known, and before anything is
+    # reused or built: their records take the real tables' columns and types.
+    DatabaseContractLayer(),
     CapabilityReuseLayer(),
     # After reuse (only capabilities being created are expanded), before design
     # so the sub-agents are designed and created like any other agent.

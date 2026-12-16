@@ -19,6 +19,7 @@ draft, so the schema is still accurate — only less well described.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any, Optional
@@ -30,6 +31,8 @@ from app.layers.workflow.base import WorkflowDecisionLayer
 logger = logging.getLogger(__name__)
 
 _MAX_FIELDS = 40
+#: What the database holds for the workflow's query steps (``scenario_data.context_for``).
+DATABASE_KEY = "input_schema_database"
 
 
 def planning_catalogue(ctx: PipelineContext) -> list[dict]:
@@ -79,6 +82,31 @@ class InputSchemaLayer(WorkflowDecisionLayer):
     def should_run(self, ctx: PipelineContext) -> bool:
         return super().should_run(ctx) and bool((ctx.workflow_spec.dag or {}).get("steps"))
 
+    async def process(self, ctx: PipelineContext, next):  # noqa: A002 — the pipeline's name
+        """Read, in a thread, what the database holds for the workflow's query
+        steps, so the example is built from records that exist."""
+        if ctx.metadata.get("database_query_bindings"):
+            from app.db_connections import scenario_data
+
+            try:
+                ctx.metadata[DATABASE_KEY] = await asyncio.to_thread(
+                    scenario_data.context_for, ctx.workflow_spec.dag or {})
+            except Exception as e:  # noqa: BLE001 — the example is still designed without it
+                logger.warning("Database values for the run-form example unavailable: %s", e)
+                ctx.metadata[DATABASE_KEY] = {}
+        return await super().process(ctx, next)
+
+    async def apostconditions(self, ctx: PipelineContext) -> list[str]:
+        """The example's database lookups find a row (each tried, rolled back)."""
+        data = ctx.metadata.get(DATABASE_KEY)
+        if not data or not data.get("queries"):
+            return []
+        from app.db_connections import scenario_data
+        from app.workflow_inputs.designer import example_payload_of
+
+        payload = example_payload_of((ctx.workflow_spec.dag or {}).get("input_schema") or [])
+        return await asyncio.to_thread(scenario_data.example_problems, payload, data)
+
     def build_prompt(self, ctx: PipelineContext) -> tuple[str, str]:
         from app.prompts_decisions import INPUT_SCHEMA_SYSTEM_PROMPT
         from app.workflow_inputs.designer import usage_report
@@ -109,6 +137,9 @@ class InputSchemaLayer(WorkflowDecisionLayer):
             + json.dumps(report[:_MAX_FIELDS], indent=2, default=str) + "\n\n"
             "Design the inputs and the example payload."
         )
+        from app.db_connections import scenario_data
+
+        user += scenario_data.example_block(ctx.metadata.get(DATABASE_KEY))
         return INPUT_SCHEMA_SYSTEM_PROMPT, user
 
     def apply(self, ctx: PipelineContext, data: dict) -> None:

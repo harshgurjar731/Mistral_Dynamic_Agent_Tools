@@ -443,6 +443,17 @@ def table_columns(name: str) -> dict[str, list[str]]:
             for t in info.get("schema") or [] if t.get("name")}
 
 
+def column_types(name: str) -> dict[str, dict[str, str]]:
+    """``{table (lower case): {column (lower case): declared type}}`` from the snapshot."""
+    try:
+        info = get(name, with_schema=True)
+    except Exception:  # noqa: BLE001
+        return {}
+    return {str(t.get("name") or "").lower(): {str(c.get("name") or "").lower(): str(c.get("type") or "")
+                                               for c in t.get("columns") or [] if c.get("name")}
+            for t in info.get("schema") or [] if t.get("name")}
+
+
 def ensure_fresh(name: str, *, max_age_minutes: Optional[float] = None) -> dict[str, Any]:
     """Re-test a connection whose schema snapshot is older than ``max_age_minutes``
     (default: the ``DB_SCHEMA_MAX_AGE_MINUTES`` setting; 0 = always), so planning
