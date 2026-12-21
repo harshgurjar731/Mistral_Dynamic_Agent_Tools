@@ -29,7 +29,7 @@ import { GraphCanvas } from "@/components/graph/GraphCanvas";
 import { GraphLegend } from "@/components/graph/Legend";
 import { stepsToGraph } from "@/components/graph/fromDefinition";
 import { CodeBlock } from "@/components/shared/CodeBlock";
-import { DeployBadge, SourceBadge } from "@/components/workflows/WorkflowCard";
+import { DeployBadge, ReadinessBadge, SourceBadge } from "@/components/workflows/WorkflowCard";
 import { WorkflowHistoryPanel } from "@/components/workflows/HistoryPanel";
 import { IssueList, ValidationSummary } from "@/components/workflows/ValidationPanel";
 import { DeployPackageModal } from "@/components/workflows/DeployPackageModal";
@@ -215,6 +215,7 @@ function WorkflowDetailPage() {
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             <SourceBadge source={definition.source} />
             <DeployBadge workflow={definition} />
+            <ReadinessBadge workflow={definition} />
           </div>
           <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">
             {definition.description || "No description."}

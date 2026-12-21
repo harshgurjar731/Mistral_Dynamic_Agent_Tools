@@ -43,6 +43,8 @@ import re
 from app.core.context import PipelineContext
 from app.core.layer import NextFn
 from app.layers.workflow.base import WorkflowStepLayer
+from app.core.decision import fit_json
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -296,14 +298,14 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                 ctx.client, route="database_query", phase="database query",
                 system=_SYSTEM.format(dialect=_dialect(info.get("engine_key", ""))),
                 user=_USER.format(
-                    name=cap.name, purpose=cap.purpose, goal=spec.goal, connection=connection,
+                    name=cap.name, purpose=cap.purpose, goal=goal_text(spec), connection=connection,
                     engine=info.get("engine") or "", database=info.get("database") or "",
                     access=info.get("access"), schema=info["schema"],
-                    input_schema=json.dumps(input_schema or {"note": "no contract — name the "
-                                                              "parameters after what they hold"},
-                                            indent=1)[:4000],
-                    output_schema=json.dumps(output_schema or {"note": "no contract — return rows"},
-                                             indent=1)[:4000],
+                    input_schema=fit_json(input_schema or {"note": "no contract — name the "
+                                                            "parameters after what they hold"},
+                                          4000, indent=1),
+                    output_schema=fit_json(output_schema or {"note": "no contract — return rows"},
+                                           4000, indent=1),
                     required="\n".join(f"- {r}" for r in required[:80]) or "(none)",
                     sources=sources, process=process, feedback=feedback))
             data = parse_json(raw, None)

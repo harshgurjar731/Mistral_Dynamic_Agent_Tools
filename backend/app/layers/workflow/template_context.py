@@ -59,7 +59,10 @@ def _loosely(wanted: str, step_name: str) -> bool:
 
 
 def _refs(template: str) -> list[list[str]]:
-    return [[p for p in m.strip().split(".") if p] for m in _REF.findall(template or "")]
+    from app.workflow_inputs.schema import ref_name
+
+    names = (ref_name(m) for m in _REF.findall(template or ""))
+    return [[p for p in n.split(".") if p] for n in names if n]
 
 
 def _ancestors(steps: list[dict]) -> dict[str, set[str]]:

@@ -237,9 +237,19 @@ export interface WorkflowDefinition {
   has_unpublished_changes?: boolean;
   /** Optional workflow rules selected for this workflow; always-on rules apply regardless. */
   rules?: RuleRef[];
+  /** Whether the planner found it ready to run; absent before the check existed. */
+  readiness?: WorkflowReadiness | null;
   /** From the storage record; absent on definitions built in the browser. */
   created_at?: string | null;
   updated_at?: string | null;
+}
+
+/** The planner's ready-to-run check, kept on the workflow. */
+export interface WorkflowReadiness {
+  status: "ready" | "not_ready";
+  problems: number;
+  causes: string[];
+  unchecked: string[];
 }
 
 /* ── Validation ─────────────────────────────────────────────────────── */
@@ -1371,4 +1381,118 @@ export interface RulesSelectedEvent {
   always_on: { rule_id: string; name: string; summary: string }[];
   reasoning: string;
   decided: boolean;
+}
+
+/* ── Plan review (the plan shown before anything is built) ───────────── */
+
+/** How a planned step is carried out. */
+export type PlanPerformer =
+  "agent" | "code" | "database" | "integration" | "human" | "condition" | "transform";
+
+export interface PlanStep {
+  id: string;
+  name: string;
+  purpose: string;
+  type: StepType;
+  performer: PlanPerformer;
+  /** New, or reused (and what is reused); "none" for conditions and transforms. */
+  origin: { status: "new" | "reuse" | "none"; reuses?: string };
+  /** Why it is done this way (execution mode's rationale). */
+  why?: string;
+  next_steps: string[];
+  parallel_group?: string | null;
+  reads: string[];
+  writes?: string | null;
+  /** The requirement ids this step carries out. */
+  requirements: string[];
+  database?: string;
+  reviewer_role?: string;
+  review_of?: string;
+  expression?: string;
+}
+
+export interface PlanEdge {
+  from: string;
+  to: string;
+  label?: string;
+}
+
+export interface PlanRecord {
+  name: string;
+  description: string;
+  origin: string;
+  fields: { name: string; type?: string; description?: string }[];
+  produced_by: string[];
+  read_by: string[];
+}
+
+export interface PlanRequirement {
+  id: string;
+  type: string;
+  text: string;
+  quote?: string;
+  source?: string;
+  status?: string;
+  reason?: string;
+  superseded_by?: string;
+  steps: string[];
+}
+
+export interface PlanScenario {
+  name: string;
+  description?: string;
+  /** Every record of the run by its contract name; null fields are free text. */
+  records?: Record<string, unknown>;
+  outcome?: string;
+  /** The requirement ids the run tests. */
+  covers?: string[];
+  /** How each record's figures were computed. */
+  notes?: Record<string, string>;
+}
+
+export interface PlanBlueprint {
+  workflow_name?: string | null;
+  description: string;
+  entry_step?: string | null;
+  steps: PlanStep[];
+  edges: PlanEdge[];
+  records: PlanRecord[];
+  requirements: {
+    items: PlanRequirement[];
+    total: number;
+    covered: number;
+    out_of_scope?: number;
+    uncovered: string[];
+  };
+  needs: {
+    key?: string;
+    category?: string;
+    label?: string;
+    service?: string;
+    status?: string;
+    used_by?: string[];
+    connector_name?: string;
+    connection_name?: string;
+    secret_name?: string;
+  }[];
+  build_summary: {
+    activities_to_build: number;
+    agents_to_create: number;
+    agents_reused: number;
+    sub_agents: number;
+    integrations: number;
+    approvals: number;
+  };
+  oversight: string[];
+  reasoning: string;
+  round: number;
+  scenarios?: PlanScenario[];
+  diff: {
+    added?: string[];
+    removed?: string[];
+    modified?: string[];
+    records_added?: string[];
+    records_removed?: string[];
+    records_modified?: string[];
+  };
 }

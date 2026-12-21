@@ -26,16 +26,19 @@ import {
   BellRing,
   Bot,
   CheckCircle2,
+  ClipboardCheck,
   FileClock,
   ChevronDown,
   FlaskConical,
   Hand,
   Loader2,
   MessageSquareText,
+  PencilLine,
   RefreshCw,
   SkipForward,
   Undo2,
   Wrench,
+  XCircle,
   type LucideIcon,
 } from "lucide-react";
 import { errorMessage, runsApi, type RunDecision } from "@/api";
@@ -53,6 +56,7 @@ import { PrerequisitesForm } from "@/components/vault/PrerequisitesForm";
 import { cn } from "@/lib/utils";
 import { LivePercent } from "@/components/activity/LiveProgress";
 import { DecisionCountdown } from "@/components/runs/DecisionCountdown";
+import { PlanBlueprintView } from "@/components/plan/PlanBlueprintView";
 
 interface ChoiceMeta {
   label: string;
@@ -136,6 +140,25 @@ const CHOICES: Record<string, ChoiceMeta> = {
     detail: "Keep the workflow and register it so it can run.",
     icon: CheckCircle2,
   },
+  approve: {
+    label: "Approve and build",
+    confirm: "Approve and build",
+    detail: "Build exactly this plan.",
+    icon: CheckCircle2,
+  },
+  change: {
+    label: "Request changes",
+    confirm: "Request changes",
+    detail: "Re-plan with your changes and show the plan again.",
+    icon: PencilLine,
+  },
+  cancel: {
+    label: "Cancel",
+    confirm: "Cancel the build",
+    detail: "Build nothing. The plan stays in the run's report.",
+    icon: XCircle,
+    destructive: true,
+  },
 };
 
 const ENTITY_NOUN: Record<string, string> = { activity: "activities", agent: "agents" };
@@ -158,6 +181,12 @@ export function PlanDecisionDialog({
 }) {
   const [openFor, setOpenFor] = useState<string | null>(decision.id);
   const open = openFor === decision.id;
+  const planReview = decision.kind === "plan_review";
+  // The choice taken at the deadline, named only when it is not the recommended one.
+  const timeoutLabel =
+    decision.on_timeout && decision.on_timeout !== decision.default
+      ? CHOICES[decision.on_timeout]?.label
+      : undefined;
 
   // Each new question opens itself, and the tab title flags it while unanswered.
   useEffect(() => {
@@ -173,7 +202,10 @@ export function PlanDecisionDialog({
     <>
       <Dialog open={open} onOpenChange={(next) => setOpenFor(next ? decision.id : null)}>
         <DialogContent
-          className="flex max-h-[88vh] max-w-2xl flex-col gap-0 overflow-hidden p-0"
+          className={cn(
+            "flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0",
+            planReview ? "max-w-6xl" : "max-w-2xl",
+          )}
           // A stray click outside must not dismiss a question the plan is waiting on.
           onInteractOutside={(e) => e.preventDefault()}
         >
@@ -181,8 +213,16 @@ export function PlanDecisionDialog({
             runId={runId}
             decision={decision}
             recommendedLabel={CHOICES[decision.default]?.label}
+            timeoutLabel={timeoutLabel}
           />
-          {decision.kind === "prerequisites" ? (
+          {planReview ? (
+            <PlanReviewForm
+              key={decision.id}
+              runId={runId}
+              decision={decision}
+              onLater={() => setOpenFor(null)}
+            />
+          ) : decision.kind === "prerequisites" ? (
             <PrerequisitesForm
               key={decision.id}
               runId={runId}
@@ -210,6 +250,7 @@ export function PlanDecisionDialog({
               runId={runId}
               decision={decision}
               recommendedLabel={CHOICES[decision.default]?.label}
+              timeoutLabel={timeoutLabel}
               compact
             />
           </div>
@@ -259,6 +300,11 @@ function DecisionForm({
         <DialogTitle className="flex items-center gap-2 text-base">
           <AlertTriangle className="size-4 shrink-0 text-amber" />
           {decision.title ?? "Planning is waiting for your decision"}
+          {decision.lane ? (
+            <span className="rounded-full border border-cyan/25 bg-cyan/10 px-1.5 py-px text-[10px] font-semibold text-cyan">
+              {decision.lane}
+            </span>
+          ) : null}
         </DialogTitle>
         <DialogDescription className="text-xs">
           {decision.kind === "revise_instructions"
@@ -565,6 +611,121 @@ function DecisionForm({
                 ? `${meta.confirm} with my changes`
                 : meta.confirm
               : "Choose an option"}
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
+/** The plan, shown before anything is built: approve it, say what to change, or cancel. */
+function PlanReviewForm({
+  runId,
+  decision,
+  onLater,
+}: {
+  runId: string;
+  decision: RunDecision;
+  onLater: () => void;
+}) {
+  const [message, setMessage] = useState("");
+  const answer = useMutation({
+    mutationFn: ({ choice, text }: { choice: string; text?: string }) =>
+      runsApi.decide(runId, decision.id, choice, text),
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const blueprint = decision.blueprint;
+  const canChange = decision.options.includes("change");
+  const busy = answer.isPending || answer.isSuccess;
+  const round = decision.round ?? 1;
+  const removed = blueprint?.diff.removed ?? [];
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <DialogHeader className="border-b border-border bg-primary/5 px-6 py-4 text-left">
+        <DialogTitle className="flex items-center gap-2 text-base">
+          <ClipboardCheck className="size-4 shrink-0 text-primary" />
+          {decision.title ?? "Review the plan before it is built"}
+        </DialogTitle>
+        <DialogDescription className="text-xs">
+          Nothing has been built yet. Check the steps, the data passed between them and which of
+          your requirements each step carries out. Approve to build it, or say what to change.
+          {round > 1 ? ` Round ${round} of ${(decision.max_rounds ?? 5) + 1}.` : ""}
+          {removed.length ? ` Removed since the last round: ${removed.join(", ")}.` : ""}
+        </DialogDescription>
+      </DialogHeader>
+
+      <div className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
+        {(decision.problems ?? []).map((p) => (
+          <p
+            key={p}
+            className="rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber"
+          >
+            {p}
+          </p>
+        ))}
+        {blueprint ? (
+          <PlanBlueprintView blueprint={blueprint} />
+        ) : (
+          <p className="text-xs text-muted-foreground">The plan could not be shown.</p>
+        )}
+        {canChange ? (
+          <section>
+            <label
+              htmlFor={`plan-change-${decision.id}`}
+              className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-foreground"
+            >
+              <MessageSquareText className="size-3.5 text-primary" />
+              What should change?
+            </label>
+            <Textarea
+              id={`plan-change-${decision.id}`}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              maxLength={2000}
+              rows={3}
+              placeholder="e.g. Add a manager approval before the loan is paid out, and decline when the debt-to-income ratio is above 45% instead of 43%."
+              className="text-xs"
+              disabled={busy}
+            />
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              Your words become requirements, like your original request: the plan is changed from
+              the earliest decision they affect, and the code follows them. {message.length}/2000
+            </p>
+          </section>
+        ) : (
+          <p className="text-[11px] text-muted-foreground">
+            The plan has been changed as many times as allowed. Approve it, or cancel and start a
+            new build.
+          </p>
+        )}
+      </div>
+
+      <DialogFooter className="gap-2 border-t border-border px-6 py-3 sm:space-x-0">
+        <Button variant="ghost" size="sm" onClick={onLater} disabled={answer.isPending}>
+          Decide later
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="text-destructive"
+          disabled={busy}
+          onClick={() => answer.mutate({ choice: "cancel" })}
+        >
+          <XCircle className="size-3.5" /> Cancel
+        </Button>
+        {canChange ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !message.trim()}
+            onClick={() => answer.mutate({ choice: "change", text: message.trim() })}
+          >
+            <PencilLine className="size-3.5" /> Request changes
+          </Button>
+        ) : null}
+        <Button size="sm" disabled={busy} onClick={() => answer.mutate({ choice: "approve" })}>
+          {answer.isPending ? <Loader2 className="size-3.5 animate-spin" /> : null}
+          {answer.isSuccess ? "Sent — continuing…" : "Approve and build"}
         </Button>
       </DialogFooter>
     </div>

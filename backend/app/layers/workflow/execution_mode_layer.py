@@ -26,6 +26,7 @@ import logging
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS
 from app.layers.workflow.base import WorkflowDecisionLayer
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,10 @@ _VALID_MODES = {"agent", "activity", "connector"}
 class ExecutionModeLayer(WorkflowDecisionLayer):
     """Route each capability to an agent, an activity, or a connector."""
 
+    #: Side-effect free: a plan-review change may send the run back here.
+    rewindable = True
     name = "execution_mode"
+    requirements_view = "execution_mode"
     process_view = "execution_mode"
     label = "Choose how each step runs"
     detail = "Decides agent vs activity vs integration for each unit of work, and removes what is redundant."
@@ -69,7 +73,7 @@ class ExecutionModeLayer(WorkflowDecisionLayer):
         return (
             EXECUTION_MODE_SYSTEM_PROMPT,
             EXECUTION_MODE_USER_PROMPT.format(
-                goal=spec.goal,
+                goal=goal_text(spec),
                 capabilities=json.dumps(capabilities, indent=2),
                 activities=json.dumps(inv.get("activities", []), indent=2),
                 tool_descriptions=inv.get("tool_descriptions", ""),

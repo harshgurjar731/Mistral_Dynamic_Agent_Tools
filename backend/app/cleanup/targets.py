@@ -123,8 +123,11 @@ def _remove(paths: Iterable[Path]) -> int:
 
 
 def _mistral() -> httpx.AsyncClient:
+    # The platform key, so the platform's base URL (MISTRAL_API_BASE_URL).
+    from app.dependencies import platform_base_url
+
     return httpx.AsyncClient(
-        base_url=_MISTRAL,
+        base_url=platform_base_url() or _MISTRAL,
         headers={"Authorization": f"Bearer {settings.MISTRAL_API_KEY}"},
         timeout=_TIMEOUT,
     )
@@ -296,10 +299,12 @@ def _compiled_workflows() -> list[Path]:
 
 async def _remote_workflows() -> list[dict]:
     """Every workflow on Mistral: the listing is cursor-paged, 50 at a time."""
+    from app.dependencies import platform_base_url
     from app.services.remote_workflows import list_remote_workflows
 
     return await asyncio.to_thread(
-        list_remote_workflows, api_key=settings.MISTRAL_API_KEY, timeout=_TIMEOUT
+        list_remote_workflows, api_key=settings.MISTRAL_API_KEY, timeout=_TIMEOUT,
+        base_url=platform_base_url(),
     )
 
 

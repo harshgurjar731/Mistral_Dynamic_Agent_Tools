@@ -128,6 +128,12 @@ def _missing_required(schema: Optional[dict], result: Any) -> list[str]:
     return [k for k in (schema.get("required") or []) if k not in data]
 
 
+#: Words from which an expected string is composed text, as the tool service
+#: verifies it (tool-service ``verifiers.PROSE_WORDS``): the two must agree, or
+#: code the tool service approved is rolled back here.
+PROSE_WORDS = 6
+
+
 def values_match(expected: Any, actual: Any, path: str = "data") -> Optional[str]:
     """None when ``actual`` satisfies ``expected``, else where it differs.
 
@@ -145,7 +151,13 @@ def values_match(expected: Any, actual: Any, path: str = "data") -> Optional[str
             return None
         return f"{path}: expected {expected!r}, got {actual!r}"
     if isinstance(expected, str) and isinstance(actual, str):
-        return None if expected.strip() == actual.strip() else f"{path}: expected {expected!r}, got {actual!r}"
+        if expected.strip() == actual.strip():
+            return None
+        if len(expected.split()) >= PROSE_WORDS and actual.strip():
+            # Composed text (a message, an issue line) cannot be reproduced word
+            # for word; an example stating one only says that some text is returned.
+            return None
+        return f"{path}: expected {expected!r}, got {actual!r}"
     if isinstance(expected, dict):
         if not isinstance(actual, dict):
             return f"{path}: expected an object, got {type(actual).__name__}"

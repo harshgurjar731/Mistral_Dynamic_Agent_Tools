@@ -17,6 +17,7 @@ import logging
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS, DecisionLayer
 from app.core.specs import CapabilitySpec
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -66,11 +67,21 @@ def _record_stage_mapping(ctx: PipelineContext, layer: str, capabilities: list) 
     process_knowledge.record(ctx, layer, items)
 
 
+def _coverage_event(spec) -> dict:
+    from app.requirements import ledger
+
+    cov = ledger.coverage(spec)
+    return {k: cov[k] for k in ("total", "covered", "out_of_scope", "uncovered")}
+
+
 class GoalDecompositionLayer(DecisionLayer):
     """Break the goal into the ordered capabilities it requires."""
 
+    #: Side-effect free: a plan-review change may send the run back here.
+    rewindable = True
     name = "goal_decomposition"
     process_view = "decomposition"
+    requirements_view = "decomposition"
     label = "Decompose the goal"
     detail = "Decides what work the goal requires, before deciding who does it."
     phase = "goal decomposition"
@@ -87,7 +98,7 @@ class GoalDecompositionLayer(DecisionLayer):
         return (
             GOAL_DECOMPOSITION_SYSTEM_PROMPT,
             GOAL_DECOMPOSITION_USER_PROMPT.format(
-                goal=ctx.workflow_spec.goal,
+                goal=goal_text(ctx.workflow_spec),
                 scope_description=inv.get("scope_description") or "no specific domain matched",
             ),
         )
@@ -105,8 +116,46 @@ class GoalDecompositionLayer(DecisionLayer):
             ),
         )
 
+    def requirements_block(self, ctx: PipelineContext) -> str:
+        from app.requirements import ledger
+
+        return ledger.block(
+            ctx, self.requirements_view,
+            extra_instruction=(
+                " Instead of a top-level \"requirement_refs\", give every capability a "
+                "\"requirement_refs\" field: the ids of the requirements it carries out. Every "
+                "requirement must be carried out by at least one capability — a capability's "
+                "purpose should say how it meets the rules and thresholds assigned to it. If the "
+                "workflow deliberately will not carry out a requirement (it is background, or "
+                "outside what a workflow can do), list it in a top-level \"out_of_scope\": "
+                "[{\"ref\": \"req:…\", \"reason\": \"<one sentence>\"}]. Constraints that "
+                "apply to the whole workflow go on every capability they constrain."
+            ),
+        )
+
+    def postconditions(self, ctx: PipelineContext) -> list[str]:
+        from app.requirements import ledger
+
+        if not ledger.active(ctx):
+            return []
+        uncovered = ledger.coverage(ctx.workflow_spec)["uncovered"]
+        issues = [f"Requirement {u['id']} ({u['type']}: \"{u['text'][:160]}\") is carried out by no "
+                  "capability. Add it to the requirement_refs of the capability that does it (add "
+                  "a capability if none does), or list it in out_of_scope with a reason."
+                  for u in uncovered[:15]]
+        if len(uncovered) > 15:
+            issues.append(f"…and {len(uncovered) - 15} more requirements no capability carries out.")
+        return issues
+
     def apply(self, ctx: PipelineContext, data: dict) -> None:
+        from app.requirements import ledger
+
         spec = ctx.workflow_spec
+        # Replace, never add: a repair answers again from the start.
+        for item in spec.ledger:
+            if item.get("marked_by") == self.name:
+                for key in ("status", "reason", "marked_by"):
+                    item.pop(key, None)
 
         spec.workflow_name = _slug(data.get("workflow_name"), "generated_workflow")
         spec.description = str(data.get("description") or spec.goal)[:1000]
@@ -142,6 +191,7 @@ class GoalDecompositionLayer(DecisionLayer):
                 parallelisable=bool(raw.get("parallelisable")),
                 process_stage=_stage_ref(ctx, raw.get("process_stage")),
                 process_deviation=str(raw.get("process_deviation") or "")[:300] or None,
+                requirement_refs=ledger.known_refs(spec, raw.get("requirement_refs")),
             ))
 
         # Drop dependencies on capabilities that were never emitted. The
@@ -160,6 +210,11 @@ class GoalDecompositionLayer(DecisionLayer):
         spec.capabilities = capabilities
         spec.rationale["decomposition"] = str(data.get("reasoning") or "")
         _record_stage_mapping(ctx, self.name, capabilities)
+        if ledger.active(ctx):
+            for ref in ledger.mark_out_of_scope(spec, data.get("out_of_scope")):
+                ledger.by_id(spec)[ref]["marked_by"] = self.name
+            ctx.metadata.setdefault(ledger.USAGE_KEY, {})[self.name] = list(dict.fromkeys(
+                r for c in capabilities for r in c.requirement_refs))
 
         logger.info(
             "Decomposed '%s' into %d capabilities: %s",
@@ -179,10 +234,12 @@ class GoalDecompositionLayer(DecisionLayer):
                     "parallelisable": c.parallelisable,
                     **({"process_stage": c.process_stage} if c.process_stage else {}),
                     **({"process_deviation": c.process_deviation} if c.process_deviation else {}),
+                    **({"requirement_refs": c.requirement_refs} if c.requirement_refs else {}),
                 }
                 for c in capabilities
             ],
             "reasoning": spec.rationale["decomposition"],
+            **({"requirement_coverage": _coverage_event(spec)} if ledger.active(ctx) else {}),
         }))
 
     def fallback(self, ctx: PipelineContext) -> None:

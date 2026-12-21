@@ -44,6 +44,9 @@ class SynthesizeRequest(BaseModel):
     # The rules of the business-process stage an activity performs: its decision
     # and outcome conditions, controls, exceptions and data, as text.
     process_stage: str = ""
+    # The user's own requirements this code carries out, quoted from their
+    # request: [{"id": "req:…", "type", "text", "quote"}].
+    requirements: list[dict] = Field(default_factory=list)
 
 
 class SynthesizeResponse(BaseModel):

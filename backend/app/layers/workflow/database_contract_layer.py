@@ -43,8 +43,9 @@ import re
 from typing import Any, Optional
 
 from app.core.context import PipelineContext
-from app.core.decision import LONG_TIMEOUT_MS
+from app.core.decision import LONG_TIMEOUT_MS, fit_json
 from app.layers.workflow.base import WorkflowDecisionLayer
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -285,6 +286,7 @@ class DatabaseContractLayer(WorkflowDecisionLayer):
     """Align the records database steps produce and read with the real tables."""
 
     name = "database_contract"
+    requirements_view = "data"
     label = "Match the data to your database"
     detail = ("Renames, retypes and trims the records your database steps fill or read so every "
               "field is a real column or computed from one — before any code or SQL is written.")
@@ -362,12 +364,12 @@ class DatabaseContractLayer(WorkflowDecisionLayer):
             blocks.append(f"### {rec} — {role}; connection(s) {', '.join(t['connections'])}\n"
                           f"Description: {records[rec].get('description') or ''}\n"
                           f"WHO READS IT: {'; '.join(readers) or 'no later step'}\n"
-                          "Current schema:\n" + json.dumps(records[rec].get("schema"), indent=1)[:5000])
+                          "Current schema:\n" + fit_json(records[rec].get("schema"), 5000, indent=1))
         schemas = "\n\n".join(
             f"TABLES ON {conn} ({(c.get('describe') or {}).get('engine') or ''}; the steps' own tables first):\n"
             + ((c.get("describe") or {}).get("schema") or "(no schema snapshot — test the connection)")
             for conn, c in context.items())
-        return SYSTEM_PROMPT, USER_PROMPT.format(goal=spec.goal, steps="\n".join(steps),
+        return SYSTEM_PROMPT, USER_PROMPT.format(goal=goal_text(spec), steps="\n".join(steps),
                                                  records="\n\n".join(blocks), schemas=schemas)
 
     def apply(self, ctx: PipelineContext, data: dict) -> None:

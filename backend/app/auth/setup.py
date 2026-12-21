@@ -34,12 +34,45 @@ def register_scoped_models() -> None:
     scoping.install()
 
 
+#: Columns added to an auth table after it first shipped: table → column → DDL.
+_ADDED_COLUMNS = {
+    "auth_workspaces": {"mistral_environment": "VARCHAR", "mistral_base_url": "VARCHAR"},
+}
+
+
+def ensure_auth_columns() -> int:
+    """Add the columns an older auth table lacks (create_all never alters a table)."""
+    from sqlalchemy import inspect, text
+
+    from app.database import engine
+
+    if engine is None:
+        return 0
+    added = 0
+    try:
+        names = set(inspect(engine).get_table_names())
+        with engine.begin() as conn:
+            for table, columns in _ADDED_COLUMNS.items():
+                if table not in names:
+                    continue
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for column, ddl in columns.items():
+                    if column not in have:
+                        conn.execute(text(f'ALTER TABLE "{table}" ADD COLUMN {column} {ddl}'))
+                        added += 1
+                        logger.info("auth schema: added %s.%s", table, column)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not migrate the auth tables: %s", e)
+    return added
+
+
 def prepare_auth() -> dict:
     import app.auth.models  # noqa: F401 — registers the auth tables with Base
     from app.auth import scoping, store
     from app.database import create_tables
 
     create_tables()
+    ensure_auth_columns()
     register_scoped_models()
     roles = store.ensure_system_roles()
     default_ws = store.ensure_default_workspace()

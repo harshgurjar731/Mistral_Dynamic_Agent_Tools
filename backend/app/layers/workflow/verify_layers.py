@@ -38,13 +38,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
 from typing import Any, Optional
 
 from app.core.context import PipelineContext
-from app.core.decision import LONG_TIMEOUT_MS
+from app.core.decision import LONG_TIMEOUT_MS, fit_json
 from app.core.stages import emit_sublayer
 from app.layers.workflow.base import WorkflowDecisionLayer, WorkflowStepLayer
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +136,7 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
     """Test scenarios with the outcomes the process rules determine."""
 
     name = "scenario_design"
+    requirements_view = "scenarios"
     label = "Design test scenarios"
     detail = "The typical case plus one scenario per outcome and threshold the process rules define."
     phase = "scenario design"
@@ -165,7 +168,34 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
             await _align_example(c, self.name)
             return await next(c)
 
+        approved = self._approved(ctx)
+        if approved and not ctx.metadata[SCENARIO_DB_KEY].get("queries"):
+            from app.config import settings
+            from app.workflow_inputs import run_input
+
+            # The user approved these runs with the plan: they are the
+            # scenarios as they are, when the run form takes their input.
+            count = max(1, settings.WORKFLOW_DRY_RUN_SCENARIOS)
+            definition = _definition(ctx)
+            if len(approved) >= count and not any(run_input.check(definition, s["input"])
+                                                  for s in approved):
+                ctx.metadata[SCENARIOS_KEY] = approved[:count]
+                ctx.set_layer_summary(self.name, f"{len(approved[:count])} approved example run(s): "
+                                      + ", ".join(s["name"] for s in approved[:count]))
+                ctx.emit("test_scenarios", json.dumps(ctx.metadata[SCENARIOS_KEY], default=str))
+                return await next(ctx)
         return await super().process(ctx, then)
+
+    def _approved(self, ctx: PipelineContext) -> list[dict]:
+        """The example runs approved with the plan, as dry-run scenarios."""
+        from app.layers.workflow.scenario_blueprint_layer import (
+            SCENARIO_BLUEPRINT_KEY, dry_run_scenarios)
+
+        runs = ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or []
+        definition = _definition(ctx)
+        if not runs or definition is None:
+            return []
+        return dry_run_scenarios(ctx.workflow_spec, runs, {s.id for s in definition.steps})
 
     def build_prompt(self, ctx: PipelineContext) -> tuple[str, str]:
         from app.config import settings
@@ -176,12 +206,14 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
         steps = [{"id": s.id, "type": getattr(s.type, "value", s.type), "description": s.description}
                  for s in definition.steps]
         return SCENARIO_SYSTEM_PROMPT, SCENARIO_USER_PROMPT.format(
-            goal=ctx.workflow_spec.goal,
+            goal=goal_text(ctx.workflow_spec),
             steps=json.dumps(steps, indent=2),
-            input_schema=json.dumps(definition.input_schema, indent=2)[:12000],
-            example=json.dumps(_example(definition), indent=2)[:6000],
+            input_schema=fit_json(definition.input_schema, 12000),
+            example=fit_json(_example(definition), 6000),
             contract=wiring_block(ctx.workflow_spec)
-                     + scenario_data.block(ctx.metadata.get(SCENARIO_DB_KEY)),
+                     + scenario_data.block(ctx.metadata.get(SCENARIO_DB_KEY))
+                     + _approved_block(self._approved(ctx), bool(
+                         (ctx.metadata.get(SCENARIO_DB_KEY) or {}).get("queries"))),
             count=max(1, settings.WORKFLOW_DRY_RUN_SCENARIOS),
         )
 
@@ -239,6 +271,19 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
         definition = _definition(ctx)
         ctx.metadata[SCENARIOS_KEY] = [{"name": "Designed example", "description": "The run form's example.",
                                         "input": _example(definition), "expect": []}]
+
+
+def _approved_block(approved: list[dict], database: bool) -> str:
+    """The example runs approved with the plan, for the scenario designer."""
+    if not approved:
+        return ""
+    how = ("Keep each one's case and outcome, but replace identifiers and values with ones "
+           "the DATABASE holds, and expectations with what follows from those rows."
+           if database else
+           "Use them as your first scenarios, input and expectations as given (adapt an input "
+           "only where the RUN INPUT SCHEMA requires it); design the rest around them.")
+    return ("\n\nAPPROVED EXAMPLE RUNS (the user approved these with the plan — the workflow "
+            "was built against them):\n" + fit_json(approved, 12000) + "\n" + how + "\n")
 
 
 async def _align_example(ctx: PipelineContext, layer_name: str) -> None:
@@ -443,6 +488,7 @@ async def run_scenario(ctx: PipelineContext, workflow_name: str, scenario: dict)
         if isinstance(schema, dict) and isinstance(result.output, (dict, list)):
             for p in schema_problems(result.output, schema, limit=3):
                 outcome["problems"].append(f"step '{result.step_id}' output does not match its record: {p}")
+                outcome.setdefault("off_record_steps", []).append(result.step_id)
     status = str(getattr(run.status, "value", run.status)).upper()
     if status != "COMPLETED" and not outcome["failed_steps"]:
         reason = (run.result or {}).get("error") if isinstance(run.result, dict) else None
@@ -472,7 +518,32 @@ async def run_scenario(ctx: PipelineContext, workflow_name: str, scenario: dict)
     outcome["passed"] = not outcome["problems"]
     outcome["steps_run"] = len(run.step_results)
     outcome["steps_completed"] = len(completed)
+    if not outcome["passed"]:
+        outcome["step_inputs"] = _activity_inputs(
+            steps, run.variables or {},
+            set(outcome["failed_steps"]) | set(outcome.get("off_record_steps") or [])
+            | {expectation_step(m["path"]) for m in outcome["expectation_misses"]})
     return outcome
+
+
+def _activity_inputs(steps: dict, variables: dict, suspects: set[str]) -> dict:
+    """The arguments each suspect activity step was called with in the run —
+    the input a rebuild of it must handle."""
+    from app.services.workflow_engine.step_runners import _resolve_arguments
+
+    out = {}
+    for sid in suspects:
+        step = steps.get(sid)
+        if step is None or str(getattr(step.type, "value", step.type)) != "tool":
+            continue
+        try:
+            arguments, missing = _resolve_arguments((step.config or {}).get("arguments") or {},
+                                                    variables, {})
+        except Exception:  # noqa: BLE001 — no input, no targeted rebuild
+            continue
+        if not missing:
+            out[sid] = arguments
+    return out
 
 
 # ── Is it the workflow or the expectation that is wrong? ───────────────────
@@ -524,15 +595,15 @@ async def review_expectations(ctx: PipelineContext, parent: str, round_no: int,
             data = parse_json(await decide(
                 ctx.client, model=settings.MISTRAL_ORCHESTRATOR_MODEL,
                 system=EXPECTATION_REVIEW_SYSTEM,
-                user=json.dumps({
-                    "GOAL": ctx.workflow_spec.goal,
+                user=fit_json({
+                    "GOAL": goal_text(ctx.workflow_spec),
                     "SCENARIO": {"name": scenario["name"], "description": scenario.get("description", "")},
                     "INPUT": scenario["input"],
                     "MISMATCHES": [{"index": n, "path": m["path"],
                                     "expected": {k: v for k, v in scenario["expect"][m["index"]].items()
                                                  if k != "path"},
                                     "workflow_value": m["actual"]} for n, m in enumerate(misses)],
-                }, indent=2, default=str)[:24_000],
+                }, 24_000),
                 phase="expectation review", timeout_ms=LONG_TIMEOUT_MS, temperature=0.0), None)
         except Exception as e:  # noqa: BLE001 — unreviewed expectations stay failures
             logger.warning("Expectation review failed for '%s': %s", scenario["name"], e)
@@ -672,11 +743,147 @@ def design_problems(outcome: dict) -> list[str]:
     return [p for p in outcome.get("problems") or [] if p not in transient]
 
 
-def _instruction(failed: list[dict]) -> str:
+# ── Each failure to its own fix ─────────────────────────────────────────────
+
+#: Failure kinds, each with one remedy (RUN_READY_GATE):
+#: activity — rebuild that activity with the input it failed on;
+#: wiring   — an argument, template, condition or transform: the AI repair;
+#: agent    — an agent's answer: the AI repair (its instructions, its output);
+#: input    — the run input was refused: the AI repair (the run form);
+#: other    — the AI repair.
+_STEP_PROBLEM = re.compile(r"^step '([^']+)' (failed|output does not match its record)")
+_WIRING = re.compile(r"unresolved|could not resolve|cannot resolve|not resolved|missing required "
+                     r"argument|unexpected (keyword )?argument|argument|parameter|has not run|"
+                     r"template|must be a (dictionary|dict|list|string|number)", re.I)
+
+
+def classify(problem: str, step_types: dict[str, str], outcome: dict) -> tuple[str, Optional[str]]:
+    """``(kind, step id)`` of one design problem of a failed scenario."""
+    match = _STEP_PROBLEM.match(problem)
+    step = match.group(1) if match else None
+    if match is None and problem.startswith("expected outcome not met"):
+        miss = next((m for m in outcome.get("expectation_misses") or [] if m.get("text") == problem), None)
+        step = expectation_step(miss["path"]) if miss else None
+    if step is None:
+        return ("input" if problem.startswith("the run crashed") and "input" in problem.lower()
+                else "other"), None
+    kind = step_types.get(step, "")
+    if kind == "tool":
+        if match is not None and match.group(2) == "failed" and _WIRING.search(problem):
+            return "wiring", step
+        return "activity", step
+    if kind == "agent":
+        return "agent", step
+    if kind in ("condition", "transform", "connector"):
+        return "wiring", step
+    return "other", step
+
+
+def _expected_output(scenario: dict, step: str) -> Optional[dict]:
+    """What the scenario fixes in ``step``'s output, as a partial output: ``{record: {field: v}}``."""
+    out: dict = {}
+    for e in scenario.get("expect") or []:
+        path = str(e.get("path") or "")
+        if expectation_step(path) != step or "equals" not in e:
+            continue
+        parts = path.split(".")[1:]
+        if not parts:
+            continue
+        node = out
+        for key in parts[:-1]:
+            node = node.setdefault(key, {})
+            if not isinstance(node, dict):
+                break
+        else:
+            node[parts[-1]] = e["equals"]
+    return out or None
+
+
+async def rebuild_failed_activities(ctx: PipelineContext, parent: str, round_no: int,
+                                    failed: list[dict], scenarios: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Rebuild each activity a failed scenario blames, with the input it failed on.
+
+    Returns ``(rebuilt, rest)``: the rebuilds that took, and the failed outcomes
+    with the problems those rebuilds answer taken out — for the AI repair.
+    Only activities this plan built are rebuilt; a shared, reused one stays
+    with the AI repair, which may change the workflow around it.
+    """
+    from app.layers.workflow.chain_check_layer import adopt_rebuild
+    from app.layers.workflow.tool_gap_layer import ACTIVITY_BUILT_KEY, ACTIVITY_TOOL_IDS_KEY
+    from app.services.code_rebuild import rebuild_from_failure
+
+    definition = _definition(ctx)
+    step_types = {s.id: str(getattr(s.type, "value", s.type)) for s in definition.steps}
+    tool_names = {s.id: (s.config or {}).get("tool_name") for s in definition.steps}
+    bindings = ctx.metadata.get("activity_bindings") or {}
+    ours = set(ctx.metadata.get(ACTIVITY_BUILT_KEY) or [])
+    tool_ids = ctx.metadata.get(ACTIVITY_TOOL_IDS_KEY) or {}
+    by_name = {sc["name"]: sc for sc in scenarios}
+
+    def cap_of(step: str) -> Optional[str]:
+        if step in bindings and bindings[step] == tool_names.get(step):
+            return step
+        return next((c for c, n in bindings.items() if n == tool_names.get(step)), None)
+
+    # step → the first failure of it with an input to rebuild against.
+    todo: dict[str, dict] = {}
+    for o in failed:
+        for problem in design_problems(o):
+            kind, step = classify(problem, step_types, o)
+            cap = cap_of(step) if kind == "activity" and step else None
+            if cap is None or cap not in ours or not tool_ids.get(cap):
+                continue
+            entry = todo.setdefault(step, {"cap": cap, "problems": [], "input": None, "expected": None})
+            entry["problems"].append(f"run '{o['name']}': {problem}")
+            if entry["input"] is None and (o.get("step_inputs") or {}).get(step) is not None:
+                entry["input"] = o["step_inputs"][step]
+                entry["expected"] = _expected_output(by_name.get(o["name"]) or {}, step)
+    todo = {s: e for s, e in todo.items() if e["input"] is not None}
+    if not todo:
+        return [], failed
+
+    rebuilt, answered = [], set()
+    for step, entry in todo.items():
+        prefix, label = f"rebuild{round_no}:{step}", f"Rebuild the activity of '{step}'"
+        emit_sublayer(ctx, parent, prefix, "active", label=label,
+                      summary="; ".join(entry["problems"])[:300])
+        try:
+            result = await rebuild_from_failure(
+                int(tool_ids[entry["cap"]]), error=entry["problems"][0][:600],
+                comment=("The workflow's dry run failed at this activity:\n- "
+                         + "\n- ".join(entry["problems"][:4])
+                         + "\nFix the logic for this input; keep the same input and output schema."),
+                failing_input=entry["input"], expected_output=entry["expected"], update_workflows=True)
+        except Exception as e:  # noqa: BLE001 — left to the AI repair
+            emit_sublayer(ctx, parent, prefix, "failed", label=label, error=str(e)[:300])
+            continue
+        if result.get("status") != "approved":
+            emit_sublayer(ctx, parent, prefix, "failed", label=label,
+                          error=str(result.get("message") or "the rebuild failed")[:300])
+            continue
+        adopt_rebuild(ctx, entry["cap"], result)
+        rebuilt.append({"step": step, "activity": result.get("tool_name"), "version": result.get("version")})
+        answered |= {p.split(": ", 1)[1] for p in entry["problems"]}
+        emit_sublayer(ctx, parent, prefix, "completed", label=label,
+                      summary=f"Rebuilt as {result.get('tool_name')} v{result.get('version')}")
+    rest = []
+    for o in failed:
+        left = [p for p in design_problems(o) if p not in answered]
+        if left:
+            rest.append({**o, "problems": left + list(o.get("transient_problems") or [])})
+    return rebuilt, rest
+
+
+def _instruction(failed: list[dict], routed: bool = False) -> str:
     lines = []
     for o in failed:
         lines.append(f"Scenario '{o['name']}':")
-        lines += [f"  - {p}" for p in design_problems(o)[:8]]
+        for p in design_problems(o)[:8]:
+            if routed:
+                kind, step = classify(p, o.get("_step_types") or {}, o)
+                lines.append(f"  - [{kind}" + (f", step {step}" if step else "") + f"] {p}")
+            else:
+                lines.append(f"  - {p}")
     return ("The workflow was dry-run on its test scenarios before review and these failed. Find "
             "the cause of each — wiring, a condition or transform, a template, or an activity's "
             "code — and fix it so every scenario passes. Change only what causes these failures. "
@@ -718,7 +925,8 @@ async def repair(ctx: PipelineContext, workflow_name: str, parent: str, round_no
     for attempt in range(1, PROPOSE_ATTEMPTS + 1):
         try:
             revision = await revisions.propose(
-                ctx.client, workflow_name, instruction=_instruction(failed), origin="planner",
+                ctx.client, workflow_name, instruction=_instruction(failed, routed=any("_step_types" in o for o in failed)),
+                origin="planner",
                 execution_id=execution_id, event_queue=_SubSink(ctx, parent, prefix, label))
         except Exception as e:  # noqa: BLE001
             if attempt == PROPOSE_ATTEMPTS:
@@ -809,7 +1017,9 @@ async def run_verification(ctx: PipelineContext, parent: str) -> dict:
     workflow_name = spec.workflow_name or getattr(spec.definition, "name", None)
     scenarios = ctx.metadata.get(SCENARIOS_KEY) or [
         {"name": "Designed example", "input": _example(spec.definition), "expect": []}]
-    rounds = max(0, settings.WORKFLOW_DRY_RUN_REPAIRS)
+    # Each failure to its own fix, over more rounds (RUN_READY_GATE).
+    routed = bool(getattr(settings, "RUN_READY_GATE", True))
+    rounds = max(0, int(settings.RUN_READY_REPAIR_ROUNDS) if routed else settings.WORKFLOW_DRY_RUN_REPAIRS)
     retries = max(0, int(getattr(settings, "WORKFLOW_DRY_RUN_TRANSIENT_RETRIES", 2)))
     history: list[dict] = []
     outcomes: list[dict] = []
@@ -922,7 +1132,19 @@ async def run_verification(ctx: PipelineContext, parent: str) -> dict:
                                      "summary": "; ".join(r["summary"] for r in relaxed)}
             continue
         errors_before = set(await _blocking_issues(ctx, definition)) if definition is not None else set()
-        fixed = await repair(ctx, workflow_name, parent, round_no + 1, to_fix)
+        rebuilt, rest = [], to_fix
+        if routed:
+            # A wrong activity result: that activity is rebuilt with the input it
+            # failed on. What is left goes to the AI repair, each problem labelled.
+            rebuilt, rest = await rebuild_failed_activities(ctx, parent, round_no + 1, to_fix, scenarios)
+            types = {s.id: str(getattr(s.type, "value", s.type)) for s in _definition(ctx).steps}
+            rest = [{**o, "_step_types": types} for o in rest]
+        fixed = await repair(ctx, workflow_name, parent, round_no + 1, rest) if rest else {"applied": False}
+        if rebuilt:
+            ctx.workflow_spec.definition = await asyncio.to_thread(get_workflow, workflow_name)
+            done = "rebuilt " + ", ".join(f"{r['activity']} v{r['version']}" for r in rebuilt)
+            fixed = {**fixed, "applied": True, "rebuilt": rebuilt,
+                     "summary": "; ".join(s for s in (done, fixed.get("summary")) if s)}
         history[-1]["repair"] = fixed
         if not fixed.get("applied"):
             break
@@ -950,7 +1172,9 @@ async def run_verification(ctx: PipelineContext, parent: str) -> dict:
               "inconclusive": len(not_completed), "rolled_back": rolled_back,
               "expectation_notes": path_notes}
     ctx.metadata[RESULT_KEY] = result
-    ctx.emit("dry_run", json.dumps(result, default=str))
+    shown = {**result, "scenarios": [{k: v for k, v in o.items() if k not in ("step_inputs", "_step_types")}
+                                     for o in outcomes]}
+    ctx.emit("dry_run", json.dumps(shown, default=str))
     return result
 
 

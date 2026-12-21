@@ -353,6 +353,8 @@ def _verify(monkeypatch, runs, *, repairs=2, retries=2, definition=None):
     monkeypatch.setattr(vl, "_live_catalog", no_catalog)
     monkeypatch.setattr(vl, "TRANSIENT_WAIT", 0.0)
     monkeypatch.setattr(settings, "WORKFLOW_DRY_RUN_REPAIRS", repairs)
+    # With the ready-to-run gate on, its rounds are the ones that apply.
+    monkeypatch.setattr(settings, "RUN_READY_REPAIR_ROUNDS", repairs)
     monkeypatch.setattr(settings, "WORKFLOW_DRY_RUN_TRANSIENT_RETRIES", retries)
     spec = WorkflowSpec(goal="g", workflow_name="disputes")
     spec.definition = current["definition"]

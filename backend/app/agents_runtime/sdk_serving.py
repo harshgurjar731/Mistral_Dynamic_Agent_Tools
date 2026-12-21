@@ -195,10 +195,15 @@ def write_project(row: dict) -> Path:
 
 def _env(row: dict) -> dict[str, str]:
     from app.agents_runtime import providers
-    from app.dependencies import current_mistral_api_key
+    from app.dependencies import current_mistral_api_key, current_mistral_base_url
 
     env = {k: v for k, v in os.environ.items() if not k.startswith(providers.SECRET_ENV_PREFIXES)}
     env["MISTRAL_API_KEY"] = current_mistral_api_key()
+    # The workspace's Mistral environment, under each name a reader of it uses:
+    # the Agents SDK (MISTRAL_API_URL), the Workflows SDK (SERVER_URL) and the
+    # backend code the served agent loads (MISTRAL_API_BASE_URL).
+    base = current_mistral_base_url()
+    env["MISTRAL_API_URL"] = env["SERVER_URL"] = env["MISTRAL_API_BASE_URL"] = base
     env["APP_WORKSPACE_ID"] = row.get("workspace_id") or ""
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(_BACKEND_DIR), env.get("PYTHONPATH", "")]))
     provider = row.get("provider") or MISTRAL

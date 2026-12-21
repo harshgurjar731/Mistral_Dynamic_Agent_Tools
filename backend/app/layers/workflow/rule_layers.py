@@ -22,6 +22,7 @@ import logging
 from app.config import settings
 from app.core.context import PipelineContext
 from app.layers.workflow.base import WorkflowStepLayer
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,8 @@ class WorkflowAgentRulesLayer(WorkflowStepLayer):
     """Choose optional agent rules for every agent the workflow will create."""
 
     name = "agent_rule_selection"
+    reads = ("capabilities.plan", "capabilities.agent")
+    writes = ("capabilities.agent",)
     label = "Choose rules for each agent"
     detail = "Decides which of your optional agent rules each new agent must follow."
 
@@ -67,7 +70,7 @@ class WorkflowAgentRulesLayer(WorkflowStepLayer):
                     tools=agent.tools or [],
                     connectors=agent.connectors or [],
                     libraries=agent.document_library_ids or [],
-                    requirements=json.dumps({"goal": spec.goal, "purpose": cap.purpose}),
+                    requirements=json.dumps({"goal": goal_text(spec), "purpose": cap.purpose}),
                 )
                 result = await select.select_rules(
                     ctx.client, "agent", subject, phase=f"rule selection ({cap.id})",

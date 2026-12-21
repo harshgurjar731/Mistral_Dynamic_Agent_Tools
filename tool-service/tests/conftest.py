@@ -23,6 +23,8 @@ os.environ["STRICT_ACTIVITY_SPEC"] = "true"
 os.environ["RUNTIME_SETTINGS_PATH"] = os.path.join(_TMP, "runtime_settings.json")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Never read the developer's .env (real models, a real key): code defaults only.
+os.environ["APP_ENV_FILE"] = ""
 
 import pytest  # noqa: E402
 

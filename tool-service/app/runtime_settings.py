@@ -158,6 +158,11 @@ DEFS: list[SettingDef] = [
                "Kept in tool-service/.env only, never sent to the browser.",
                type="secret", apply="restart", editable=False, impact=_BUILD,
                used_in=("app/llm/client.py", "app/services/mcp_publisher.py")),
+    SettingDef("MISTRAL_API_BASE_URL", "ts_runtime", "Mistral API base URL",
+               "Where this service's own key is used. Calls made for a workspace go to that "
+               "workspace's base URL, which the backend sends with its key.",
+               type="string", apply="restart", editable=False, impact=_BUILD,
+               used_in=("app/workspace_key.py", "app/llm/client.py")),
 ]
 
 _ROUTE_JOBS = {

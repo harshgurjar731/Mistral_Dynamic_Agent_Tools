@@ -75,6 +75,7 @@ def test_failures_are_repaired_and_the_scenarios_run_again(monkeypatch):
              {"step_policy_output": good}),
     ])
     monkeypatch.setattr(settings, "WORKFLOW_DRY_RUN_REPAIRS", 2)
+    monkeypatch.setattr(settings, "RUN_READY_REPAIR_ROUNDS", 2)
     repairs = []
 
     async def fake_repair(ctx, name, parent, round_no, failed):

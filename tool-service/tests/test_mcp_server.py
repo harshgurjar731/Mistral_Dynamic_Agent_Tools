@@ -103,7 +103,7 @@ def test_publisher_uses_the_2x_connector_api(monkeypatch):
             seen["activated"] = (connector_id, consumer_scope)
 
     class FakeMistral:
-        def __init__(self, api_key):
+        def __init__(self, api_key, server_url=None):
             self.beta = SimpleNamespace(connectors=FakeConnectors())
 
     monkeypatch.setattr(mistralai.client, "Mistral", FakeMistral)

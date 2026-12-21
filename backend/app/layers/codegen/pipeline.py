@@ -55,9 +55,10 @@ def _default_client():
     from app.config import settings
     from app.observability import instrument_client
 
-    from app.dependencies import current_mistral_api_key
+    from app.dependencies import current_mistral_api_key, current_mistral_base_url
 
-    return instrument_client(Mistral(api_key=current_mistral_api_key()))
+    return instrument_client(Mistral(api_key=current_mistral_api_key(),
+                                     server_url=current_mistral_base_url()))
 
 
 async def resolve_code_need(

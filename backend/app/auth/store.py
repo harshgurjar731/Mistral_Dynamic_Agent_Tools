@@ -329,7 +329,8 @@ def delete_role(role_id: str, *, reassign_to: str = None, actor: Any = None) -> 
 
 # ── Workspaces ──────────────────────────────────────────────────────────────
 
-_key_cache: dict[str, tuple[Optional[str], float]] = {}
+#: workspace id → ((key, base URL), loaded at).
+_key_cache: dict[str, tuple[tuple[Optional[str], Optional[str]], float]] = {}
 _key_lock = threading.Lock()
 _KEY_TTL = 60.0
 
@@ -345,17 +346,20 @@ def _forget_key(workspace_id: str) -> None:
         pass
 
 
-def workspace_key(workspace_id: str) -> Optional[str]:
-    """The Mistral key a workspace's calls use. None when it has none or is disabled."""
+def _workspace_access(workspace_id: str) -> tuple[Optional[str], Optional[str]]:
+    """(key, base URL) of a workspace, cached for a minute. Key None: none or disabled."""
     now = time.monotonic()
     with _key_lock:
         hit = _key_cache.get(workspace_id)
         if hit and now - hit[1] < _KEY_TTL:
             return hit[0]
     key: Optional[str] = None
+    base: Optional[str] = None
     try:
         with _db() as db:
             ws = db.get(Workspace, workspace_id)
+            if ws is not None:
+                base = ws.mistral_base_url or None
             if ws is not None and not ws.disabled:
                 if ws.key_source == "platform":
                     from app.config import settings
@@ -367,8 +371,42 @@ def workspace_key(workspace_id: str) -> Optional[str]:
         logger.error("Could not load the Mistral key of workspace %s: %s", workspace_id, e)
         key = None
     with _key_lock:
-        _key_cache[workspace_id] = (key, now)
-    return key
+        _key_cache[workspace_id] = ((key, base), now)
+    return key, base
+
+
+def workspace_key(workspace_id: str) -> Optional[str]:
+    """The Mistral key a workspace's calls use. None when it has none or is disabled."""
+    return _workspace_access(workspace_id)[0]
+
+
+def workspace_base_url(workspace_id: str) -> str:
+    """The Mistral base URL a workspace's calls go to.
+
+    Its own, chosen when it was created; the platform's MISTRAL_API_BASE_URL
+    for a workspace saved before workspaces had one.
+    """
+    return (_workspace_access(workspace_id)[1] or mistral_keys.platform_base_url()).rstrip("/")
+
+
+def _base_of(w: Workspace) -> str:
+    return (w.mistral_base_url or mistral_keys.platform_base_url()).rstrip("/")
+
+
+def _environment_and_url(environment: Optional[str], base_url: Optional[str]) -> tuple[str, str]:
+    """Check a workspace's environment choice and URL; an empty URL takes the suggested one."""
+    env = (environment or "").strip().lower() or "serverless"
+    if env not in mistral_keys.ENVIRONMENT_IDS:
+        raise AuthError("Choose the workspace's Mistral environment: "
+                        + ", ".join(mistral_keys.ENVIRONMENT_IDS) + ".", 422, "environment")
+    url = (base_url or "").strip() or mistral_keys.suggested_url(env)
+    if not url:
+        raise AuthError(f"No URL is suggested for the {env} environment yet: enter its base URL, "
+                        "or set it on the Settings page.", 422, "base_url")
+    try:
+        return env, mistral_keys.normalise_base_url(url)
+    except mistral_keys.BadBaseUrl as e:
+        raise AuthError(str(e), 422, "base_url") from e
 
 
 def _member_counts(db) -> dict[str, int]:
@@ -382,6 +420,9 @@ def _ws_dict(w: Workspace, members: int = 0) -> dict:
         "key_source": w.key_source, "key_hint": w.key_hint, "key_status": w.key_status,
         "key_checked_at": _iso(w.key_checked_at), "key_error": w.key_error,
         "key_rotated_at": _iso(w.key_rotated_at), "is_default": bool(w.is_default),
+        "mistral_environment": w.mistral_environment
+        or mistral_keys.environment_of(_base_of(w)),
+        "mistral_base_url": _base_of(w), "base_url_inherited": not w.mistral_base_url,
         "disabled": bool(w.disabled), "members": members, "created_by": w.created_by,
         "created_at": _iso(w.created_at), "updated_at": _iso(w.updated_at),
     }
@@ -411,7 +452,10 @@ def ensure_default_workspace() -> Optional[str]:
             if db.query(Workspace).filter(Workspace.name == name).first():
                 name = "Default workspace"
             key = settings.MISTRAL_API_KEY or ""
+            platform_url = mistral_keys.platform_base_url()
             ws = Workspace(id=_id(), name=name, key_source="platform", is_default=True,
+                           mistral_base_url=platform_url,
+                           mistral_environment=mistral_keys.environment_of(platform_url),
                            description="Owns everything created before workspaces existed. "
                                        "Uses the platform's MISTRAL_API_KEY.",
                            key_fingerprint=mistral_keys.fingerprint(key) if key else None,
@@ -453,7 +497,8 @@ def get_workspace(workspace_id: str) -> dict:
     return out
 
 
-def _check_new_key(db, api_key: str, *, exclude: str = None) -> mistral_keys.KeyCheck:
+def _check_new_key(db, api_key: str, *, exclude: str = None,
+                   base_url: Optional[str] = None) -> mistral_keys.KeyCheck:
     from app.config import settings
 
     key = mistral_keys.normalise(api_key)
@@ -471,30 +516,41 @@ def _check_new_key(db, api_key: str, *, exclude: str = None) -> mistral_keys.Key
             and not exclude:
         raise AuthError("This is the platform's own key, which the Default workspace uses.", 409,
                         "duplicate_key")
-    check = mistral_keys.verify(key)
+    check = mistral_keys.verify(key, base_url)
     if not check.ok:
-        status = 422 if check.status == "invalid" else 503
+        status = 422 if check.status in ("invalid", "error") else 503
         raise AuthError(check.message, status, f"key_{check.status}")
     return check
 
 
-def check_key(api_key: str) -> dict:
-    """Verify a key without saving it — the "Test key" button."""
+def mistral_environments() -> dict:
+    """The new-workspace form's environment choices, each with its suggested URL."""
+    return {"environments": mistral_keys.environments(),
+            "platform_base_url": mistral_keys.platform_base_url(), "default": "serverless"}
+
+
+def check_key(api_key: str, *, environment: str = None, base_url: str = None) -> dict:
+    """Verify a key at the chosen environment's URL without saving it — the "Test key" button."""
+    env, url = _environment_and_url(environment, base_url)
     with _db() as db:
-        check = _check_new_key(db, api_key)
-    return {"ok": True, "status": check.status, "message": check.message, "models": check.models}
+        check = _check_new_key(db, api_key, base_url=url)
+    return {"ok": True, "status": check.status, "message": check.message, "models": check.models,
+            "mistral_environment": env, "mistral_base_url": url}
 
 
-def create_workspace(*, name: str, api_key: str, description: str = "", actor: Any = None) -> dict:
+def create_workspace(*, name: str, api_key: str, description: str = "", environment: str = None,
+                     base_url: str = None, actor: Any = None) -> dict:
     name = _name(name, "workspace name", 80)
+    env, url = _environment_and_url(environment, base_url)
     with _db() as db:
         if db.query(Workspace).filter(func.lower(Workspace.name) == name.lower()).first():
             raise AuthError(f"A workspace named “{name}” already exists.", 409, "duplicate")
-        check = _check_new_key(db, api_key)
+        check = _check_new_key(db, api_key, base_url=url)
         ws_id = _id()
         key = mistral_keys.normalise(api_key)
         w = Workspace(
             id=ws_id, name=name, description=(description or "").strip()[:500],
+            mistral_environment=env, mistral_base_url=url,
             key_source="stored", key_version=1,
             key_ciphertext=mistral_keys.encrypt(key, workspace_id=ws_id, version=1),
             key_fingerprint=mistral_keys.fingerprint(key), key_hint=mistral_keys.hint(key),
@@ -503,13 +559,28 @@ def create_workspace(*, name: str, api_key: str, description: str = "", actor: A
         )
         db.add(w)
         _audit(db, "workspace.create", actor=actor, target_type="workspace", target_id=ws_id,
-               workspace_id=ws_id, detail={"name": name, "key": w.key_hint, "models": check.models})
+               workspace_id=ws_id, detail={"name": name, "key": w.key_hint, "models": check.models,
+                                          "environment": env, "base_url": url})
         db.commit()
         return _ws_dict(w)
 
 
+def _stored_key(w: Workspace) -> Optional[str]:
+    if w.key_source == "platform":
+        from app.config import settings
+
+        return settings.MISTRAL_API_KEY or None
+    if w.key_ciphertext:
+        try:
+            return mistral_keys.decrypt(w.key_ciphertext, workspace_id=w.id)
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
 def update_workspace(workspace_id: str, *, name: str = None, description: str = None,
-                     disabled: bool = None, actor: Any = None) -> dict:
+                     disabled: bool = None, environment: str = None, base_url: str = None,
+                     actor: Any = None) -> dict:
     with _db() as db:
         w = db.get(Workspace, workspace_id)
         if w is None:
@@ -525,6 +596,21 @@ def update_workspace(workspace_id: str, *, name: str = None, description: str = 
             w.name = name
         if description is not None:
             w.description = description.strip()[:500]
+        if environment is not None or base_url is not None:
+            env, url = _environment_and_url(environment or w.mistral_environment, base_url)
+            if url != _base_of(w) or env != w.mistral_environment:
+                # The key must work at the new URL, or every call would fail.
+                key = _stored_key(w)
+                if key:
+                    check = mistral_keys.verify(key, url)
+                    if not check.ok:
+                        status = 422 if check.status in ("invalid", "error") else 503
+                        raise AuthError("The workspace's key does not work at " + url + ": "
+                                        + check.message, status, f"key_{check.status}")
+                    w.key_status, w.key_error, w.key_checked_at = "valid", None, _now()
+                changes["mistral_base_url"] = [_base_of(w), url]
+                changes["mistral_environment"] = [w.mistral_environment, env]
+                w.mistral_environment, w.mistral_base_url = env, url
         if disabled is not None and bool(disabled) != bool(w.disabled):
             if w.is_default and disabled:
                 raise AuthError("The Default workspace cannot be disabled.", 409, "default")
@@ -546,20 +632,11 @@ def recheck_key(workspace_id: str, *, actor: Any = None) -> dict:
         w = db.get(Workspace, workspace_id)
         if w is None:
             raise AuthError("That workspace does not exist.", 404, "not_found")
-        key = None
-        if w.key_source == "platform":
-            from app.config import settings
-
-            key = settings.MISTRAL_API_KEY
-        elif w.key_ciphertext:
-            try:
-                key = mistral_keys.decrypt(w.key_ciphertext, workspace_id=w.id)
-            except Exception:
-                key = None
+        key = _stored_key(w)
         if not key:
             w.key_status, w.key_error = "invalid", "No key is stored for this workspace."
         else:
-            check = mistral_keys.verify(key)
+            check = mistral_keys.verify(key, _base_of(w))
             if check.status in ("valid", "invalid"):
                 w.key_status = check.status
             w.key_error = None if check.ok else check.message
@@ -595,11 +672,12 @@ def rotate_key(workspace_id: str, *, api_key: str, allow_other_workspace: bool =
         if w.key_source == "platform":
             raise AuthError("The Default workspace uses the platform's MISTRAL_API_KEY — change "
                             "it on the Settings page.", 409, "default")
-        check = _check_new_key(db, api_key, exclude=w.id)
+        check = _check_new_key(db, api_key, exclude=w.id, base_url=_base_of(w))
         new_key = mistral_keys.normalise(api_key)
         old_key = (mistral_keys.decrypt(w.key_ciphertext, workspace_id=w.id)
                    if w.key_ciphertext else "")
-        same = mistral_keys.same_workspace(old_key, new_key) if old_key else None
+        same = (mistral_keys.same_workspace(old_key, new_key, _base_of(w))
+                if old_key else None)
         if same is False and not allow_other_workspace:
             raise AuthError(
                 "This key belongs to a different Mistral workspace: the agents, libraries and "

@@ -318,12 +318,26 @@ def _database_fields(databases: list[DeploymentDatabaseRef]) -> list[DeploymentS
     return fields
 
 
+def _workspace_base_url() -> str:
+    """The calling workspace's Mistral base URL; Mistral's public one outside a workspace."""
+    try:
+        from app.dependencies import current_mistral_base_url
+
+        return current_mistral_base_url()
+    except Exception:  # noqa: BLE001 — packaging must not fail on it
+        return "https://api.mistral.ai"
+
+
 def _setup_fields(name: str, tools: list[DeploymentDynamicTool],
                   connectors: list[DeploymentConnectorRef], uses_kg: bool) -> list[DeploymentSetupField]:
     fields = [
         DeploymentSetupField(key="MISTRAL_API_KEY", label="Mistral API key", secret=True, required=True,
                              help="Key of the workspace the worker runs in. Runs started from this "
                                   "app reach it only if it is this app's workspace."),
+        DeploymentSetupField(key="SERVER_URL", label="Mistral API base URL", required=True,
+                             default=_workspace_base_url(),
+                             help="The Mistral environment the key belongs to (serverless, "
+                                  "development). Prefilled with this workspace's."),
         DeploymentSetupField(key="DEPLOYMENT_NAME", label="Worker queue", required=True,
                              default=f"{name}-worker",
                              help="The task queue the worker polls. Must differ from any other worker's."),
@@ -640,6 +654,10 @@ def _env_values(manifest: DeploymentManifest, sql, setup: DeploymentSetup | None
         rows.append((f.group, f.key, value))
     rows += [("worker", "MISTRAL_WORKER_ENABLED", "true"),
              ("worker", "DATABASE_URL", "sqlite:///./sql_app.db")]
+    # SERVER_URL is the Workflows SDK's name; the backend code reads this one.
+    server_url = next((v for _, k, v in rows if k == "SERVER_URL"), "")
+    if server_url:
+        rows.append(("worker", "MISTRAL_API_BASE_URL", server_url))
     if sql is not None and sql.mode == "container":
         rows.append(("database", "SQL_DB_PASSWORD", given.get("SQL_DB_PASSWORD") or generated["SQL_DB_PASSWORD"]))
     if sql is not None and sql.mode == "external":

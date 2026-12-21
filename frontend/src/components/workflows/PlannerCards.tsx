@@ -53,6 +53,8 @@ import {
   type RulesSelectedView,
 } from "@/components/pipeline/DecisionCards";
 import { PrerequisitesCard, type PrerequisitesEvent } from "@/components/vault/PrerequisitesCard";
+import { PlanBlueprintView } from "@/components/plan/PlanBlueprintView";
+import type { PlanBlueprint, PlanScenario } from "@/types";
 
 /* ── Step model ────────────────────────────────────────────────────────── */
 
@@ -89,6 +91,14 @@ export type PlannerStepType =
   | "test_scenarios"
   | "dry_run"
   | "process_traceability"
+  | "requirements"
+  | "requirement_coverage"
+  | "plan_blueprint"
+  | "plan_change"
+  | "plan_approved"
+  | "scenario_blueprint"
+  | "chain_check"
+  | "readiness"
   | "fatal_error"
   | "error";
 
@@ -135,6 +145,14 @@ export const PLANNER_CARD_OWNER: Partial<Record<PlannerStepType, string>> = {
   test_scenarios: "scenario_design",
   dry_run: "workflow_dry_run",
   process_traceability: "workflow_validation",
+  requirements: "requirement_ledger",
+  requirement_coverage: "workflow_validation",
+  plan_blueprint: "plan_review",
+  plan_change: "plan_review",
+  plan_approved: "plan_review",
+  scenario_blueprint: "scenario_blueprint",
+  chain_check: "activity_chain_check",
+  readiness: "readiness_gate",
 };
 
 export const PLANNER_CARD_EVENTS = new Set<string>(Object.keys(PLANNER_CARD_OWNER));
@@ -1889,6 +1907,266 @@ function TraceabilityCard({ data }: { data: TraceabilityData }) {
   );
 }
 
+interface RequirementItem {
+  id: string;
+  type: string;
+  text: string;
+  quote?: string;
+  status?: string;
+  reason?: string;
+}
+
+interface RequirementsData {
+  items?: RequirementItem[];
+  summary?: string;
+  dropped?: string[];
+}
+
+/** The request as numbered requirements, each quoted from what the user wrote. */
+function RequirementsCard({ data }: { data: RequirementsData }) {
+  const items = data.items ?? [];
+  const [open, setOpen] = useState(false);
+  const shown = open ? items : items.slice(0, 8);
+  return (
+    <CardShell
+      icon={<ListChecks className="size-3 text-primary" />}
+      title={`${items.length} requirement${items.length === 1 ? "" : "s"} in your request`}
+    >
+      {data.summary ? <p className="mb-2 text-muted-foreground">{data.summary}</p> : null}
+      <ul className="space-y-1.5">
+        {shown.map((r) => (
+          <li key={r.id} className="text-[11px]">
+            <span className="font-mono text-muted-foreground">{r.type}</span> {r.text}
+            {r.quote && r.quote !== r.text ? (
+              <span className="block pl-3 text-muted-foreground italic">“{r.quote}”</span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {items.length > 8 ? (
+        <button
+          type="button"
+          className="mt-2 text-[11px] text-primary hover:underline"
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? "Show fewer" : `Show all ${items.length}`}
+        </button>
+      ) : null}
+      {data.dropped?.length ? (
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          {data.dropped.length} dropped: their quotes are not in your request.
+        </p>
+      ) : null}
+    </CardShell>
+  );
+}
+
+interface RequirementCoverageData {
+  total?: number;
+  covered?: number;
+  out_of_scope?: number;
+  uncovered?: { id: string; type: string; text: string }[];
+}
+
+/** Which of the user's requirements a step carries out. */
+function RequirementCoverageCard({ data }: { data: RequirementCoverageData }) {
+  const total = data.total ?? 0;
+  if (!total) return null;
+  const uncovered = data.uncovered ?? [];
+  return (
+    <CardShell
+      icon={<ListChecks className="size-3 text-primary" />}
+      title={`Requirements carried out: ${data.covered ?? 0} of ${total}`}
+      tone={
+        uncovered.length ? "border-amber/30 bg-amber/5" : "border-border bg-background-elevated/40"
+      }
+    >
+      {data.out_of_scope ? (
+        <p className="mb-1 text-muted-foreground">{data.out_of_scope} out of scope.</p>
+      ) : null}
+      {uncovered.length ? (
+        <ul className="space-y-1">
+          {uncovered.map((u) => (
+            <li key={u.id} className="text-[11px]">
+              <span className="font-mono text-amber">{u.type}</span> {u.text}{" "}
+              <span className="text-muted-foreground">→ no step carries it out</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground">Every requirement is carried out by a step.</p>
+      )}
+    </CardShell>
+  );
+}
+
+/** The example runs designed with the plan: what every step is built against. */
+function ExampleRunsCard({ data }: { data: PlanScenario[] }) {
+  if (!data.length) return null;
+  return (
+    <CardShell
+      icon={<ListChecks className="size-3 text-primary" />}
+      title={`Example runs: ${data.length}`}
+    >
+      <ul className="space-y-1">
+        {data.map((s) => (
+          <li key={s.name} className="text-[11px]">
+            <span className="font-semibold text-foreground">{s.name}</span>
+            {s.outcome ? <span className="text-muted-foreground"> → {s.outcome}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </CardShell>
+  );
+}
+
+interface ChainCheckData {
+  scenarios?: number;
+  checked?: number;
+  failures?: { step: string; activity: string; scenario: string; problem: string }[];
+  rebuilt?: { step: string; activity: string; version: number }[];
+  corrected?: { scenario: string; record: string; step: string }[];
+  skipped?: { step: string; reason: string }[];
+  passed?: boolean;
+}
+
+/** The built activities, run together on the example runs. */
+function ChainCheckCard({ data }: { data: ChainCheckData }) {
+  const failures = data.failures ?? [];
+  const rebuilt = data.rebuilt ?? [];
+  return (
+    <CardShell
+      icon={<ListChecks className="size-3 text-primary" />}
+      title={
+        data.passed
+          ? `Activities agree with each other: ${data.checked ?? 0} result(s) on ${data.scenarios ?? 0} run(s)`
+          : `${failures.length} activity result(s) still wrong together`
+      }
+      tone={
+        failures.length ? "border-amber/30 bg-amber/5" : "border-border bg-background-elevated/40"
+      }
+    >
+      {rebuilt.length ? (
+        <p className="text-[11px] text-muted-foreground">
+          Rebuilt: {rebuilt.map((r) => `${r.activity} v${r.version}`).join(", ")}
+        </p>
+      ) : null}
+      {data.corrected?.length ? (
+        <p className="text-[11px] text-muted-foreground">
+          {data.corrected.length} example value(s) corrected by the independent reference check.
+        </p>
+      ) : null}
+      {failures.length ? (
+        <ul className="mt-1 space-y-1">
+          {failures.map((f, i) => (
+            <li key={i} className="text-[11px]">
+              <span className="font-mono text-amber">{f.activity}</span> on {f.scenario}:{" "}
+              {f.problem}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </CardShell>
+  );
+}
+
+interface ReadinessData {
+  status: "ready" | "not_ready";
+  problems?: { check: string; step?: string | null; cause: string; tried?: string }[];
+  unchecked?: { check: string; reason: string }[];
+}
+
+/** Ready to run, or what still stands in the way. */
+function ReadinessCard({ data }: { data: ReadinessData }) {
+  const problems = data.problems ?? [];
+  const ready = data.status === "ready";
+  return (
+    <CardShell
+      icon={<ListChecks className={`size-3 ${ready ? "text-emerald" : "text-amber"}`} />}
+      title={ready ? "Ready to run" : `Not ready to run: ${problems.length} problem(s)`}
+      tone={ready ? "border-emerald/30 bg-emerald/5" : "border-amber/30 bg-amber/5"}
+    >
+      {problems.length ? (
+        <ul className="space-y-1">
+          {problems.map((p, i) => (
+            <li key={i} className="text-[11px]">
+              <span className="font-mono text-amber">{p.check}</span> {p.cause}
+              {p.tried ? <span className="text-muted-foreground"> (tried: {p.tried})</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[11px] text-muted-foreground">
+          Every example run passes, and every secret, connector, database statement, activity and
+          agent it uses was checked.
+        </p>
+      )}
+      {data.unchecked?.length ? (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          Could not be checked: {data.unchecked.map((u) => u.check).join(", ")}.
+        </p>
+      ) : null}
+      {!ready ? (
+        <p className="mt-1 text-[11px] text-muted-foreground">
+          It stays a draft unless you accept it as it is in the review.
+        </p>
+      ) : null}
+    </CardShell>
+  );
+}
+
+/** The plan shown for review — kept on the page while it is built. */
+function PlanBlueprintCard({ data }: { data: PlanBlueprint }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <CardShell
+      icon={<GitBranch className="size-3 text-primary" />}
+      title={`Planned workflow${data.round > 1 ? ` (round ${data.round})` : ""}: ${
+        data.steps.length
+      } steps`}
+    >
+      <button
+        type="button"
+        className="text-[11px] text-primary hover:underline"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? "Hide the plan" : "Show the plan"}
+      </button>
+      {open ? <PlanBlueprintView blueprint={data} className="mt-2" /> : null}
+    </CardShell>
+  );
+}
+
+interface PlanChangeData {
+  round: number;
+  message: string;
+  restart_at: string;
+  checklist?: string[];
+  superseded?: string[];
+}
+
+function PlanChangeCard({ data }: { data: PlanChangeData }) {
+  return (
+    <CardShell
+      icon={<RefreshCw className="size-3 text-amber" />}
+      title={`Change requested (round ${data.round})`}
+    >
+      <p className="text-foreground">“{data.message}”</p>
+      <p className="mt-1 text-muted-foreground">
+        Re-planned from <span className="font-mono">{data.restart_at}</span>
+        {data.superseded?.length ? `; replaces ${data.superseded.join(", ")}` : ""}.
+      </p>
+      {data.checklist?.length ? (
+        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
+          {data.checklist.map((c) => (
+            <li key={c}>{c}</li>
+          ))}
+        </ul>
+      ) : null}
+    </CardShell>
+  );
+}
+
 /** The card for one payload. */
 export function renderPlannerCard(step: PlannerStep): ReactNode {
   const c = step.content;
@@ -1959,6 +2237,28 @@ export function renderPlannerCard(step: PlannerStep): ReactNode {
       return <DryRunCard data={c as DryRunData} />;
     case "process_traceability":
       return <TraceabilityCard data={c as TraceabilityData} />;
+    case "requirements":
+      return <RequirementsCard data={c as RequirementsData} />;
+    case "requirement_coverage":
+      return <RequirementCoverageCard data={c as RequirementCoverageData} />;
+    case "plan_blueprint":
+      return <PlanBlueprintCard data={c as PlanBlueprint} />;
+    case "plan_change":
+      return <PlanChangeCard data={c as PlanChangeData} />;
+    case "chain_check":
+      return <ChainCheckCard data={c as ChainCheckData} />;
+    case "readiness":
+      return <ReadinessCard data={c as ReadinessData} />;
+    case "scenario_blueprint":
+      return <ExampleRunsCard data={Array.isArray(c) ? (c as PlanScenario[]) : []} />;
+    case "plan_approved": {
+      const a = c as { round?: number; by?: string };
+      return (
+        <p className="mt-2 text-[11px] text-emerald">
+          {a.by === "auto" ? "Approved automatically: nobody could be asked." : "Plan approved."}
+        </p>
+      );
+    }
     default:
       return null;
   }

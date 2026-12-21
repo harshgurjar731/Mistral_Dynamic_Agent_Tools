@@ -85,6 +85,21 @@ _REF_RE = re.compile(r"\{{2,}\s*([^{}\s]+?)\s*\}{2,}")
 _STEP_OUTPUT_RE = re.compile(r"^step_.+_output$")
 
 
+def ref_name(token: str) -> str | None:
+    """The variable a ``{{token}}`` reads, or None for a tag that reads none.
+
+    A model writing a prompt sometimes uses Mustache: a section ``{{#x}}…{{/x}}``,
+    an inverted section ``{{^x}}``, a comment ``{{! …}}``, a partial ``{{> x}}``.
+    A section reads ``x``; its closing tag, a comment and a partial read nothing.
+    Read as names, ``#x`` and ``/x`` became two required run inputs that no run
+    could give, and every example run failed on them.
+    """
+    t = (token or "").strip()
+    if not t or t[0] in "/!>" or t == "else":
+        return None
+    return t.lstrip("#^&").strip() or None
+
+
 # ── Fields ──────────────────────────────────────────────────────────────────
 
 
@@ -183,7 +198,8 @@ def describe_accept(field: dict) -> str:
 def _collect(value: Any, into: set[str]) -> None:
     if isinstance(value, str):
         for m in _REF_RE.finditer(value):
-            root = m.group(1).split(".")[0]
+            name = ref_name(m.group(1))
+            root = name.split(".")[0] if name else ""
             if root:
                 into.add(root)
     elif isinstance(value, dict):

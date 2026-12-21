@@ -56,6 +56,12 @@ def verification_state(ctx: PipelineContext) -> tuple[bool, str]:
         return False, (f"{good} of {len(scenarios)} test scenario(s) pass"
                        + (f"; {waiting} could not be completed because the model service did not "
                           "answer — not a fault of the workflow" if waiting else ""))
+    from app.layers.workflow.readiness_layer import blocks
+
+    # What the dry run stubbed, checked live: secrets, connectors, databases…
+    why = blocks(ctx)
+    if why:
+        return False, why
     return True, ""
 
 
@@ -84,6 +90,33 @@ _REVIEWED_HASH_KEY = "workflow_reviewed_hash"
 #: wiring it — but defects in a finished plan: each one means a step, and the
 #: business rule it carries, silently never runs.
 _PLANNER_BLOCKING = {"step.unreachable", "step.multiple_next"}
+
+
+def _requirement_coverage(ctx: PipelineContext, step_ids: set[str]) -> list[dict]:
+    """Warnings for the user's requirements no step of the workflow carries out.
+
+    A requirement is carried out by the capabilities decomposition assigned it
+    to, when they are still steps. Recorded as ``requirement_coverage`` and sent
+    to the timeline. Advisory: what blocks a workflow that does not do what was
+    asked is its scenarios failing, not this count.
+    """
+    from app.requirements import ledger
+
+    if not ledger.active(ctx):
+        return []
+    cov = ledger.coverage(ctx.workflow_spec)
+    by_req = {r: [c for c in caps if c in step_ids] for r, caps in cov["by_requirement"].items()}
+    known = ledger.by_id(ctx.workflow_spec)
+    uncovered = [r for r, steps in by_req.items() if not steps]
+    summary = {"total": cov["total"], "covered": cov["total"] - len(uncovered),
+               "out_of_scope": cov["out_of_scope"], "by_requirement": by_req,
+               "uncovered": [{"id": r, "type": known[r]["type"], "text": known[r]["text"]}
+                             for r in uncovered]}
+    ctx.metadata["requirement_coverage"] = summary
+    ctx.emit("requirement_coverage", json.dumps(summary, default=str))
+    return [{"severity": "warning", "code": "requirement_uncovered",
+             "message": f"No step carries out the requirement '{known[r]['text'][:200]}' ({r})."}
+            for r in uncovered]
 
 
 def _process_coverage(ctx: PipelineContext, layer: str, step_ids: set[str]) -> list[dict]:
@@ -226,6 +259,8 @@ class WorkflowValidationLayer(WorkflowStepLayer):
             # Advisory only: a mandatory control of the run's process that no
             # step performs. Never blocks — the user's goal may rightly omit it.
             *_process_coverage(ctx, self.name, step_ids),
+            # Advisory too: a requirement of the user's no step carries out.
+            *_requirement_coverage(ctx, step_ids),
             # Governance (reflection and review where actions are costly) and
             # the must/avoid guidance the build applied.
             *governance_checks.governance_issues(spec, definition),
@@ -670,6 +705,14 @@ class WorkflowReviewLayer(WorkflowStepLayer):
                     good = sum(1 for o in dry["scenarios"] if o["passed"])
                     last_test["summary"] = (f"{last_test.get('summary', '')}; "
                                             f"{good} of {len(dry['scenarios'])} scenario(s) pass").strip("; ")
+                from app.layers.workflow.readiness_layer import READINESS_KEY
+
+                if _settings.RUN_READY_GATE and ctx.metadata.get(READINESS_KEY) is not None:
+                    # Tested again: whether it is ready to run is decided again.
+                    from app.layers.workflow.readiness_layer import READY, assess
+
+                    ready = await assess(ctx)
+                    last_test["ready"] = ready["status"] == READY
                 ctx.emit("workflow_test", json.dumps(last_test, default=str))
                 continue
             if choice == "rollback":

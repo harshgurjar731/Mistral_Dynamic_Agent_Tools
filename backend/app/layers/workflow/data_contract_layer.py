@@ -35,8 +35,9 @@ import re
 from typing import Any, Optional
 
 from app.core.context import PipelineContext
-from app.core.decision import LONG_TIMEOUT_MS
+from app.core.decision import LONG_TIMEOUT_MS, fit_json
 from app.layers.workflow.base import WorkflowDecisionLayer
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +215,59 @@ def check_contract(contract: Optional[dict], capabilities: list) -> list[str]:
     return problems
 
 
+def _fold_extra_records(capabilities: list, contract: dict) -> list[str]:
+    """One record per step: the other records a step is named as the origin of
+    become fields of the one it produces. Returns notes.
+
+    A model often splits a step's output into one record per figure (the
+    instalment, DSCR and LTV of a metrics step) and leaves the step producing
+    none, or adds a side record (the decision's reasons) next to the one it
+    produces. Both break "every step returns one record", and two repairs did
+    not fix it. The step's fields are the same either way; readers of the
+    folded records read the step's record instead.
+    """
+    records, bindings = contract["records"], contract["bindings"]
+    notes: list[str] = []
+    for cap in capabilities:
+        b = bindings.get(cap.id)
+        if b is None or cap.kind not in ("agent", "activity"):
+            continue
+        claimed = [n for n, r in records.items() if r.get("origin") == cap.id]
+        produced = b.get("produces")
+        if not produced and len(claimed) == 1:
+            b["produces"] = claimed[0]
+            notes.append(f"'{cap.id}' produces '{claimed[0]}', the record naming it as its origin")
+            continue
+        if not produced and len(claimed) > 1:
+            produced = f"{cap.id}_result"
+            if produced in records:
+                continue
+            records[produced] = {"description": f"What '{cap.name}' returns.", "origin": cap.id,
+                                 "schema": {"type": "object", "properties": {}, "required": []}}
+            b["produces"] = produced
+        extras = [n for n in claimed if n != produced]
+        target = (records.get(produced) or {}).get("schema")
+        if not extras or not isinstance(target, dict) or target.get("type") != "object":
+            continue
+        props = target.setdefault("properties", {})
+        required = target.setdefault("required", [])
+        for name in extras:
+            if name in props:
+                continue
+            field = dict(records[name].get("schema") or {"type": "string"})
+            field.setdefault("description", records[name].get("description") or name)
+            props[name] = field
+            required.append(name)
+            del records[name]
+            for other in bindings.values():
+                if name in (other.get("consumes") or []):
+                    renamed = (produced if r == name else r for r in other["consumes"])
+                    other["consumes"] = [r for r in dict.fromkeys(renamed) if r != other.get("produces")]
+        notes.append(f"'{cap.id}' returns one record, '{produced}'; "
+                     f"{', '.join(extras)} became its field(s)")
+    return notes
+
+
 def _link_order(capabilities: list, contract: dict) -> list[str]:
     """Add the dependency edge a consumer needs on its producer. Returns notes."""
     producers = {b.get("produces"): cid for cid, b in (contract.get("bindings") or {}).items()
@@ -236,7 +290,10 @@ def _link_order(capabilities: list, contract: dict) -> list[str]:
 class DataContractLayer(WorkflowDecisionLayer):
     """The workflow's data dictionary: records, their schemas, producers and consumers."""
 
+    #: Side-effect free: a plan-review change may send the run back here.
+    rewindable = True
     name = "data_contract"
+    requirements_view = "data"
     label = "Define the data contract"
     detail = ("Decides every record passed between steps — fields, types, units — once, "
               "for every activity, agent and input to be built to.")
@@ -256,7 +313,7 @@ class DataContractLayer(WorkflowDecisionLayer):
                  "needs": c.inputs, "gives": c.outputs, "depends_on": c.depends_on}
                 for c in spec.capabilities]
         return (DATA_CONTRACT_SYSTEM_PROMPT,
-                DATA_CONTRACT_USER_PROMPT.format(goal=spec.goal, capabilities=json.dumps(caps, indent=2)))
+                DATA_CONTRACT_USER_PROMPT.format(goal=goal_text(spec), capabilities=json.dumps(caps, indent=2)))
 
     def apply(self, ctx: PipelineContext, data: dict) -> None:
         spec = ctx.workflow_spec
@@ -284,7 +341,8 @@ class DataContractLayer(WorkflowDecisionLayer):
                 "produces": str(produced).strip() if produced and str(produced).lower() != "null" else None,
             }
         spec.data_contract = {"records": records, "bindings": bindings}
-        notes = _link_order(spec.capabilities, spec.data_contract)
+        notes = _fold_extra_records(spec.capabilities, spec.data_contract)
+        notes += _link_order(spec.capabilities, spec.data_contract)
         # The capabilities' loose names become the contract's records.
         for cap in spec.capabilities:
             b = bindings.get(cap.id)
@@ -390,12 +448,12 @@ def design_block(spec, cap) -> str:
     out = output_schema_for(spec, cap.id)
     parts = ["\n\n## DATA CONTRACT (mandatory)"]
     if consumed:
-        parts.append("This agent is given these records:\n" + json.dumps(
+        parts.append("This agent is given these records:\n" + fit_json(
             {n: {"description": r.get("description"), "schema": r.get("schema")} for n, r in consumed.items()},
-            indent=2)[:6000])
+            6000))
     if out:
         parts.append(f"It must answer with exactly this JSON object (the '{produced}' record):\n"
-                     + json.dumps(out, indent=2)[:6000]
+                     + fit_json(out, 6000)
                      + "\nWrite into agent_instructions that the final answer is this JSON object, "
                        "field for field, and set output_contract_detail to the same structure.")
     return "\n".join(parts)
@@ -414,4 +472,4 @@ def wiring_block(spec) -> str:
         }
     return ("\n\nDATA CONTRACT — every step reads and returns exactly these records. Use these "
             "references verbatim in templates and arguments; a field inside a record is read as "
-            "<reference without braces>.<field>:\n" + json.dumps(rows, indent=2)[:8000])
+            "<reference without braces>.<field>:\n" + fit_json(rows, 8000))

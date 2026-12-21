@@ -41,6 +41,8 @@ export interface LayerManifestEntry {
   /** A stage: the layers it groups, run in order. */
   children?: LayerManifestEntry[] | undefined;
   stage?: boolean | undefined;
+  /** A lane of a concurrent block: its layers (in children), run in order. */
+  lane?: boolean | undefined;
 }
 
 /** One atomic step inside a layer — decide, check, repair, a build, a scenario. */
@@ -142,9 +144,41 @@ function Duration({ ms }: { ms?: number | undefined }) {
   );
 }
 
-/** One branch of a concurrent block — compact, since several sit together. */
-function Branch({ entry, run }: { entry: LayerManifestEntry; run: LayerRuntime }) {
+/** One branch of a concurrent block — compact, since several sit together. A
+ *  lane's branch lists its own layers, each with its card and live steps. */
+function Branch({
+  entry,
+  run,
+  stateOf,
+  cardOf,
+}: {
+  entry: LayerManifestEntry;
+  run: LayerRuntime;
+  stateOf: (name: string) => LayerRuntime;
+  cardOf?: ((name: string) => ReactNode) | undefined;
+}) {
   const dim = run.state === "pending" || run.state === "skipped";
+  const children = (entry.children ?? []).filter((c) => !c.hidden);
+  if (children.length) {
+    return (
+      <li>
+        <p className="eyebrow mb-1.5">{entry.label}</p>
+        <ul className="space-y-2.5 border-l border-border pl-3">
+          {children.map((c) => (
+            <Branch
+              key={c.name}
+              entry={c}
+              run={stateOf(c.name)}
+              stateOf={stateOf}
+              cardOf={cardOf}
+            />
+          ))}
+        </ul>
+      </li>
+    );
+  }
+  const subs = run.subs ?? [];
+  const card = cardOf?.(entry.name);
   return (
     <li className="relative pl-7">
       <span
@@ -176,6 +210,8 @@ function Branch({ entry, run }: { entry: LayerManifestEntry; run: LayerRuntime }
           <ProcessUseList uses={run.process} />
         </div>
       ) : null}
+      {subs.length > 0 ? <SubLayers subs={subs} /> : null}
+      {card}
     </li>
   );
 }
@@ -299,6 +335,8 @@ interface RowProps {
   run: LayerRuntime;
   stateOf: (name: string) => LayerRuntime;
   card: ReactNode;
+  /** Cards of the layers inside a concurrent block's lanes. */
+  cardOf?: ((name: string) => ReactNode) | undefined;
   rawPayload: unknown;
   isOpen: boolean;
   onToggle: () => void;
@@ -315,6 +353,7 @@ function LayerRow({
   run,
   stateOf,
   card,
+  cardOf,
   rawPayload,
   isOpen,
   onToggle,
@@ -453,7 +492,13 @@ function LayerRow({
                 <p className="eyebrow mb-2.5">Running concurrently</p>
                 <ul className="space-y-2.5">
                   {branches.map((b) => (
-                    <Branch key={b.name} entry={b} run={stateOf(b.name)} />
+                    <Branch
+                      key={b.name}
+                      entry={b}
+                      run={stateOf(b.name)}
+                      stateOf={stateOf}
+                      cardOf={cardOf}
+                    />
                   ))}
                 </ul>
               </div>
@@ -542,6 +587,7 @@ export function PipelineTimeline({
       run={stateOf(entry.name)}
       stateOf={stateOf}
       card={cards?.[entry.name]}
+      cardOf={(name: string) => cards?.[name]}
       rawPayload={raw?.[entry.name]}
       isOpen={open[entry.name] ?? false}
       onToggle={() => setOpen((p) => ({ ...p, [entry.name]: !p[entry.name] }))}

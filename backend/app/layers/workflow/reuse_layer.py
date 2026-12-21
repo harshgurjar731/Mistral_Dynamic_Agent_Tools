@@ -19,6 +19,7 @@ from app.core.context import PipelineContext
 from app.layers.workflow.base import WorkflowDecisionLayer
 
 from app.layers.agent import archetype
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,7 @@ class CapabilityReuseLayer(WorkflowDecisionLayer):
         return (
             CAPABILITY_REUSE_SYSTEM_PROMPT,
             CAPABILITY_REUSE_USER_PROMPT.format(
-                goal=spec.goal,
+                goal=goal_text(spec),
                 exposure=_describe_exposure(spec),
                 capabilities=json.dumps(capabilities, indent=2),
                 foundation_agents=json.dumps(inv.get("foundation_agents", []), indent=2),

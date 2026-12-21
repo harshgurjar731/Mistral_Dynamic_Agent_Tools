@@ -41,16 +41,16 @@ def test_llm_client_is_built_with_the_callers_key(monkeypatch):
     seen = []
 
     class FakeMistral:
-        def __init__(self, api_key, timeout_ms):
-            seen.append(api_key)
+        def __init__(self, api_key, timeout_ms, server_url=None):
+            seen.append((api_key, server_url))
 
     import mistralai.client
 
     monkeypatch.setattr(mistralai.client, "Mistral", FakeMistral)
-    with workspace_key.use_api_key("ws-key"):
+    with workspace_key.use_api_key("ws-key", "https://dev.mistral.example/v1"):
         llm_client._client(1000)
     llm_client._client(1000)
-    assert seen == ["ws-key", "test-key"]
+    assert seen == [("ws-key", "https://dev.mistral.example"), ("test-key", "https://api.mistral.ai")]
 
 
 def test_hedge_pool_threads_keep_the_callers_key():
@@ -83,3 +83,50 @@ def test_jobs_run_with_the_submitters_key_and_never_join_across_workspaces(clean
     assert sorted(keys) == ["key-a", "key-b"]
     assert "key-a" not in str(manager.get(a))
     manager.shutdown()
+
+
+# ── The caller's Mistral environment ───────────────────────────────────────
+
+def _base_probe() -> TestClient:
+    app = FastAPI()
+    app.add_middleware(workspace_key.WorkspaceKeyMiddleware)
+
+    @app.get("/base")
+    def base_probe():
+        return {"key": workspace_key.current_api_key(), "base": workspace_key.current_base_url()}
+
+    return TestClient(app)
+
+
+def test_the_callers_base_url_comes_with_its_key():
+    got = _base_probe().get("/base", headers={"X-Mistral-Api-Key": "ws-key",
+                                              "X-Mistral-Base-Url": "https://dev.mistral.example/"})
+    assert got.json() == {"key": "ws-key", "base": "https://dev.mistral.example"}
+
+
+def test_a_base_url_without_a_key_is_ignored():
+    # The service's own key is never sent to a URL a caller chose.
+    got = _base_probe().get("/base", headers={"X-Mistral-Base-Url": "https://attacker.example"})
+    assert got.json() == {"key": "test-key", "base": "https://api.mistral.ai"}
+
+
+def test_an_unsafe_base_url_falls_back_to_the_services_own():
+    for bad in ("http://dev.mistral.example", "ftp://x", "https://u:p@x.example", "not a url"):
+        got = _base_probe().get("/base", headers={"X-Mistral-Api-Key": "ws-key",
+                                                  "X-Mistral-Base-Url": bad})
+        assert got.json()["base"] == "https://api.mistral.ai", bad
+
+
+def test_jobs_keep_the_submitters_base_url(clean_db):
+    seen = []
+
+    def runner(spec, session_factory, emit=None, job_id=None):
+        seen.append(workspace_key.current_base_url())
+        return {"status": "approved", "tool_name": spec.name, "message": "ok"}
+
+    manager = JobManager(SessionLocal, runner=runner, workers=1)
+    with workspace_key.use_api_key("key-a", "https://dev.mistral.example"):
+        job, _ = manager.submit(gst_spec())
+    manager.wait(job, 5)
+    manager.shutdown()
+    assert seen == ["https://dev.mistral.example"]

@@ -151,10 +151,10 @@ def strip_fences(text: str) -> str:
     return text
 
 
-#: (key fingerprint, timeout_ms) → SDK client. A client owns an HTTP connection
+#: (key fingerprint, base URL, timeout_ms) → SDK client. A client owns an HTTP connection
 #: pool; building one per call meant a new TCP and TLS handshake for every model
 #: call of every synthesis. Bounded: a key change or a new timeout adds one.
-_CLIENTS: dict[tuple[str, int], Any] = {}
+_CLIENTS: dict[tuple[str, str, int], Any] = {}
 _CLIENTS_LOCK = threading.Lock()
 _MAX_CLIENTS = 32
 
@@ -164,18 +164,20 @@ def _client(timeout_ms: int):
     # the SDK importable just to load.
     import mistralai.client
 
-    from app.workspace_key import current_api_key, fingerprint
+    from app.workspace_key import current_api_key, current_base_url, fingerprint
 
-    # The caller's workspace key when the backend sent one (app/workspace_key.py).
+    # The caller's workspace key and its Mistral environment when the backend
+    # sent them (app/workspace_key.py).
     key = current_api_key()
-    cache_key = (fingerprint(key), int(timeout_ms))
+    base = current_base_url()
+    cache_key = (fingerprint(key), base, int(timeout_ms))
     with _CLIENTS_LOCK:
         hit = _CLIENTS.get(cache_key)
         # Compared by class too, so a client built before the SDK was swapped
         # (tests patch mistralai.client.Mistral) is not handed out.
         if hit is not None and type(hit) is mistralai.client.Mistral:
             return hit
-        client = mistralai.client.Mistral(api_key=key, timeout_ms=timeout_ms)
+        client = mistralai.client.Mistral(api_key=key, server_url=base, timeout_ms=timeout_ms)
         if len(_CLIENTS) >= _MAX_CLIENTS:
             _CLIENTS.clear()
         _CLIENTS[cache_key] = client

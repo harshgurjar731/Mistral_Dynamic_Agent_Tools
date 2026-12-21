@@ -49,7 +49,7 @@ from app.layers.workflow.provisioning_layer import AgentProvisioningLayer
 from app.layers.workflow.reuse_layer import CapabilityReuseLayer
 from app.layers.workflow.rule_layers import WorkflowAgentRulesLayer, WorkflowRuleSelectionLayer
 from app.layers.workflow.tool_gap_layer import ActivityGapLayer
-from app.layers.workflow.topology_layer import StepTopologyLayer
+from app.layers.workflow.topology_layer import PlanTopologyLayer, StepTopologyLayer
 
 __all__ = [
     "WorkflowAgentRulesLayer",
@@ -62,6 +62,7 @@ __all__ = [
     "AgentDesignLayer",
     "AgentProvisioningLayer",
     "StepTopologyLayer",
+    "PlanTopologyLayer",
     "DataFlowLayer",
     "InputSchemaLayer",
     "WorkflowGuardrailLayer",

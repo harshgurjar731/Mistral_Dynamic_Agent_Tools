@@ -50,8 +50,19 @@ from app.core.context import PipelineContext
 from app.core.layer import NextFn
 from app.layers.workflow import plan_control
 from app.layers.workflow.base import WorkflowStepLayer
+from app.layers.workflow.scenario_blueprint_layer import (
+    SCENARIO_BLUEPRINT_KEY, corrections_from, slices as scenario_slices)
+from app.requirements import ledger
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
+
+#: Capability id → the tool-service id of the activity version bound to it.
+ACTIVITY_TOOL_IDS_KEY = "activity_tool_ids"
+#: Capability ids whose activity this plan built (not reused from the catalogue).
+ACTIVITY_BUILT_KEY = "activity_built"
+#: Capability ids handed to an agent after their activity could not be built.
+HANDED_TO_AGENT_KEY = "handed_to_agent"
 
 # TOOL_SYNTHESIS_CONCURRENCY (Settings page): the tool service builds by
 # generating and sandboxing real code. Three at a time keeps it responsive for
@@ -65,6 +76,18 @@ class ActivityGapLayer(WorkflowStepLayer):
     """Resolve activity capabilities against the catalogue, building what is missing."""
 
     name = "activity_gap"
+    #: Its lane (app.core.concurrent). "capabilities.plan" — every step's name,
+    #: purpose, inputs, outputs and dependencies — is read by both build lanes and
+    #: written by neither; handing a failed activity to an agent changes that one
+    #: activity's step ("capabilities.activity"), settled by AgentHandoverLayer.
+    reads = ("capabilities.plan", "capabilities.activity", "data_contract", "ledger",
+             "meta.scenario_blueprint", "knowledge", "inventory.activities", "meta.prerequisites",
+             "meta.database_query_bindings")
+    writes = ("capabilities.activity", "inventory.activities", "meta.activity_bindings",
+              "meta.activity_versions", "meta.activity_requirements", "meta.activity_tool_ids",
+              "meta.activity_built", "meta.activity_build_stats", "meta.handed_to_agent",
+              "meta.example_corrections")
+    appends = ("meta.build_issues", "meta.created", "meta.process_usage", "meta.industry_usage")
     label = "Resolve activities"
     detail = (
         "Reuses or builds the activities — deterministic code that runs as its own "
@@ -117,7 +140,7 @@ class ActivityGapLayer(WorkflowStepLayer):
                 origin="workflow",
                 intent=cap.purpose,
                 name_hint=cap.name,
-                goal=spec.goal,
+                goal=goal_text(spec),
                 capability={"id": cap.id, "name": cap.name, "purpose": cap.purpose,
                             "inputs": cap.inputs, "outputs": cap.outputs},
                 upstream=upstream,
@@ -129,6 +152,10 @@ class ActivityGapLayer(WorkflowStepLayer):
                 industry_knowledge=industry_pipeline.code_items(ctx, f"{cap.name} {cap.purpose}"),
                 # The rules of the process stage this step performs.
                 process_stage=process_knowledge.code_text(ctx, cap.process_stage),
+                # The user's own requirements this step carries out, word for word.
+                requirements=ledger.items_for(spec, cap.id) if ledger.active(ctx) else [],
+                # Its part of the approved example runs: fixed worked examples.
+                examples=scenario_slices(spec, cap.id, ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or []),
             ))
 
         from app.core.stages import emit_sublayer
@@ -174,6 +201,12 @@ class ActivityGapLayer(WorkflowStepLayer):
             for i, resolution in zip(at, built):
                 resolutions[i] = resolution
 
+        # How the builds went, for the planner benchmark and the run report.
+        stats = ctx.metadata["activity_build_stats"] = {
+            "total": len(needs),
+            "first_pass": sum(1 for r in resolutions if _resolved(r)),
+        }
+
         # A second attempt, one at a time, for what failed. Most failures here
         # are the tool service being restarted or saturated by the concurrent
         # first pass, which a sequential retry gets past.
@@ -184,6 +217,7 @@ class ActivityGapLayer(WorkflowStepLayer):
             ctx.emit("status", f"Retrying {len(retry_at)} activity(ies) that could not be built…")
             await _retry(resolutions, needs, retry_at, ctx, relay, code_check)
             attempts += 1
+        stats["after_auto_retry"] = sum(1 for r in resolutions if _resolved(r))
 
         # Still failing after every automatic attempt: the user decides.
         recorded: set[int] = set()
@@ -226,6 +260,20 @@ class ActivityGapLayer(WorkflowStepLayer):
                         hand_to_agent(ctx, activity_caps[i], r)
             break  # agent, or manual
 
+        stats["final"] = sum(1 for r in resolutions if _resolved(r))
+
+        # Fixed examples a build's reference check corrected: the runs take the
+        # corrected values (applied by the chain check, or after the build lanes).
+        from app.layers.workflow.chain_check_layer import EXAMPLE_CORRECTIONS_KEY
+
+        runs = ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or []
+        found = [{**c, "step": cap.id} for cap, need in zip(activity_caps, needs)
+                 for c in corrections_from(spec, cap.id, runs, need.examples)]
+        if found:
+            ctx.metadata[EXAMPLE_CORRECTIONS_KEY] = found
+            ctx.emit("status", f"{len(found)} example run record(s) corrected by the activities' "
+                               f"reference checks")
+        stats["attempts"] = attempts
         bindings = ctx.metadata.setdefault("activity_bindings", {})
         versions = ctx.metadata.setdefault("activity_versions", {})
         requirements = ctx.metadata.setdefault("activity_requirements", {})
@@ -263,6 +311,14 @@ class ActivityGapLayer(WorkflowStepLayer):
                 bindings[cap.id] = resolution.name
                 if resolution.version is not None:
                     versions[cap.id] = resolution.version
+                # The version's id, for a rebuild after the chain check, and
+                # whether this plan made it (a shared, reused one is not rebuilt).
+                if resolution.tool_id is not None:
+                    ctx.metadata.setdefault(ACTIVITY_TOOL_IDS_KEY, {})[cap.id] = resolution.tool_id
+                if resolution.created or resolution.status == "built":
+                    ctx.metadata.setdefault(ACTIVITY_BUILT_KEY, [])
+                    if cap.id not in ctx.metadata[ACTIVITY_BUILT_KEY]:
+                        ctx.metadata[ACTIVITY_BUILT_KEY].append(cap.id)
                 if resolution.requirement is not None:
                     requirements[cap.id] = resolution.requirement.as_request()
                 _catalogue(catalogue, resolution.name, resolution.requirement,
@@ -341,6 +397,11 @@ AGENT_HANDOVER_NOTE = (" This step was planned as code; carry it out exactly as 
 def hand_to_agent(ctx: PipelineContext, cap, resolution) -> None:
     """Re-route a capability whose activity could not be built to an agent."""
     cap.kind = "agent"
+    # Noted, so an agent is made for it even when the agents were already being
+    # made at the same time (AgentHandoverLayer).
+    handed = ctx.metadata.setdefault(HANDED_TO_AGENT_KEY, [])
+    if cap.id not in handed:
+        handed.append(cap.id)
     cap.mode_rationale = ((cap.mode_rationale or "").rstrip() + " No activity could be built for it ("
                           + _short(getattr(resolution, "message", "") or "build failed")
                           + "), so an agent performs it.").strip()

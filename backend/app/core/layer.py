@@ -48,6 +48,14 @@ class Layer(ABC):
     #: is. Such layers are kept out of the drawn chain.
     timeline: bool = True
 
+    #: What the layer reads and writes, for a group of lanes that run at the
+    #: same time (``app.core.concurrent``): names such as ``data_contract``,
+    #: ``capabilities.agent`` or ``meta.activity_bindings``. ``appends``: shared
+    #: lists it only appends to (``meta.build_issues``) — never a clash.
+    reads: tuple = ()
+    writes: tuple = ()
+    appends: tuple = ()
+
     def describe(self) -> dict:
         """Manifest entry for this layer, sent to the UI before the run starts."""
         return {

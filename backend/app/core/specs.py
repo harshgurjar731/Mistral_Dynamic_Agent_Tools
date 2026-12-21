@@ -392,6 +392,11 @@ class CapabilitySpec:
     process_stage: Optional[str] = None
     process_deviation: Optional[str] = None
 
+    # Filled by GoalDecompositionLayer when the run has a requirements list
+    # (``RequirementLedgerLayer``): the ``req:…`` ids of the requirements this
+    # capability carries out. Each one reaches the capability's code or agent.
+    requirement_refs: list[str] = field(default_factory=list)
+
 
 @dataclass
 class WorkflowSpec:
@@ -403,6 +408,12 @@ class WorkflowSpec:
 
     # ResourceInventoryLayer
     inventory: dict = field(default_factory=dict)
+
+    # RequirementLedgerLayer — the user's text as numbered, quoted requirements:
+    # [{"id": "req:…", "type", "text", "quote", "source", "status"?, "reason"?}],
+    # and a short summary of the goal that prompts use in place of a long text.
+    ledger: list[dict] = field(default_factory=list)
+    goal_summary: str = ""
 
     # GoalDecompositionLayer / CapabilityReuseLayer / AgentDesignLayer
     capabilities: list[CapabilitySpec] = field(default_factory=list)
@@ -531,6 +542,15 @@ class CodeNeed:
     #: risks and data (``app.process.pipeline.code_text``). Empty: process
     #: knowledge is off, or the step performs no stage.
     process_stage: str = ""
+    #: The user's own requirements this code carries out, word for word from
+    #: the request (``app.requirements``): ``[{"id", "type", "text", "quote"}]``.
+    #: Empty: the run has no requirements list.
+    requirements: list[dict] = field(default_factory=list)
+    #: Worked examples fixed before authoring: this step's part of the approved
+    #: example runs (``ScenarioBlueprintLayer``), ``[{"input", "output", "note"}]``.
+    #: They head the specification's examples whatever the author writes, so the
+    #: record one step is built to produce is the record the next is built to read.
+    examples: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -571,6 +591,17 @@ class CodeRequirement:
     process_stage: str = ""
     #: The process refs (``control:x``, ``exception:y`` …) the author applied. Not sent.
     process_refs: list[str] = field(default_factory=list)
+    #: The user's requirements the code was specified against (word for word),
+    #: sent to the tool service so the generator sees the rule itself and not
+    #: only the author's paraphrase, and kept for every rebuild.
+    requirements: list[dict] = field(default_factory=list)
+    #: The ``req:…`` ids the author said its specification applies. Not sent.
+    requirement_refs: list[str] = field(default_factory=list)
+    #: Requirements the author could not apply, with why: ``[{"ref", "reason"}]``. Not sent.
+    requirements_not_applied: list[dict] = field(default_factory=list)
+    #: Fixed examples the author believes are wrong, with why:
+    #: ``[{"example": <1-based index>, "reason"}]``. Not sent; the example stays.
+    example_disputes: list[dict] = field(default_factory=list)
 
     def as_request(self) -> dict:
         request = {
@@ -591,6 +622,8 @@ class CodeRequirement:
             request["industry_knowledge"] = self.industry_knowledge
         if self.process_stage:
             request["process_stage"] = self.process_stage
+        if self.requirements:
+            request["requirements"] = self.requirements
         return request
 
     @classmethod

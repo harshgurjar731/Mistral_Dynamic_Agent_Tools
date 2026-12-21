@@ -63,7 +63,14 @@ class Settings(BaseSettings):
     )
 
     # ── Model catalog (read from Mistral's /v1/models) ──────────────────
+    #: The platform key's endpoint: the Default workspace's until it is given
+    #: its own, and every call made outside a workspace.
     MISTRAL_API_BASE_URL: str = "https://api.mistral.ai"
+    #: The URLs a new workspace is prefilled with, one per Mistral environment
+    #: (app/auth/mistral_keys.py ENVIRONMENTS). A workspace keeps its own copy,
+    #: so changing these does not move a workspace that already exists.
+    MISTRAL_SERVERLESS_BASE_URL: str = "https://api.mistral.ai"
+    MISTRAL_DEVELOPMENT_BASE_URL: str = ""
     MODEL_CATALOG_REFRESH_HOURS: float = 24.0
     AUTO_UPGRADE_DEPRECATED_MODELS: bool = False
 
@@ -138,6 +145,55 @@ class Settings(BaseSettings):
     #: Times a scenario is run again when a step failed because the model
     #: service did not answer (timeout, rate limit) — never sent for repair.
     WORKFLOW_DRY_RUN_TRANSIENT_RETRIES: int = 2
+    # ── Run-ready generation (docs/RUN_READY_WORKFLOW_PLAN.md) ─────────
+    #: Turn the request into a numbered list of quoted requirements before
+    #: planning. Each layer reads the part it needs, each requirement is traced
+    #: to the step that carries it out, and the code is given its own verbatim.
+    REQUIREMENT_LEDGER: bool = True
+    #: Characters of the request read by one extraction call; a longer request
+    #: is split on paragraph boundaries and read in parallel.
+    LEDGER_CHUNK_CHARS: int = 8000
+    #: A request at least this long is replaced in planning prompts by a short
+    #: summary — its requirements list carries every detail. Shorter requests
+    #: are kept whole.
+    LEDGER_SUMMARY_FROM_CHARS: int = 2500
+    #: Before anything is built, show the planned workflow (its graph, the data
+    #: passed between steps, which requirement each step carries out, what will
+    #: be created) and wait for approval. A requested change re-plans from the
+    #: earliest decision it affects and shows the plan again. Off: plans are
+    #: built without stopping, as before.
+    PLAN_REVIEW: bool = True
+    #: How long the plan review waits for an answer ("Keep waiting" extends it).
+    PLAN_REVIEW_TIMEOUT_SECONDS: int = 1800
+    #: What happens when nobody answers the plan review in time.
+    PLAN_REVIEW_ON_TIMEOUT: str = "cancel"
+    #: How many times the plan can be changed before only approve or cancel remain.
+    PLAN_REVIEW_MAX_ROUNDS: int = 5
+    #: Design the example runs with the plan, before anything is built: every
+    #: record's expected value in each run. Each activity's worked examples are
+    #: its slice of them (so neighbouring steps agree by construction), and the
+    #: dry run starts from them.
+    SCENARIO_FIRST: bool = True
+    #: How many example runs are designed with the plan.
+    SCENARIO_FIRST_COUNT: int = 3
+    #: After the build, run the example runs through the built activities
+    #: together (each fed the real output of the ones before it) and rebuild
+    #: one that gives the wrong result.
+    CHAIN_CHECK: bool = True
+    #: How many times a failing activity is rebuilt before the user is asked.
+    CHAIN_CHECK_REBUILDS: int = 2
+    #: After the dry run, check live what it stubbed (secrets, connectors,
+    #: database statements, activity versions, agents) and mark the workflow
+    #: ready or not ready. Also routes each dry-run failure to its fix.
+    RUN_READY_GATE: bool = True
+    #: Dry-run repair rounds when the gate is on (each fixes only failing steps).
+    RUN_READY_REPAIR_ROUNDS: int = 4
+    #: A workflow that is not ready is registered only when the user accepts it as it is.
+    RUN_READY_BLOCK_REGISTRATION: bool = True
+    #: Run independent planning layers at the same time: activities are built
+    #: while agents are designed and created, and the requirements list is read
+    #: while knowledge is looked up. Off: one after another, as before.
+    PIPELINE_PARALLEL: bool = True
     #: A mandatory process control no step covers blocks the plan (else a warning).
     PROCESS_COVERAGE_BLOCKING: bool = True
     #: Test a newly created agent on designed prompts and revise it once if it fails.
@@ -373,8 +429,18 @@ class Settings(BaseSettings):
         extra = "ignore"
 
 
+def env_file() -> str | None:
+    """The .env file settings and model routes read: ``APP_ENV_FILE``, else ``.env``.
+
+    Empty: none. The test suites set it empty so a developer's own ``.env`` (real
+    models, a real key) never changes what the tests see.
+    """
+    value = os.environ.get("APP_ENV_FILE")
+    return ".env" if value is None else (value or None)
+
+
 # Singleton settings instance
-settings = Settings()
+settings = Settings(_env_file=env_file())
 
 # Overrides saved from the Settings page win over the environment.
 from app.app_settings.store import apply_overrides  # noqa: E402

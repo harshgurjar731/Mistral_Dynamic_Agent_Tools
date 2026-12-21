@@ -149,6 +149,13 @@ def completion_config(provider: str, model: str, temperature: Optional[float] = 
     if temperature is not None and provider in _TEMPERATURE:
         kwargs["temperature"] = temperature
     if provider == MISTRAL:
+        # The calling workspace's Mistral environment. Left unset for the
+        # public URL, so a gateway the SDK is configured with still applies.
+        from app.dependencies import PUBLIC_MISTRAL_URL, current_mistral_base_url
+
+        base = current_mistral_base_url()
+        if base and base != PUBLIC_MISTRAL_URL:
+            kwargs["base_url"] = base
         return sdk_config.MistralCompletionConfig(**kwargs)
     if provider == "openai":
         return sdk_config.OpenAICompletionConfig(**kwargs)

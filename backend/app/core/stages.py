@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import time
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 #: ctx.metadata key: a rewind requested by the layer that just ran.
 REWIND_KEY = "_rewind_request"
@@ -34,6 +34,25 @@ REPAIR_ISSUES_KEY = "_repair_issues"
 #: ctx.metadata key: how many rewinds this run has made.
 REWIND_COUNT_KEY = "_rewind_count"
 MAX_REWINDS = 2
+
+#: ctx.metadata keys a rewind keeps: everything else is restored to how it was
+#: before the layer the run goes back to. Extended by :func:`keep_across_rewinds`.
+PERSISTENT_KEYS: set[str] = {REPAIR_ISSUES_KEY, REWIND_COUNT_KEY}
+#: Called with the context after every restore, to put back on the spec what a
+#: rewind must not undo (the plan review's change requests, for one).
+RESTORE_HOOKS: list[Callable] = []
+
+
+def keep_across_rewinds(*keys: str) -> None:
+    """Keep these ctx.metadata keys when a rewind restores an earlier state."""
+    PERSISTENT_KEYS.update(keys)
+
+
+def on_restore(hook: Callable) -> Callable:
+    """Register ``hook(ctx)`` to run after every rewind's restore (once per hook)."""
+    if hook not in RESTORE_HOOKS:
+        RESTORE_HOOKS.append(hook)
+    return hook
 
 
 class Stage:
@@ -100,14 +119,23 @@ async def sublayer(ctx, parent: str, sub_id: str, label: str, detail: str = ""):
 # ── Backtracking ───────────────────────────────────────────────────────────
 
 
-def request_rewind(ctx, *, from_layer: str, issues_by_layer: dict[str, list[str]], reason: str) -> bool:
-    """Ask the pipeline to re-run from the earliest responsible layer. False when spent."""
-    if int(ctx.metadata.get(REWIND_COUNT_KEY) or 0) >= MAX_REWINDS:
+def request_rewind(ctx, *, from_layer: str, issues_by_layer: dict[str, list[str]], reason: str,
+                   budget_key: str = REWIND_COUNT_KEY, budget_max: int = MAX_REWINDS,
+                   status: str = "") -> bool:
+    """Ask the pipeline to re-run from the earliest responsible layer. False when spent.
+
+    Rewinds are counted under ``budget_key`` (at most ``budget_max``): the
+    checks' repairs and the user's plan changes each have their own budget, so
+    one never uses up the other. ``status`` replaces the progress message.
+    """
+    if int(ctx.metadata.get(budget_key) or 0) >= budget_max:
         return False
     issues_by_layer = {k: v for k, v in issues_by_layer.items() if v}
     if not issues_by_layer:
         return False
-    ctx.metadata[REWIND_KEY] = {"from": from_layer, "issues": issues_by_layer, "reason": reason}
+    ctx.metadata[REWIND_KEY] = {"from": from_layer, "issues": issues_by_layer, "reason": reason,
+                                "budget_key": budget_key, "budget_max": budget_max,
+                                **({"status": status} if status else {})}
     return True
 
 

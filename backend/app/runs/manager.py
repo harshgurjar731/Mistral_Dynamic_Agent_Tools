@@ -143,6 +143,8 @@ class LiveRun:
     _decisions: dict[str, tuple[list[str], asyncio.Future]] = field(default_factory=dict)
     # decision id → (deadline, latest allowed deadline), epoch seconds.
     _deadlines: dict[str, tuple[float, float]] = field(default_factory=dict)
+    # One question at a time, when parts of a plan run together (app.core.concurrent).
+    _ask_lock: Optional[asyncio.Lock] = None
 
     # ── Sink interface used by PipelineContext.emit ────────────────────
 
@@ -181,14 +183,31 @@ class LiveRun:
     # ── Decisions ───────────────────────────────────────────────────────
 
     async def ask(self, kind: str, question: dict, *, options: list[str], default: str,
-                  timeout: Optional[float] = None) -> dict:
+                  timeout: Optional[float] = None, on_timeout: Optional[str] = None) -> dict:
         """Ask the user to choose one of ``options``; returns ``{"choice", ...}``.
 
         ``default`` is the recommended choice. The question carries a deadline
         (``timeout`` seconds, else the Settings page's decision timeout) that
-        the UI counts down; when it passes with no answer, ``default`` is
-        taken. "Keep waiting" (:meth:`extend`) moves the deadline.
+        the UI counts down; when it passes with no answer, ``on_timeout`` is
+        taken (``default`` when not given). "Keep waiting" (:meth:`extend`)
+        moves the deadline.
         """
+        from app.core.concurrent import current_lane
+
+        # Lanes running together may each have a question: one at a time, each
+        # saying which part of the build asks it.
+        lane = current_lane()
+        if lane:
+            question = {**question, "lane": lane}
+        if self._ask_lock is None:
+            self._ask_lock = asyncio.Lock()
+        async with self._ask_lock:
+            return await self._ask(kind, question, options=options, default=default,
+                                   timeout=timeout, on_timeout=on_timeout)
+
+    async def _ask(self, kind: str, question: dict, *, options: list[str], default: str,
+                   timeout: Optional[float], on_timeout: Optional[str]) -> dict:
+        timeout_choice = on_timeout if on_timeout in options else default
         decision_id = uuid.uuid4().hex[:12]
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         self._decisions[decision_id] = (list(options), future)
@@ -197,6 +216,7 @@ class LiveRun:
         self._deadlines[decision_id] = (now + wait, now + max(wait, DECISION_MAX_WAIT_S))
         self.emit("decision_required", {"id": decision_id, "kind": kind, "options": options,
                                         "default": default, "recommended": default,
+                                        "on_timeout": timeout_choice,
                                         "deadline": _iso(now + wait), "timeout_s": round(wait),
                                         **question})
         self.note = f"Waiting for your decision: {question.get('title') or kind}"[:300]
@@ -213,7 +233,7 @@ class LiveRun:
                 except asyncio.TimeoutError:
                     continue
         except asyncio.TimeoutError:
-            answer, by = {"choice": default}, "timeout"
+            answer, by = {"choice": timeout_choice}, "timeout"
         finally:
             self._decisions.pop(decision_id, None)
             self._deadlines.pop(decision_id, None)

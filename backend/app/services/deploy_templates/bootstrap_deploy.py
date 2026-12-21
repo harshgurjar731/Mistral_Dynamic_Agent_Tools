@@ -67,7 +67,8 @@ manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 import httpx
 
 http = httpx.Client(
-    base_url="https://api.mistral.ai",
+    # The Mistral environment the key belongs to (SERVER_URL in .env).
+    base_url=(env("SERVER_URL") or "https://api.mistral.ai").rstrip("/"),
     headers={"Authorization": f"Bearer {MISTRAL_API_KEY}"},
     timeout=60.0,
 )

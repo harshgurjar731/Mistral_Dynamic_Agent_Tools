@@ -47,6 +47,14 @@ from app.layers.agent.verification_layers import AgentEvaluationLayer, FacetCons
 from app.layers.agent.archetype_layer import AgentArchetypeLayer
 from app.layers.knowledge_context_layer import KnowledgeContextLayer
 from app.layers.industry_knowledge_layer import IndustryKnowledgeLayer
+from app.layers.workflow.ledger_layer import RequirementLedgerLayer, RequirementPrefetchLayer
+from app.layers.workflow.handover_layer import AgentHandoverLayer
+from app.core.concurrent import Concurrent, Lane
+from app.layers.workflow.topology_layer import PlanTopologyLayer
+from app.layers.workflow.scenario_blueprint_layer import ScenarioBlueprintLayer
+from app.layers.workflow.chain_check_layer import ActivityChainCheckLayer
+from app.layers.workflow.readiness_layer import ReadinessGateLayer
+from app.plan_review.layer import PlanReviewLayer
 from app.layers.workflow.oversight_layer import OversightPlacementLayer
 from app.layers.workflow.pattern_expansion_layer import PatternExpansionLayer
 from app.layers.execution_layer import ExecutionLayer
@@ -184,10 +192,16 @@ workflow_pipeline.add(Stage("understand", "Understand the goal",
                             "What exists, what the business and its industry know, the work to do and how "
                             "each part runs.", [
     ResourceInventoryLayer(),
+    # Starts reading the requirements now, in the background, while knowledge
+    # is looked up; RequirementLedgerLayer takes the result (PIPELINE_PARALLEL).
+    RequirementPrefetchLayer(),
     KnowledgeContextLayer("workflow"),
     # Next to process knowledge, before decomposition: every planning decision
     # and every activity's code reads the same industry pack.
     IndustryKnowledgeLayer("workflow"),
+    # The request as numbered, quoted requirements: decomposition assigns each
+    # to the step that carries it out, and that step's code is given it verbatim.
+    RequirementLedgerLayer(),
     GoalDecompositionLayer(),
     ExecutionModeLayer(),
 ]))
@@ -208,6 +222,17 @@ workflow_pipeline.add(Stage("plan", "Plan the agents",
     # After reuse (only capabilities being created are expanded), before design
     # so the sub-agents are designed and created like any other agent.
     PatternExpansionLayer(),
+    # The graph, planned before anything is built so the user can review it
+    # (PLAN_REVIEW); StepTopologyLayer binds it once the build is done.
+    PlanTopologyLayer(),
+    # The example runs: every activity is built against its part of them, and
+    # the dry run starts from them (SCENARIO_FIRST).
+    ScenarioBlueprintLayer(),
+]))
+workflow_pipeline.add(Stage("review", "Review the plan",
+                            "The planned workflow — graph, data, requirements, what will be built — "
+                            "shown to you before anything is created. Approve, change or cancel.", [
+    PlanReviewLayer(),
 ]))
 workflow_pipeline.add(Stage("build", "Build activities and agents",
                             "Activities written and tested to the data contract; agents designed, governed "
@@ -215,10 +240,26 @@ workflow_pipeline.add(Stage("build", "Build activities and agents",
     # Before code is generated: a step on the user's database is one SQL
     # statement, not code (generated code may not open a connection).
     DatabaseQueryLayer(),
-    ActivityGapLayer(),
-    AgentDesignLayer(),
-    WorkflowAgentRulesLayer(),
-    AgentProvisioningLayer(),
+    # Activities and agents are built at the same time: they handle different
+    # steps and write different data (declared on each layer; checked when this
+    # group is built). PIPELINE_PARALLEL off: activities first, then agents.
+    Concurrent("build_lanes", [
+        Lane("activities", "Activities", [
+            ActivityGapLayer(),
+            # The built activities, run together on the approved example runs;
+            # one that gives the wrong result with the others is rebuilt (CHAIN_CHECK).
+            ActivityChainCheckLayer(),
+        ]),
+        Lane("agents", "Agents", [
+            AgentDesignLayer(),
+            WorkflowAgentRulesLayer(),
+            AgentProvisioningLayer(),
+        ]),
+    ], label="Build activities and agents",
+       detail="The activities are written and tested while the agents are designed and created."),
+    # A step whose activity could not be built, handed to an agent while the
+    # agents were being made: its agent now.
+    AgentHandoverLayer(),
 ]))
 workflow_pipeline.add(Stage("assemble", "Assemble the workflow",
                             "The graph, human oversight, the wiring between steps and the run inputs.", [
@@ -244,6 +285,8 @@ workflow_pipeline.add(Stage("verify", "Verify by running",
                             "Test scenarios run end to end; what fails is repaired — edits and code — and run again.", [
     ScenarioDesignLayer(),
     WorkflowDryRunLayer(),
+    # Live checks of what the dry run stubbed: ready to run, or not yet (RUN_READY_GATE).
+    ReadinessGateLayer(),
 ]))
 workflow_pipeline.add(Stage("deliver", "Review and register",
                             "You test, refine and accept it; then it is registered on Mistral.", [

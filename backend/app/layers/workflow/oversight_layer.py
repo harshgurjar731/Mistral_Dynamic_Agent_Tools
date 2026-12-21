@@ -68,10 +68,28 @@ class OversightPlacementLayer(WorkflowStepLayer):
 
     async def process(self, ctx: PipelineContext, next: NextFn) -> PipelineContext:
         spec = ctx.workflow_spec
-        dag = spec.dag or {}
-        steps: list[dict] = dag.get("steps") or []
-        if not steps:
+        # The graph as it stands here: the topology just decided, before data
+        # flow wires it (``spec.dag`` does not exist yet in a run; it is set
+        # directly by callers that place oversight on a finished workflow).
+        graph = spec.dag or spec.topology or {}
+        if not graph.get("steps"):
             return await next(ctx)
+        placed, stamped = self.place(ctx, graph)
+        ctx.emit("oversight", json.dumps({"placed": placed, "stamped_agent_steps": stamped}))
+        ctx.set_layer_summary(self.name, ("; ".join(placed) if placed else "No human review required")
+                              + f". {stamped} agent step(s) configured for their type.")
+        return await next(ctx)
+
+    def place(self, ctx: PipelineContext, graph: dict) -> tuple[list[str], int]:
+        """Place human review on ``graph`` (``{"entry_step", "steps"}``), in place.
+
+        Returns ``(what was placed, agent steps stamped with their type)``. The
+        steps it adds are listed in ``graph["keep_config"]``: their config is
+        decided here, and data flow keeps it.
+        """
+        spec = ctx.workflow_spec
+        steps: list[dict] = graph.get("steps") or []
+        added: list[str] = []
 
         by_id = {s["id"]: s for s in steps}
         caps = {c.id: c for c in spec.capabilities if c.archetype is not None}
@@ -99,6 +117,7 @@ class OversightPlacementLayer(WorkflowStepLayer):
             steps.extend(new_steps)
             for s in new_steps:
                 by_id[s["id"]] = s
+                added.append(s["id"])
 
         def review_step(step_id: str, cap: Any, *, review_of: str, title: str, extra: Optional[dict] = None) -> dict:
             oversight = cap.archetype.oversight if cap is not None else None
@@ -171,15 +190,14 @@ class OversightPlacementLayer(WorkflowStepLayer):
                 insert_after(step, [gate, review], gate)
                 placed.append(f"{step['id']}: reviewed {label}")
 
-        placed += self._gate_connectors(ctx, steps, by_id, review_step, insert_after)
+        placed += self._gate_connectors(ctx, graph, steps, by_id, review_step, added)
 
-        spec.dag["steps"] = steps
-        ctx.emit("oversight", json.dumps({"placed": placed, "stamped_agent_steps": stamped}))
-        ctx.set_layer_summary(self.name, ("; ".join(placed) if placed else "No human review required")
-                              + f". {stamped} agent step(s) configured for their type.")
-        return await next(ctx)
+        graph["steps"] = steps
+        if added:
+            graph["keep_config"] = list(dict.fromkeys((graph.get("keep_config") or []) + added))
+        return placed, stamped
 
-    def _gate_connectors(self, ctx, steps, by_id, review_step, insert_after) -> list[str]:
+    def _gate_connectors(self, ctx, graph, steps, by_id, review_step, added) -> list[str]:
         from app.process import pipeline as process_knowledge
 
         facts = (process_knowledge.active(ctx) or {}).get("facts") or {}
@@ -207,9 +225,10 @@ class OversightPlacementLayer(WorkflowStepLayer):
                     p["config"]["true_step"] = review["id"]
                 if (p.get("config") or {}).get("false_step") == step["id"]:
                     p["config"]["false_step"] = review["id"]
-            if ctx.workflow_spec.dag.get("entry_step") == step["id"]:
-                ctx.workflow_spec.dag["entry_step"] = review["id"]
+            if graph.get("entry_step") == step["id"]:
+                graph["entry_step"] = review["id"]
             steps.append(review)
             by_id[review["id"]] = review
+            added.append(review["id"])
             placed.append(f"{step['id']}: approval required before the connector acts")
         return placed

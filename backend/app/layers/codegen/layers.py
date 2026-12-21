@@ -406,7 +406,7 @@ def requirement_from_answer(data: dict, need: CodeNeed, normalised: dict) -> Cod
         kind=str(data.get("kind") or "pure"),
         input_schema=input_schema,
         output_schema=data.get("output_schema") if isinstance(data.get("output_schema"), dict) else None,
-        examples=[e for e in (data.get("examples") or []) if isinstance(e, dict)],
+        examples=with_fixed_examples(need, data.get("examples")),
         api_details=str(data.get("api_details") or ""),
         secrets=list(data.get("secrets") or []),
         side_effects=str(data.get("side_effects") or "none"),
@@ -417,7 +417,165 @@ def requirement_from_answer(data: dict, need: CodeNeed, normalised: dict) -> Cod
         industry_refs=_industry_refs(data, need),
         process_stage=str(getattr(need, "process_stage", "") or ""),
         process_refs=_process_refs(data, need),
+        requirements=[dict(i) for i in getattr(need, "requirements", None) or []],
+        requirement_refs=_requirement_refs(data.get("requirement_refs"), need),
+        requirements_not_applied=_not_applied(data.get("requirements_not_applied"), need),
+        example_disputes=_disputes(data.get("example_disputes"), need),
     )
+
+
+def _input_key(example: dict) -> str:
+    return json.dumps(example.get("input"), sort_keys=True, default=str)
+
+
+def with_fixed_examples(need: CodeNeed, authored) -> list[dict]:
+    """The need's fixed examples first, exactly as given, then the author's own
+    examples whose input none of them already has."""
+    fixed = [json.loads(json.dumps(e, default=str))
+             for e in getattr(need, "examples", None) or [] if isinstance(e, dict)]
+    taken = {_input_key(e) for e in fixed}
+    own = [e for e in (authored or []) if isinstance(e, dict) and _input_key(e) not in taken]
+    return fixed + own
+
+
+def keep_corrections(need: CodeNeed, sent: list, build: dict) -> int:
+    """Fixed examples the tool service's reference check corrected take the correction.
+
+    A fixed example comes from the approved example runs, and its numbers were
+    written by a model planning the runs, not computed. When an independent
+    reference implementation and the generated code agree on another value, that
+    value is right; without this, every re-author and retry put the planned value
+    back and failed on it again until the activity was deferred. ``sent``: the
+    examples the build was given (``example_N`` is the Nth). Returns how many
+    changed.
+    """
+    report = build.get("report") if isinstance(build.get("report"), dict) else {}
+    corrections = build.get("corrected_examples") or report.get("corrected_examples") or []
+    fixed = getattr(need, "examples", None)
+    if not corrections or not fixed:
+        return 0
+    at = {_input_key(e): i for i, e in enumerate(fixed) if isinstance(e, dict)}
+    kept = 0
+    for c in corrections:
+        if not isinstance(c, dict) or not isinstance(c.get("now"), dict):
+            continue
+        try:
+            n = int(str(c.get("case_id") or "").rsplit("_", 1)[-1])
+        except ValueError:
+            continue
+        if not 1 <= n <= len(sent) or not isinstance(sent[n - 1], dict):
+            continue
+        i = at.get(_input_key(sent[n - 1]))
+        if i is None:
+            continue
+        merged = _merged(fixed[i].get("output"), c["now"])
+        if merged != fixed[i].get("output"):
+            fixed[i] = {**fixed[i], "output": merged}
+            kept += 1
+    return kept
+
+
+def release_disputed(need: CodeNeed, sent: list, build: dict) -> int:
+    """Drop the fixed examples a failed build could still not reproduce. Returns how many.
+
+    The tool service has already arbitrated (an independent reference
+    implementation) and corrected what it could. What is left is a judgement the
+    planned run made and the code did not (how text is escaped, what counts as an
+    issue). Holding the step to it left the activity unbuilt, and every step after
+    it ran on nothing. Released, the author writes the example for that input from
+    the rules; the chain check and the dry run still hold the step to the runs.
+    """
+    if build.get("status") not in ("failed", "spec_invalid"):
+        return 0
+    fixed = getattr(need, "examples", None)
+    report = build.get("report") if isinstance(build.get("report"), dict) else {}
+    disputed = {str(c.get("case_id")) for c in report.get("cases") or []
+                if isinstance(c, dict) and not c.get("ok") and "worked example" in str(c.get("detail") or "")}
+    rulings = {str(a.get("case_id")): a.get("outcome") for a in report.get("arbitration") or []
+               if isinstance(a, dict)}
+    # The reference check confirmed these examples: the code is wrong, they stay.
+    disputed = {c for c in disputed if rulings.get(c) != "code_wrong"}
+    disputed |= {c for c, outcome in rulings.items() if outcome == "ambiguous"}
+    if not fixed or not disputed:
+        return 0
+    keys = set()
+    for case_id in disputed:
+        try:
+            n = int(case_id.rsplit("_", 1)[-1])
+        except ValueError:
+            continue
+        if 1 <= n <= len(sent) and isinstance(sent[n - 1], dict):
+            keys.add(_input_key(sent[n - 1]))
+    before = len(fixed)
+    fixed[:] = [e for e in fixed if not (isinstance(e, dict) and _input_key(e) in keys)]
+    return before - len(fixed)
+
+
+def _merged(was: Any, now: Any) -> Any:
+    """``now`` laid over ``was``: fields ``now`` does not state keep their value."""
+    if isinstance(was, dict) and isinstance(now, dict):
+        return {**was, **{k: _merged(was.get(k), v) for k, v in now.items()}}
+    return now
+
+
+def _disputes(raw, need: CodeNeed) -> list[dict]:
+    count = len(getattr(need, "examples", None) or [])
+    out = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            n = int(entry.get("example"))
+        except (TypeError, ValueError):
+            continue
+        reason = str(entry.get("reason") or "").strip()[:300]
+        if 1 <= n <= count and reason:
+            out.append({"example": n, "reason": reason})
+    return out
+
+
+def _given_requirements(need: CodeNeed) -> set[str]:
+    return {str(i.get("id")) for i in getattr(need, "requirements", None) or [] if i.get("id")}
+
+
+def _requirement_refs(raw, need: CodeNeed) -> list[str]:
+    """The ``req:…`` ids the author applied — only ones it was given."""
+    given = _given_requirements(need)
+    out: list[str] = []
+    for r in raw if isinstance(raw, list) else []:
+        ref = str(r.get("ref") if isinstance(r, dict) else r or "").strip().strip("[]")
+        if ref and not ref.startswith("req:"):
+            ref = "req:" + ref
+        if ref in given and ref not in out:
+            out.append(ref)
+    return out
+
+
+def _not_applied(raw, need: CodeNeed) -> list[dict]:
+    given = _given_requirements(need)
+    out = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        [ref] = _requirement_refs([entry.get("ref")], need) or [None]
+        reason = str(entry.get("reason") or "").strip()[:300]
+        if ref in given and reason:
+            out.append({"ref": ref, "reason": reason})
+    return out
+
+
+def requirement_issues(req: CodeRequirement) -> list[str]:
+    """Rules, formulas and thresholds given to the author that it neither applied
+    nor explained — sent back to it before any code is generated."""
+    from app.requirements.ledger import CODE_TYPES
+
+    handled = set(req.requirement_refs) | {e["ref"] for e in req.requirements_not_applied}
+    missing = [i for i in req.requirements
+               if i.get("type") in CODE_TYPES and i.get("id") not in handled]
+    return [f"Requirement {i['id']} ({i['type']}: \"{str(i.get('text', ''))[:160]}\") is not applied. "
+            "Put it in the logic and add a worked example that shows it, then list it in "
+            "requirement_refs — or list it in requirements_not_applied with the reason."
+            for i in missing[:10]]
 
 
 def _process_refs(data: dict, need: CodeNeed) -> list[str]:
@@ -476,6 +634,19 @@ class SpecPreflightLayer:
         keep = ctx.need.origin in ("runtime", "feedback")
         preflight.normalise(ctx.requirement, taken, keep_name=keep)
         issues = preflight.check(ctx.requirement) + ctx.profile.preflight(ctx.requirement)
+        unapplied = requirement_issues(ctx.requirement)
+        if unapplied:
+            if keep or ctx.reauthors >= MAX_REAUTHORS:
+                # A stored requirement is rebuilt as it is, and the last attempt
+                # is not failed for this alone: built, with the gap on record.
+                ctx.emit("requirements", "not applied: " + "; ".join(unapplied)[:400])
+            else:
+                issues += unapplied
+        if ctx.requirement.example_disputes:
+            # The approved runs stay the examples: the tool service checks each
+            # one independently and corrects it if the code's rules disagree.
+            ctx.emit("example_disputes", "; ".join(
+                f"example {d['example']}: {d['reason']}" for d in ctx.requirement.example_disputes)[:400])
         if issues:
             ctx.issues.extend(issues)
             ctx.emit("preflight", "; ".join(issues)[:400])
@@ -569,6 +740,15 @@ class SubmitAndTrackLayer:
                      build_stage=event.get("stage"), data=event.get("data"))
 
         ctx.build = await tool_resolver.run_synthesis(req.as_request(), on_event=relay)
+        kept = keep_corrections(ctx.need, req.examples or [], ctx.build)
+        if kept:
+            ctx.emit("corrected", f"{kept} fixed worked example(s) take the tool service's "
+                                  f"correction for every later attempt")
+        released = release_disputed(ctx.need, req.examples or [], ctx.build)
+        if released:
+            ctx.emit("author", f"{released} fixed worked example(s) released: neither the code nor "
+                               f"the tool service's reference check reproduces them — the author "
+                               f"writes those inputs' examples from the rules")
         status = ctx.build.get("status")
         if status == "spec_invalid":
             ctx.issues.extend(ctx.build.get("issues") or [ctx.build.get("message", "spec rejected")])

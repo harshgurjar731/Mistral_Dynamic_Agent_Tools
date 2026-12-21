@@ -30,9 +30,9 @@ logger = logging.getLogger(__name__)
 _SPEC_FIELDS = ("name", "description", "purpose", "kind", "input_schema", "output_schema",
                 "examples", "api_details", "secrets", "side_effects", "http_fixtures",
                 "regression_inputs",
-                # The industry's rules and the process stage's rules: a rebuild
-                # after a failure still follows them.
-                "industry_knowledge", "process_stage")
+                # The industry's rules, the process stage's rules and the user's
+                # own requirements: a rebuild after a failure still follows them.
+                "industry_knowledge", "process_stage", "requirements")
 
 
 class RebuildError(ValueError):

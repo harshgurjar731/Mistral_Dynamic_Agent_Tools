@@ -43,18 +43,19 @@ _MAX_SPANS = 2000  # Mistral serves at most 100 spans a page
 
 
 def _client():
-    from app.dependencies import current_mistral_api_key
+    from app.dependencies import current_mistral_api_key, current_mistral_base_url
 
     key = current_mistral_api_key()
-    reader = _readers.get(key)
+    base = current_mistral_base_url()
+    reader = _readers.get((key, base))
     if reader is None:
         from mistralai.client import Mistral
 
         # Deliberately never passed to instrument_client().
-        reader = Mistral(api_key=key, timeout_ms=60000)
+        reader = Mistral(api_key=key, server_url=base, timeout_ms=60000)
         if len(_readers) > 64:
             _readers.clear()
-        _readers[key] = reader
+        _readers[(key, base)] = reader
     return reader
 
 

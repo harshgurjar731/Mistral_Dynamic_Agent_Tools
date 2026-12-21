@@ -27,6 +27,7 @@ from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS
 from app.layers.workflow.base import WorkflowDecisionLayer
 from app.layers.workflow.topology_layer import BINDING_KEYS
+from app.requirements.ledger import goal_text
 
 #: Set on tool steps by the topology layer; like bindings, never the model's to change.
 _PIN_KEYS = ("tool_version", "code_requirement")
@@ -38,6 +39,7 @@ class DataFlowLayer(WorkflowDecisionLayer):
     """Fill in templates, arguments, expressions and the input schema."""
 
     name = "data_flow"
+    requirements_view = "dataflow"
     uses_prerequisites = True
     process_view = "data_flow"
     label = "Wire the data"
@@ -79,7 +81,7 @@ class DataFlowLayer(WorkflowDecisionLayer):
         return (
             DATA_FLOW_SYSTEM_PROMPT,
             DATA_FLOW_USER_PROMPT.format(
-                goal=spec.goal,
+                goal=goal_text(spec),
                 topology=json.dumps(spec.topology, indent=2),
                 agents=json.dumps(spec.provisioned_agents, indent=2),
                 activities=json.dumps(spec.inventory.get("activities", []), indent=2),
@@ -90,6 +92,7 @@ class DataFlowLayer(WorkflowDecisionLayer):
         spec = ctx.workflow_spec
         topology = spec.topology or {}
         topo_steps = {s["id"]: s for s in topology.get("steps", [])}
+        keep_config = set(topology.get("keep_config") or [])
 
         returned = {
             s["id"]: s
@@ -110,6 +113,13 @@ class DataFlowLayer(WorkflowDecisionLayer):
             for key in (*BINDING_KEYS, *_PIN_KEYS):
                 if key in topo_step["config"]:
                     config[key] = topo_step["config"][key]
+            # Steps whose config was decided before data flow (an approval the
+            # plan or the oversight placed) keep it, and an agent step keeps
+            # how its type runs.
+            if step_id in keep_config:
+                config = {**config, **topo_step["config"]}
+            elif "archetype" in topo_step["config"]:
+                config["archetype"] = topo_step["config"]["archetype"]
 
             if topo_step["type"] == "agent" and not config.get("query_template"):
                 logger.warning(

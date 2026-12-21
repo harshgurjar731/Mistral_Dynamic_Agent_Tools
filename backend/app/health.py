@@ -102,17 +102,18 @@ async def _tool_service() -> Check:
                  latency_ms=_ms(start), details={"url": settings.TOOL_SERVICE_URL})
 
 
-async def _mistral(key: Optional[str], *, label: str = "your workspace") -> Check:
+async def _mistral(key: Optional[str], *, label: str = "your workspace",
+                   base_url: Optional[str] = None) -> Check:
     name = "Mistral AI"
     if not key:
         return Check("mistral", name, "down", "critical",
                      f"No Mistral API key is set for {label}.",
                      impact="Agents, chat and workflow design are unavailable.")
-    fp = hashlib.sha256(key.encode()).hexdigest()[:16]
+    base = (base_url or settings.MISTRAL_API_BASE_URL or "https://api.mistral.ai").rstrip("/")
+    fp = hashlib.sha256(f"{base} {key}".encode()).hexdigest()[:16]
     hit = _mistral_cache.get(fp)
     if hit and time.monotonic() - hit[0] < _MISTRAL_CACHE_SECONDS:
         return hit[1]
-    base = (settings.MISTRAL_API_BASE_URL or "https://api.mistral.ai").rstrip("/")
     start = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=6.0) as http:
@@ -284,14 +285,16 @@ _USER_NAMES = {
 
 async def user_status(workspace_id: Optional[str]) -> dict:
     async def build() -> dict:
-        from app.dependencies import WorkspaceKeyMissing, current_mistral_api_key
+        from app.dependencies import (WorkspaceKeyMissing, current_mistral_api_key,
+                                      current_mistral_base_url)
 
         try:
             key: Optional[str] = current_mistral_api_key()
         except WorkspaceKeyMissing:
             key = None
+        base = current_mistral_base_url()
         db, tools, mistral, graph, worker = await asyncio.gather(
-            asyncio.to_thread(_database), _tool_service(), _mistral(key),
+            asyncio.to_thread(_database), _tool_service(), _mistral(key, base_url=base),
             asyncio.to_thread(_knowledge_graph), asyncio.to_thread(_worker, workspace_id),
         )
         checks = [c for c in (db, mistral, tools, worker, graph) if c is not None]

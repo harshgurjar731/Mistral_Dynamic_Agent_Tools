@@ -30,9 +30,10 @@ def auth_db(monkeypatch):
     Session = sessionmaker(bind=engine)
     monkeypatch.setattr(store, "SessionLocal", Session)
     monkeypatch.setattr(mistral_keys, "verify",
-                        lambda key: KeyCheck(True, "valid", "ok", 3) if key.strip() in (KEY_A, KEY_B)
+                        lambda key, base_url=None: KeyCheck(True, "valid", "ok", 3)
+                        if key.strip() in (KEY_A, KEY_B)
                         else KeyCheck(False, "invalid", "Mistral rejected this key."))
-    monkeypatch.setattr(mistral_keys, "same_workspace", lambda old, new: None)
+    monkeypatch.setattr(mistral_keys, "same_workspace", lambda old, new, base_url=None: None)
     from app.config import settings
 
     monkeypatch.setattr(settings, "MISTRAL_API_KEY", "platform-key-" + "x" * 20)
@@ -167,7 +168,7 @@ def test_default_workspace_uses_platform_key_and_is_protected(auth_db):
 
 def test_rotate_key_refuses_another_mistral_workspace_unless_confirmed(auth_db, monkeypatch):
     ws = store.create_workspace(name="Ops", api_key=KEY_A)
-    monkeypatch.setattr(mistral_keys, "same_workspace", lambda old, new: False)
+    monkeypatch.setattr(mistral_keys, "same_workspace", lambda old, new, base_url=None: False)
     with pytest.raises(AuthError) as e:
         store.rotate_key(ws["id"], api_key=KEY_B)
     assert e.value.code == "other_workspace"

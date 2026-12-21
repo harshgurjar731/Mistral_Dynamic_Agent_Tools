@@ -121,6 +121,11 @@ class WorkflowDefinition(BaseModel):
     # it runs. Its schedule and webhooks live in app.services.workflow_triggers.
     available_in_chat: bool = False
 
+    # Whether the planner found it ready to run (ReadinessGateLayer):
+    # {"status": "ready"|"not_ready", "problems", "causes", "unchecked"}. Not part
+    # of the semantic hash; None for workflows planned before the gate existed.
+    readiness: Optional[dict] = None
+
     # Read from the storage record, never persisted inside the definition —
     # the record's own columns are the source of truth.
     created_at: Optional[str] = None

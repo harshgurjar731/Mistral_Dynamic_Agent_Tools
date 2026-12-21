@@ -53,6 +53,44 @@ def process_stage_block(text: str, *, refs: bool = True) -> str:
     return "\n".join(lines)
 
 
+def requirements_block(entries: list[dict]) -> str:
+    """The specification author's block: the user's own requirements for this code."""
+    if not entries:
+        return ""
+    lines = ["## The user's requirements for this code (word for word — authoritative)",
+             "Each comes from the user's request. Put every rule, formula and threshold in the "
+             "logic exactly as stated — same numbers, units, boundaries and outcomes — and add a "
+             "worked example that shows it (for a threshold: one example on each side of it). "
+             "Constraints apply to how the code behaves. Where a requirement needs a value the "
+             "inputs do not carry, do not invent it: list it in \"requirements_not_applied\" "
+             "with the reason.", ""]
+    for item in entries:
+        lines.append(f"- [{item['id']}] ({item.get('type', 'rule')}) {item.get('text', '')}")
+        if item.get("quote") and item["quote"].strip() != str(item.get("text", "")).strip():
+            lines.append(f'    the user wrote: "{item["quote"]}"')
+    lines += ["", 'Also return "requirement_refs": the [req:…] ids the specification applies, and '
+                  '"requirements_not_applied": [{"ref": "req:…", "reason": "…"}] (empty if none).']
+    return "\n".join(lines)
+
+
+def fixed_examples_block(examples: list[dict]) -> str:
+    """The specification author's block: worked examples settled with the plan."""
+    if not examples:
+        return ""
+    return ("## Worked examples from the approved example runs (fixed)\n"
+            "The user approved these runs of the whole workflow; each is this step's part of "
+            "one. They are the first worked examples of your specification exactly as given — "
+            "the inputs are what the previous steps return, the outputs what the next steps "
+            "read. Write the logic so it gives these outputs for these inputs; you may add "
+            "examples of your own, but never change these. Fields left out of an output are "
+            "free text the code writes. If one of them contradicts a requirement, say so in "
+            "\"example_disputes\": [{\"example\": <its number>, \"reason\": \"…\"}] — it "
+            "still stays.\n"
+            + "\n".join(f"Example {i}: " + json.dumps({k: e.get(k) for k in ("input", "output")},
+                                                       default=str)
+                        for i, e in enumerate(examples, 1)))
+
+
 class RequirementProfile:
     purpose = "tool"
     noun = "agent tool"
@@ -84,6 +122,10 @@ class RequirementProfile:
             parts.append(render_for_code(need.industry_knowledge))
         if getattr(need, "process_stage", ""):
             parts.append(process_stage_block(need.process_stage))
+        if getattr(need, "requirements", None):
+            parts.append(requirements_block(need.requirements))
+        if getattr(need, "examples", None):
+            parts.append(fixed_examples_block(need.examples))
         if issues and previous is not None:
             parts.append("## Your previous specification was rejected\n"
                          + json.dumps(previous.as_request(), indent=2, default=str)

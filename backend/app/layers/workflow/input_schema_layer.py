@@ -27,6 +27,7 @@ from typing import Any, Optional
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS
 from app.layers.workflow.base import WorkflowDecisionLayer
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,7 @@ class InputSchemaLayer(WorkflowDecisionLayer):
     rewindable = True
 
     name = "input_schema"
+    requirements_view = "inputs"
     label = "Design the run inputs"
     detail = "Decides exactly what a run needs from you, and fills in a realistic example."
     phase = "input schema"
@@ -128,7 +130,7 @@ class InputSchemaLayer(WorkflowDecisionLayer):
         user = (
             "TODAY: " + date.today().isoformat() + " (dates in the example should be "
             "realistic relative to this)\n\n"
-            "GOAL:\n" + str(spec.goal or "") + "\n\n"
+            "GOAL:\n" + goal_text(spec) + "\n\n"
             "WORKFLOW:\n" + str(dag.get("description") or spec.description or "") + "\n\n"
             "STEPS (in order):\n" + json.dumps(steps, indent=2) + "\n\n"
             "INPUTS — current draft (names are fixed):\n"
@@ -140,6 +142,7 @@ class InputSchemaLayer(WorkflowDecisionLayer):
         from app.db_connections import scenario_data
 
         user += scenario_data.example_block(ctx.metadata.get(DATABASE_KEY))
+        user += _approved_example_block(ctx)
         return INPUT_SCHEMA_SYSTEM_PROMPT, user
 
     def apply(self, ctx: PipelineContext, data: dict) -> None:
@@ -188,6 +191,26 @@ class InputSchemaLayer(WorkflowDecisionLayer):
             "example_payload": example_payload_of(fields),
             "reasoning": ctx.workflow_spec.rationale.get("input_schema", ""),
         }, default=str))
+
+
+def _approved_example_block(ctx: PipelineContext) -> str:
+    """The typical approved example run's input: the example payload starts from it."""
+    from app.layers.workflow.data_contract_layer import RUN_INPUT, contract_of
+    from app.layers.workflow.scenario_blueprint_layer import SCENARIO_BLUEPRINT_KEY, fill_text
+
+    runs = ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or []
+    records = (contract_of(ctx.workflow_spec) or {}).get("records") or {}
+    if not runs or not records:
+        return ""
+    values = {n: fill_text(v, (records.get(n) or {}).get("schema"))
+              for n, v in (runs[0].get("records") or {}).items()
+              if (records.get(n) or {}).get("origin") == RUN_INPUT}
+    if not values:
+        return ""
+    return ("\n\nTHE TYPICAL APPROVED EXAMPLE RUN (approved by the user with the plan; every "
+            "step was built against it). Make the example payload exactly this input, unless a "
+            "database identifier must be replaced by one the database holds:\n"
+            + json.dumps(values, indent=2, default=str)[:12000])
 
 
 def example_for(definition: Any) -> dict:

@@ -13,16 +13,21 @@ from app.services.tool_resolver import ToolResolver
 @pytest.fixture
 def ws_keys(monkeypatch):
     keys = {"ws-a": "key-a", "ws-b": "key-b"}
+    urls = {"ws-a": "https://api.mistral.ai", "ws-b": "https://dev.mistral.example"}
     monkeypatch.setattr(dependencies, "_workspace_key", lambda ws: keys.get(ws))
+    monkeypatch.setattr(dependencies, "_workspace_base_url",
+                        lambda ws: urls.get(ws, "https://api.mistral.ai"))
     return keys
 
 
 def test_headers_follow_the_callers_workspace(ws_keys):
     assert dependencies.tool_service_key_headers() == {}
     with context.use_workspace("ws-a"):
-        assert dependencies.tool_service_key_headers() == {"X-Mistral-Api-Key": "key-a"}
+        assert dependencies.tool_service_key_headers() == {
+            "X-Mistral-Api-Key": "key-a", "X-Mistral-Base-Url": "https://api.mistral.ai"}
     with context.use_workspace("ws-b"):
-        assert dependencies.tool_service_key_headers() == {"X-Mistral-Api-Key": "key-b"}
+        assert dependencies.tool_service_key_headers() == {
+            "X-Mistral-Api-Key": "key-b", "X-Mistral-Base-Url": "https://dev.mistral.example"}
 
 
 def test_a_workspace_without_a_key_never_falls_back_to_the_platform_key(ws_keys):

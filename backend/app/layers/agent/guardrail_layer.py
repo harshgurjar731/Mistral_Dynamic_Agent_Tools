@@ -75,6 +75,27 @@ def handles_personal_data(text: str) -> bool:
     return any(word in low for word in _PERSONAL_DATA_WORDS)
 
 
+#: Words that say an agent's job is to look for attacks on the system itself. Such
+#: an agent is handed suspicious requests on purpose, and its instructions name
+#: them: the `jailbreaking` category scores its own input and blocks it. A
+#: workflow's input-safety step was refused (403, jailbreaking) every example run.
+_ATTACK_SCREENING_WORDS = (
+    "jailbreak", "prompt injection", "prompt-injection", "injection attempt",
+    "malicious content", "malicious request", "malicious input", "input safety",
+    "adversarial prompt", "adversarial input",
+)
+
+
+def screens_for_attacks(text: str) -> bool:
+    """Whether ``text`` (an agent's own name and purpose) says it screens for attacks.
+
+    Pass the agent's own description only, never the workflow goal: a goal that
+    mentions jailbreaks must not take the protection off every agent in it.
+    """
+    low = (text or "").lower()
+    return any(word in low for word in _ATTACK_SCREENING_WORDS)
+
+
 def _own_topic_categories(domain: str) -> set[str]:
     """Topic categories that describe this agent's own subject."""
     text = (domain or "").strip().lower()
@@ -171,7 +192,8 @@ class GuardrailConfigLayer(AgentDecisionLayer):
             ctx.query, getattr(ctx.requirements, "intent", ""),
             getattr(ctx.requirements, "deliverable", ""), ctx.agent_spec.description))
         ctx.agent_spec.guardrails = parse_guardrails(
-            data, domain, personal_data=handles_personal_data(f"{domain} {subject}"))
+            data, domain, personal_data=handles_personal_data(f"{domain} {subject}"),
+            screens_attacks=screens_for_attacks(ctx.agent_spec.description or ""))
         g = ctx.agent_spec.guardrails
         ctx.agent_spec.rationale["guardrails"] = g.rationale
 
@@ -197,7 +219,8 @@ class GuardrailConfigLayer(AgentDecisionLayer):
         ctx.emit("guardrails", json.dumps(ctx.agent_spec.guardrails.describe()))
 
 
-def parse_guardrails(data: dict, domain: str = "", personal_data: Optional[bool] = None) -> GuardrailSpec:
+def parse_guardrails(data: dict, domain: str = "", personal_data: Optional[bool] = None,
+                     screens_attacks: bool = False) -> GuardrailSpec:
     """Coerce a model-supplied guardrail block into a valid configuration.
 
     Shared with the workflow pipeline's AgentDesignLayer, which decides the
@@ -247,6 +270,9 @@ def parse_guardrails(data: dict, domain: str = "", personal_data: Optional[bool]
     # is protected by who may run the workflow, not by refusing to read it.
     if personal_data if personal_data is not None else handles_personal_data(domain):
         own_topics = own_topics | {"pii"}
+    # An agent that screens requests for jailbreaks is shown them by design.
+    if screens_attacks:
+        own_topics = own_topics | {"jailbreaking"}
     for category in sorted(own_topics):
         current = thresholds.get(category)
         if current is None:

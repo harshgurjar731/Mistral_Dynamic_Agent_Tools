@@ -125,15 +125,46 @@ def _guard_code_route(role: str, route: "ModelRoute", base: "ModelRoute") -> "Mo
     return replace(route, **changes) if changes else route
 
 
+_dotenv_cache: dict = {"stamp": None, "values": {}}
+
+
+def _dotenv(key: str) -> Optional[str]:
+    """``key`` from the ``.env`` file the settings read, or None.
+
+    Route overrides are not fields of ``Settings``, so pydantic never loads them
+    from ``.env``, and nothing else puts ``.env`` into the process environment
+    outside Docker (compose passes it as environment variables). Without this, a
+    ``ROUTE_*`` line in ``backend/.env`` was silently ignored on a local run.
+    Re-read when the file changes.
+    """
+    from app.config import env_file
+
+    path = env_file()
+    if not path:
+        return None
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        return None
+    if _dotenv_cache["stamp"] != stamp:
+        from dotenv import dotenv_values
+
+        _dotenv_cache["values"] = dict(dotenv_values(path))
+        _dotenv_cache["stamp"] = stamp
+    return _dotenv_cache["values"].get(key)
+
+
 def _env(role: str, field: str) -> Optional[str]:
     key = f"ROUTE_{role.upper()}_{field}"
-    # The Settings page wins over the environment.
+    # The Settings page wins over the environment, which wins over .env.
     from app.app_settings.store import override
 
     saved = override(key)
     if saved is not None:
         return saved
     value = os.environ.get(key)
+    if value is None:
+        value = _dotenv(key)
     return value.strip() if value and value.strip() else None
 
 

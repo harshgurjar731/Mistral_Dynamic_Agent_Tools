@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, KeyRound, Loader2, Power, RefreshCw, Trash2, Users } from "lucide-react";
+import { ArrowLeft, Globe, KeyRound, Loader2, Power, RefreshCw, Trash2, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { adminApi, authKeys, type Workspace } from "@/api/auth";
 import { errorMessage } from "@/api/client";
+import {
+  environmentLabel,
+  MistralEnvironmentField,
+  type MistralEnvironmentValue,
+} from "@/components/admin/MistralEnvironmentField";
 import {
   AdminPage,
   Chip,
@@ -106,6 +111,7 @@ function WorkspaceDetailPage() {
         <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
           <div className="space-y-6">
             <DetailsPanel w={w} onSaved={refresh} />
+            <EnvironmentPanel w={w} onSaved={refresh} />
             <KeyPanel w={w} onSaved={refresh} />
             <WorkerPanel w={w} />
           </div>
@@ -219,6 +225,124 @@ function DetailsPanel({ w, onSaved }: { w: Workspace; onSaved: (w: Workspace) =>
           {m.isPending ? <Loader2 className="animate-spin" /> : null} Save changes
         </Button>
       </form>
+    </Panel>
+  );
+}
+
+function EnvironmentPanel({ w, onSaved }: { w: Workspace; onSaved: (w: Workspace) => void }) {
+  const saved: MistralEnvironmentValue = {
+    environment: w.mistral_environment,
+    baseUrl: w.mistral_base_url,
+  };
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState<MistralEnvironmentValue>(saved);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  useEffect(() => {
+    if (!editing) setValue({ environment: w.mistral_environment, baseUrl: w.mistral_base_url });
+  }, [editing, w.mistral_environment, w.mistral_base_url]);
+
+  const m = useMutation({
+    mutationFn: () =>
+      adminApi.updateWorkspace(w.id, {
+        mistral_environment: value.environment,
+        mistral_base_url: value.baseUrl.trim(),
+      }),
+    onSuccess: (r) => {
+      onSaved(r);
+      toast.success(`Now on ${environmentLabel(r.mistral_environment)}: ${r.mistral_base_url}`);
+      setEditing(false);
+      setConfirm(false);
+      setError(null);
+    },
+    onError: (e) => {
+      setConfirm(false);
+      setError(errorMessage(e));
+    },
+  });
+  const dirty =
+    value.environment !== w.mistral_environment ||
+    value.baseUrl.trim().replace(/\/+$/, "") !== w.mistral_base_url;
+
+  return (
+    <Panel
+      title="Mistral environment"
+      description="Where this workspace's calls go. Its key works only in the environment it was created in."
+    >
+      {editing ? (
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setError(null);
+            setConfirm(true);
+          }}
+        >
+          <FormError message={error} />
+          <MistralEnvironmentField
+            value={value}
+            onChange={setValue}
+            idPrefix={`ws-${w.id}-env`}
+            disabled={m.isPending}
+          />
+          <div className="flex gap-2">
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!dirty || !value.baseUrl.trim() || m.isPending}
+            >
+              {m.isPending ? <Loader2 className="animate-spin" /> : null} Verify and save
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setEditing(false);
+                setError(null);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-background-elevated p-4">
+            <span className="grid size-9 place-items-center rounded-md bg-secondary">
+              <Globe className="size-4 text-primary" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium text-foreground">
+                {environmentLabel(saved.environment)}
+              </span>
+              <span className="block truncate font-mono text-xs text-muted-foreground">
+                {saved.baseUrl}
+              </span>
+            </span>
+          </div>
+          {w.base_url_inherited ? (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Saved before workspaces had their own URL: it uses the platform's Mistral API base URL
+              until you set one here.
+            </p>
+          ) : null}
+          <Button className="mt-4" size="sm" variant="secondary" onClick={() => setEditing(true)}>
+            Change environment
+          </Button>
+        </>
+      )}
+
+      <Confirm
+        open={confirm}
+        onOpenChange={setConfirm}
+        title="Move this workspace to another URL?"
+        description="Its key is checked at the new URL first. Agents, libraries, conversations and workflows created in the current environment stay there and can't be reached from the new one, and its workflow worker restarts."
+        confirmLabel="Verify and move"
+        destructive
+        busy={m.isPending}
+        onConfirm={() => m.mutate()}
+      />
     </Panel>
   );
 }

@@ -4,6 +4,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Never read the developer's .env (real models, a real key): code defaults only.
+os.environ["APP_ENV_FILE"] = ""
 os.environ.setdefault("MISTRAL_API_KEY", "test-key")
 # Never read or write the developer's saved Settings-page values or model catalog.
 import tempfile  # noqa: E402

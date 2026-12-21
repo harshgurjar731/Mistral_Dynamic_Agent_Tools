@@ -58,7 +58,10 @@ backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
-load_dotenv(os.path.join(backend_dir, ".env"))
+# APP_ENV_FILE="" (the test suite): read no .env, so importing this module
+# never copies a developer's real settings into the process environment.
+if os.environ.get("APP_ENV_FILE", None) != "":
+    load_dotenv(os.path.join(backend_dir, os.environ.get("APP_ENV_FILE") or ".env"))
 
 logging.basicConfig(
     level=logging.INFO,
@@ -124,6 +127,8 @@ async def _spawn_worker(workflows_dir: str, spec, key: str) -> asyncio.subproces
     """
     from app.agents_runtime.providers import SECRET_ENV_PREFIXES
 
+    base_url = getattr(spec, "base_url", "") or ""
+
     env = {
         # Workspaces' model keys, held for the Agents SDK runtime, never reach a worker.
         **{k: v for k, v in os.environ.items() if not k.startswith(SECRET_ENV_PREFIXES)},
@@ -131,6 +136,10 @@ async def _spawn_worker(workflows_dir: str, spec, key: str) -> asyncio.subproces
         "DEPLOYMENT_NAME": spec.deployment,
         "MISTRAL_API_KEY": key,
         "APP_WORKSPACE_ID": spec.workspace_id,
+        # The workspace's Mistral environment: the Workflows SDK reads
+        # SERVER_URL, and the backend code the worker loads reads
+        # MISTRAL_API_BASE_URL for its platform client.
+        **({"SERVER_URL": base_url, "MISTRAL_API_BASE_URL": base_url} if base_url else {}),
         "WORKER_WORKFLOW_FILES": json.dumps(list(spec.files)),
     }
     proc = await asyncio.create_subprocess_exec(
@@ -212,7 +221,7 @@ async def main() -> None:
             if spec is None:
                 await stop(ws_id, "no longer needed")
             elif not spec.same_process(children[ws_id].spec) or ws_id in to_restart:
-                await stop(ws_id, "workflows or key changed")
+                await stop(ws_id, "workflows, key or base URL changed")
         to_restart.clear()
         # Crashed children.
         now = time.time()

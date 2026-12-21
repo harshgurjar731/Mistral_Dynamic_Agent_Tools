@@ -42,6 +42,30 @@ export function DeployBadge({ workflow }: { workflow: WorkflowDefinition }) {
   );
 }
 
+/** The planner's ready-to-run check, as of when it was planned or last tested. */
+export function ReadinessBadge({ workflow }: { workflow: WorkflowDefinition }) {
+  const r = workflow.readiness;
+  if (!r) return null;
+  const ready = r.status === "ready";
+  const detail = ready
+    ? "Every example run passed and every secret, connector, database statement, activity and agent was checked." +
+      (r.unchecked.length ? ` Not checked: ${r.unchecked.join(", ")}.` : "")
+    : r.causes.join("\n");
+  return (
+    <span
+      title={detail}
+      className={cn(
+        "inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] font-bold uppercase",
+        ready
+          ? "border-emerald/30 bg-emerald/10 text-emerald"
+          : "border-amber/30 bg-amber/10 text-amber",
+      )}
+    >
+      <CircleDot className="size-2.5" /> {ready ? "Ready to run" : `Not ready (${r.problems})`}
+    </span>
+  );
+}
+
 export function SourceBadge({ source }: { source: WorkflowDefinition["source"] }) {
   const builder = source === "builder";
   const Icon = builder ? Wrench : Sparkles;
@@ -172,6 +196,7 @@ export function WorkflowCard({
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <SourceBadge source={workflow.source} />
               <DeployBadge workflow={workflow} />
+              <ReadinessBadge workflow={workflow} />
             </div>
           </div>
         </div>

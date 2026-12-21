@@ -124,11 +124,13 @@ class WorkerSpec:
     deployment: str
     key_fingerprint: str
     files: tuple[str, ...]
+    #: The workspace's Mistral base URL: the worker polls that environment.
+    base_url: str = ""
 
     def same_process(self, other: "WorkerSpec") -> bool:
         """Can a running worker for ``other`` keep serving this spec?"""
-        return (self.deployment, self.key_fingerprint, self.files) == \
-            (other.deployment, other.key_fingerprint, other.files)
+        return (self.deployment, self.key_fingerprint, self.files, self.base_url) == \
+            (other.deployment, other.key_fingerprint, other.files, other.base_url)
 
 
 def fingerprint(key: str) -> str:
@@ -151,7 +153,7 @@ def desired_workers(workspaces: Iterable[dict], keys: dict[str, Optional[str]],
         out[wid] = WorkerSpec(
             workspace_id=wid, workspace_name=ws.get("name") or wid,
             deployment=deployment_name(wid), key_fingerprint=fingerprint(key),
-            files=tuple(sorted(own)),
+            files=tuple(sorted(own)), base_url=ws.get("mistral_base_url") or "",
         )
     return out
 

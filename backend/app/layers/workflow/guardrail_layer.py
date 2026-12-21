@@ -21,6 +21,7 @@ import logging
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS
 from app.layers.workflow.base import WorkflowDecisionLayer
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class WorkflowGuardrailLayer(WorkflowDecisionLayer):
     rewindable = True
 
     name = "workflow_guardrail"
+    requirements_view = "governance"
     process_view = "guardrail"
     label = "Review the whole path"
     detail = "Decides what the assembled workflow exposes, which no single step reveals."
@@ -81,7 +83,7 @@ class WorkflowGuardrailLayer(WorkflowDecisionLayer):
         return (
             WORKFLOW_GUARDRAIL_SYSTEM_PROMPT,
             WORKFLOW_GUARDRAIL_USER_PROMPT.format(
-                goal=spec.goal,
+                goal=goal_text(spec),
                 dag=json.dumps(spec.dag, indent=2),
                 agents=json.dumps(spec.provisioned_agents, indent=2),
                 connector_detail=json.dumps(reachable, indent=2) if reachable

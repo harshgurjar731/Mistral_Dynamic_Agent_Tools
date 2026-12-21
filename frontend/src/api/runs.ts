@@ -1,4 +1,4 @@
-import type { RebuildRequest } from "@/types";
+import type { PlanBlueprint, RebuildRequest } from "@/types";
 import type { ProcessKnowledgeRequest } from "./processes";
 import { get, post } from "./client";
 
@@ -300,11 +300,15 @@ export interface RunDecision {
   default: string;
   /** The choice taken when the deadline passes with no answer (same as default). */
   recommended?: string;
-  /** When the recommended choice is taken (ISO); moved by "Keep waiting". */
+  /** The choice taken when nobody answers in time (plan review: cancel). */
+  on_timeout?: string;
+  /** When the timeout choice is taken (ISO); moved by "Keep waiting". */
   deadline?: string;
   /** The wait the question was asked with, in seconds. */
   timeout_s?: number;
   title?: string;
+  /** The part of the build that asks, when parts run at the same time ("Activities", "Agents"). */
+  lane?: string;
   /** build_failed: what could not be built. */
   entity?: "activity" | "agent" | string;
   attempts?: number;
@@ -344,6 +348,9 @@ export interface RunDecision {
   /** prerequisites: why the previous answer could not be used (asked again). */
   problems?: string[];
   round?: number;
+  /** plan_review: the plan, and how many change rounds are allowed. */
+  blueprint?: PlanBlueprint;
+  max_rounds?: number;
   vault?: { enabled: boolean; admin_token_required: boolean };
   run_id?: string | null;
 }

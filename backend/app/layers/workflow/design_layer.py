@@ -25,8 +25,11 @@ from app.config import resolve_agent_model, selectable_models_block, settings
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS, decide, parse_json
 from app.core.specs import AgentSpec, GuardrailSpec
-from app.layers.agent.guardrail_layer import handles_personal_data, parse_guardrails
+from app.layers.agent.guardrail_layer import (
+    handles_personal_data, parse_guardrails, screens_for_attacks,
+)
 from app.layers.workflow.base import WorkflowStepLayer
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +45,12 @@ def _database_sources(ctx: PipelineContext, cap_id: str) -> str:
         return ""
     return sources_block(ctx, cap_id, intro=AGENT_INTRO)
 
+
+def _example_runs(ctx: PipelineContext, cap_id: str) -> str:
+    """This agent's part of the example runs approved with the plan."""
+    from app.layers.workflow.scenario_blueprint_layer import SCENARIO_BLUEPRINT_KEY, agent_block
+
+    return agent_block(ctx.workflow_spec, cap_id, ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or [])
 
 def _kept(selected, valid: list[str]) -> list[str]:
     if not isinstance(selected, (list, tuple)):
@@ -64,6 +73,11 @@ class AgentDesignLayer(WorkflowStepLayer):
     """Produce a full configuration for every capability that needs a new agent."""
 
     name = "agent_design"
+    reads = ("capabilities.plan", "capabilities.agent", "data_contract", "ledger",
+             "meta.scenario_blueprint", "knowledge", "inventory.agents", "meta.prerequisites",
+             "meta.database_query_bindings")
+    writes = ("capabilities.agent", "meta.tool_rationale", "meta.output_contracts")
+    appends = ("meta.build_issues", "meta.created", "meta.process_usage", "meta.industry_usage")
     label = "Design each new agent"
     detail = (
         "Gives every new agent its own focused design pass, against its contract with "
@@ -148,7 +162,7 @@ class AgentDesignLayer(WorkflowStepLayer):
                     model=settings.MISTRAL_ORCHESTRATOR_MODEL,
                     system=design_system,
                     user=AGENT_DESIGN_USER_PROMPT.format(
-                        goal=spec.goal,
+                        goal=goal_text(spec),
                         capability=json.dumps({
                             "id": cap.id,
                             "name": cap.name,
@@ -166,7 +180,8 @@ class AgentDesignLayer(WorkflowStepLayer):
                         library_descriptions=inv.get("library_descriptions", ""),
                         library_ids=json.dumps(inv.get("library_ids", [])),
                     ) + process_block + guidance_text + industry_text + prerequisites.block(ctx, cap.id)
-                    + design_block(spec, cap) + _database_sources(ctx, cap.id) + selectable_models_block(),
+                    + design_block(spec, cap) + _example_runs(ctx, cap.id) + _database_sources(ctx, cap.id)
+                    + selectable_models_block(),
                     phase=f"agent design ({cap.id})",
                     timeout_ms=LONG_TIMEOUT_MS,
                     temperature=0.2,
@@ -251,6 +266,8 @@ class AgentDesignLayer(WorkflowStepLayer):
                     personal_data=handles_personal_data(
                         f"{cap.name} {cap.purpose} {spec.goal} {cap.inputs} "
                         + design_block(spec, cap)),
+                    # Its own purpose only: the goal speaks for every agent.
+                    screens_attacks=screens_for_attacks(f"{cap.name} {cap.purpose}"),
                 ),
             )
             agent_spec.rationale["design"] = str(data.get("reasoning") or "")

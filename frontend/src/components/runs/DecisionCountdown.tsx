@@ -57,12 +57,15 @@ export function DecisionCountdown({
   runId,
   decision,
   recommendedLabel,
+  timeoutLabel,
   compact = false,
 }: {
   runId: string;
   decision: RunDecision;
   /** How the recommended choice is named in this dialog. */
   recommendedLabel?: string | undefined;
+  /** How the choice taken at the deadline is named, when it is not the recommended one. */
+  timeoutLabel?: string | undefined;
   compact?: boolean;
 }) {
   const deadline = useDeadline(runId, decision);
@@ -76,7 +79,8 @@ export function DecisionCountdown({
   const left = deadline - now;
   const total = (decision.timeout_s ?? 0) * 1000;
   const urgent = left < 30_000;
-  const choice = recommendedLabel ?? decision.recommended ?? decision.default;
+  const choice = timeoutLabel ?? recommendedLabel ?? decision.recommended ?? decision.default;
+  const what = timeoutLabel ? "the run takes" : "the recommended choice is taken";
   const pct = total > 0 ? Math.max(0, Math.min(100, (left / total) * 100)) : 100;
 
   if (compact) {
@@ -102,11 +106,13 @@ export function DecisionCountdown({
           {left > 0 ? (
             <>
               No decision in{" "}
-              <span className="font-mono font-semibold tabular-nums">{format(left)}</span> and the
-              recommended choice is taken: <span className="font-semibold">“{choice}”</span>.
+              <span className="font-mono font-semibold tabular-nums">{format(left)}</span> and{" "}
+              {what}: <span className="font-semibold">“{choice}”</span>.
             </>
           ) : (
-            <>Going with the recommended choice: “{choice}”…</>
+            <>
+              {timeoutLabel ? "No answer" : "Going with the recommended choice"}: “{choice}”…
+            </>
           )}
         </span>
         {left > 0 ? (

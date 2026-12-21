@@ -237,9 +237,21 @@ DEFS: list[SettingDef] = [
                impact=("Every model setting on both services",),
                used_in=("app_settings/catalog.py — review",)),
     SettingDef("MISTRAL_API_BASE_URL", "catalog", "Mistral API base URL",
-               "Where the model list is read from. Change only for a proxy or a regional "
-               "endpoint.", type="string",
-               impact=("Refresh from Mistral",), used_in=("app_settings/catalog.py — fetch",)),
+               "The endpoint of the platform's own key: where the model list is read from, "
+               "and what calls outside a workspace use. Each workspace has its own base URL, "
+               "set when it is created.", type="string",
+               impact=("Refresh from Mistral", "Default workspace (until given its own URL)"),
+               used_in=("app_settings/catalog.py — fetch", "dependencies.py — platform client")),
+    SettingDef("MISTRAL_SERVERLESS_BASE_URL", "catalog", "Serverless environment URL",
+               "Suggested base URL for a workspace on Mistral's serverless environment. A new "
+               "workspace is prefilled with it and may change it; workspaces that exist keep "
+               "the URL they were saved with.", type="string",
+               impact=("New workspace form",), used_in=("auth/mistral_keys.py — environments",)),
+    SettingDef("MISTRAL_DEVELOPMENT_BASE_URL", "catalog", "Development environment URL",
+               "Suggested base URL for a workspace on Mistral's development environment. A new "
+               "workspace is prefilled with it and may change it; workspaces that exist keep "
+               "the URL they were saved with.", type="string",
+               impact=("New workspace form",), used_in=("auth/mistral_keys.py — environments",)),
 
     # ── Tool Service connection ────────────────────────────────────────
     SettingDef("TOOL_SERVICE_URL", "tool_connection", "Tool Service URL",
@@ -366,6 +378,102 @@ DEFS: list[SettingDef] = [
                type="int", minimum=0, maximum=5, unit="retries",
                impact=("Workflow planning — verification",),
                used_in=("layers/workflow/verify_layers.py — run_verification",)),
+    SettingDef("REQUIREMENT_LEDGER", "orchestration", "Requirements list",
+               "Before planning, turn the request into a numbered list of requirements, each "
+               "quoted word for word from what you wrote. Every planning step reads the part it "
+               "needs, every requirement is traced to the step that carries it out, and the code "
+               "of each activity is given its requirements verbatim. Off: every step reads the "
+               "whole request, as before.",
+               type="bool", impact=("Workflow planning", "Tool & activity synthesis"),
+               used_in=("layers/workflow/ledger_layer.py — RequirementLedgerLayer",
+                        "requirements/ledger.py")),
+    SettingDef("LEDGER_CHUNK_CHARS", "orchestration", "Requirements list: characters per read",
+               "A long request is split on paragraph boundaries into parts of about this size, "
+               "and the parts are read at the same time.",
+               type="int", minimum=2000, maximum=40000, unit="characters",
+               impact=("Workflow planning",),
+               used_in=("requirements/ledger.py — extract",)),
+    SettingDef("LEDGER_SUMMARY_FROM_CHARS", "orchestration", "Requirements list: summarise requests from",
+               "A request at least this long is replaced in planning prompts by a short summary; "
+               "its requirements list carries every detail. Shorter requests are kept whole.",
+               type="int", minimum=500, maximum=100000, unit="characters",
+               impact=("Workflow planning",),
+               used_in=("requirements/ledger.py — goal_text",)),
+    SettingDef("PLAN_REVIEW", "orchestration", "Review the plan before building",
+               "Before anything is created, show the planned workflow — its graph, the records "
+               "passed between steps, which of your requirements each step carries out and what "
+               "will be built — and wait for you to approve it, ask for changes, or cancel. A "
+               "change re-plans from the earliest decision it affects. Off: plans are built "
+               "without stopping. Builds started without a live page are approved automatically.",
+               type="bool", impact=("Workflow planning",),
+               used_in=("plan_review/layer.py — PlanReviewLayer",
+                        "layers/workflow/topology_layer.py — PlanTopologyLayer")),
+    SettingDef("PLAN_REVIEW_TIMEOUT_SECONDS", "orchestration", "Plan review: time to answer",
+               "How long the plan review waits for your answer. 'Keep waiting' extends it.",
+               type="int", minimum=120, maximum=86400, unit="seconds",
+               impact=("Workflow planning",),
+               used_in=("plan_review/layer.py — PlanReviewLayer",)),
+    SettingDef("PLAN_REVIEW_ON_TIMEOUT", "orchestration", "Plan review: when nobody answers",
+               "Cancel: nothing is built, and the plan stays in the run's report. Approve: the "
+               "plan is built as shown.",
+               type="enum", options=("cancel", "approve"),
+               option_labels=(("cancel", "Cancel — build nothing"),
+                              ("approve", "Approve and build the plan as shown")),
+               impact=("Workflow planning",),
+               used_in=("plan_review/layer.py — PlanReviewLayer",)),
+    SettingDef("PLAN_REVIEW_MAX_ROUNDS", "orchestration", "Plan review: change rounds",
+               "How many times a plan can be changed at review; after that only approve or "
+               "cancel remain.",
+               type="int", minimum=1, maximum=20, impact=("Workflow planning",),
+               used_in=("plan_review/layer.py — PlanReviewLayer",)),
+    SettingDef("SCENARIO_FIRST", "orchestration", "Example runs with the plan",
+               "Design the example runs with the plan, before anything is built: the value of "
+               "every record in each run. Each activity's worked examples are its part of them, "
+               "so the steps agree with each other, and the dry run starts from them. Off: each "
+               "activity's examples are written on their own, and scenarios after the build.",
+               type="bool", impact=("Workflow planning", "Tool & activity synthesis"),
+               used_in=("layers/workflow/scenario_blueprint_layer.py — ScenarioBlueprintLayer",)),
+    SettingDef("SCENARIO_FIRST_COUNT", "orchestration", "Example runs with the plan: how many",
+               "How many example runs are designed with the plan: the typical case first, then "
+               "one per decision outcome and each side of a threshold.",
+               type="int", minimum=1, maximum=8, impact=("Workflow planning",),
+               used_in=("layers/workflow/scenario_blueprint_layer.py — ScenarioBlueprintLayer",)),
+    SettingDef("CHAIN_CHECK", "orchestration", "Check the activities together",
+               "After the build, run the example runs through the built activities, each fed the "
+               "real output of the ones before it, and rebuild one that gives the wrong result. "
+               "Catches two activities that pass alone but disagree with each other.",
+               type="bool", impact=("Tool & activity synthesis", "Workflow planning"),
+               used_in=("layers/workflow/chain_check_layer.py — ActivityChainCheckLayer",)),
+    SettingDef("CHAIN_CHECK_REBUILDS", "orchestration", "Check the activities together: rebuilds",
+               "How many times an activity that gives the wrong result with the others is "
+               "rebuilt before you are asked what to do.",
+               type="int", minimum=0, maximum=5, impact=("Tool & activity synthesis",),
+               used_in=("layers/workflow/chain_check_layer.py — ActivityChainCheckLayer",)),
+    SettingDef("RUN_READY_GATE", "orchestration", "Ready-to-run check",
+               "After the dry run, check live what it could not touch — every secret, connector, "
+               "database statement, activity version and agent the workflow uses — and mark the "
+               "workflow ready or not ready. Also sends each dry-run failure to its own fix: a "
+               "wrong activity result rebuilds that activity, the rest goes to the AI repair.",
+               type="bool", impact=("Workflow planning", "Workflow runs"),
+               used_in=("layers/workflow/readiness_layer.py — ReadinessGateLayer",
+                        "layers/workflow/verify_layers.py — run_verification")),
+    SettingDef("RUN_READY_REPAIR_ROUNDS", "orchestration", "Ready-to-run check: repair rounds",
+               "Dry-run repair rounds while the ready-to-run check is on. Each round fixes only "
+               "the failing steps, and a round that does not help is undone.",
+               type="int", minimum=0, maximum=8, impact=("Workflow planning",),
+               used_in=("layers/workflow/verify_layers.py — run_verification",)),
+    SettingDef("RUN_READY_BLOCK_REGISTRATION", "orchestration", "Hold back a workflow that is not ready",
+               "A workflow that is not ready to run is kept as a draft, and registered only when "
+               "you accept it as it is.",
+               type="bool", impact=("Workflow planning",),
+               used_in=("layers/workflow/finalize_layers.py — verification_state",)),
+    SettingDef("PIPELINE_PARALLEL", "orchestration", "Plan in parallel",
+               "Run planning steps that do not depend on each other at the same time: the "
+               "activities are built while the agents are designed and created, and your "
+               "requirements are read while knowledge is looked up. Off: one after another.",
+               type="bool", impact=("Workflow planning",),
+               used_in=("core/concurrent.py — Concurrent",
+                        "layers/workflow/ledger_layer.py — RequirementPrefetchLayer")),
     SettingDef("WORKFLOW_BUILD_AUTO_ATTEMPTS", "orchestration", "Automatic build attempts",
                "How many times an activity or agent that fails to build is built again before the "
                "planner stops recommending Retry. After that it recommends handing an activity's "
@@ -1217,6 +1325,27 @@ EFFECTS: dict[str, tuple[str, str]] = {
     "RUN_DECISION_TIMEOUT_SECONDS": (
         "0 — no countdown: a question waits up to 6 hours for you.",
         "A full day before the recommended choice is taken."),
+    "PLAN_REVIEW_TIMEOUT_SECONDS": (
+        "Two minutes to read the plan — usually too short; the run is cancelled or approved unread.",
+        "A day to answer — the run, and the page, wait that long."),
+    "PLAN_REVIEW_MAX_ROUNDS": (
+        "One change, then only approve or cancel.",
+        "Up to 20 change rounds — each re-plans from the decision it affects."),
+    "SCENARIO_FIRST_COUNT": (
+        "One example run: every activity is built and checked on the typical case only.",
+        "Eight runs: more outcomes and boundaries checked, a longer planning call."),
+    "CHAIN_CHECK_REBUILDS": (
+        "No rebuilds: a wrong result goes straight to you.",
+        "Five rebuilds: more automatic fixes, each a few minutes of building."),
+    "RUN_READY_REPAIR_ROUNDS": (
+        "No repairs: failures are listed for you as they are.",
+        "Eight rounds: more automatic fixes, each a dry run and a repair long."),
+    "LEDGER_CHUNK_CHARS": (
+        "Short parts — more extraction calls, each with less context around a rule.",
+        "One call reads up to 40,000 characters — fewer calls, slower, details easier to miss."),
+    "LEDGER_SUMMARY_FROM_CHARS": (
+        "Even short requests are summarised; prompts rely on the requirements list alone.",
+        "Requests are almost never summarised: long texts are pasted into every planning prompt."),
     "WORKFLOW_DRY_RUN_SCENARIOS": (
         "Only the designed example is run — the cheapest check.",
         "Eight scenarios per dry run — thorough, but each one runs every agent step."),

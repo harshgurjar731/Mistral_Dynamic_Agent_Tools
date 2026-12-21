@@ -48,4 +48,10 @@ def user(spec: SynthesisSpec) -> str:
         + (("Process stage the function performs (cover each decision outcome and listed "
             "exception across the cases):\n" + spec.process_stage + "\n")
            if spec.process_stage else "")
+        # The user's own thresholds and rules: cases on and either side of each
+        # boundary, so an off-by-one on "over 43%" is caught.
+        + (("The user's requirements the function carries out (put cases on and either side of "
+            "each threshold, and one per rule and exception):\n"
+            + "\n".join(common.requirement_lines(spec)) + "\n")
+           if spec.requirements else "")
     )

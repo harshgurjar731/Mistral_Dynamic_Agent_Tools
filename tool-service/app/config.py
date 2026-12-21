@@ -2,6 +2,8 @@
 Tool Service Configuration — loaded from environment variables.
 """
 
+import os
+
 from pydantic_settings import BaseSettings
 
 
@@ -10,6 +12,9 @@ class Settings(BaseSettings):
 
     # Mistral Platform
     MISTRAL_API_KEY: str = ""
+    #: Where this service's own key is used. A caller's key comes with its own
+    #: base URL (app/workspace_key.py).
+    MISTRAL_API_BASE_URL: str = "https://api.mistral.ai"
 
     # Retired for synthesis — models are chosen per job in app/llm/routes.py
     # (override with ROUTE_<ROLE>_MODEL). Kept so an existing .env still loads.
@@ -106,7 +111,17 @@ class Settings(BaseSettings):
         return {s.strip() for s in self.SECRETS_ALLOWLIST.split(",") if s.strip()}
 
 
-settings = Settings()
+def env_file() -> str | None:
+    """The .env file settings and model routes read: ``APP_ENV_FILE``, else ``.env``.
+
+    Empty: none. The test suite sets it empty so a developer's own ``.env`` (real
+    models, a real key) never changes what the tests see.
+    """
+    value = os.environ.get("APP_ENV_FILE")
+    return ".env" if value is None else (value or None)
+
+
+settings = Settings(_env_file=env_file())
 
 # Overrides saved from the backend's Settings page win over the environment.
 from app.runtime_settings import apply_overrides  # noqa: E402

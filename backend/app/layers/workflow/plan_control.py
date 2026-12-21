@@ -70,14 +70,21 @@ async def ask_user(ctx: PipelineContext, kind: str, question: dict, *,
 
 async def ask_user_with_message(ctx: PipelineContext, kind: str, question: dict, *,
                                 options: list[str], default: str,
-                                message_options: Optional[list[str]] = None) -> tuple[str, str]:
-    """``(choice, message)``; the message is empty unless the user typed one."""
+                                message_options: Optional[list[str]] = None,
+                                timeout: Optional[float] = None,
+                                on_timeout: Optional[str] = None) -> tuple[str, str]:
+    """``(choice, message)``; the message is empty unless the user typed one.
+
+    ``timeout`` (seconds) replaces the Settings page's decision timeout, and
+    ``on_timeout`` is the choice taken when it passes (else ``default``).
+    """
     if not can_ask(ctx):
         logger.info("No interactive run — taking '%s' for %s", default, kind)
         return default, ""
+    extra = {k: v for k, v in (("timeout", timeout), ("on_timeout", on_timeout)) if v is not None}
     answer = await ctx.event_queue.ask(
         kind, {**question, "created": created(ctx), "message_options": message_options or []},
-        options=options, default=default)
+        options=options, default=default, **extra)
     choice = str(answer.get("choice") or default)
     message = str(answer.get("message") or "").strip()[:MAX_MESSAGE_CHARS]
     return choice, (message if choice in (message_options or []) else "")
@@ -126,7 +133,15 @@ async def roll_back_plan(ctx: PipelineContext, reason: str) -> list[dict]:
 
     Each removal is attempted independently; the report says which failed, so
     nothing is silently left behind.
+
+    Asked inside a group of lanes running together, the removal waits until
+    every lane has stopped (``app.core.concurrent``): the other lanes may still
+    be creating items, which would otherwise be left behind.
     """
+    from app.core.concurrent import defer_rollback
+
+    if defer_rollback(ctx, reason):
+        return []
     report = []
     for item in reversed(created(ctx)):
         try:

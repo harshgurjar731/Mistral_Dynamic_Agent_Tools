@@ -14,6 +14,11 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { adminApi, authKeys } from "@/api/auth";
 import { errorMessage } from "@/api/client";
+import {
+  environmentLabel,
+  MistralEnvironmentField,
+  type MistralEnvironmentValue,
+} from "@/components/admin/MistralEnvironmentField";
 import { AdminPage, KeyStatusBadge, PageHeader, WorkerBadge } from "@/components/admin/parts";
 import { FormError } from "@/components/auth/AuthParts";
 import { Button } from "@/components/ui/button";
@@ -50,7 +55,7 @@ function WorkspacesPage() {
     <AdminPage>
       <PageHeader
         title="Workspaces"
-        description="A workspace is a team on its own Mistral API key. Everything its members create — agents, conversations, libraries, workflows, traces — lives in that Mistral workspace."
+        description="A workspace is a team on its own Mistral API key, in one Mistral environment (serverless or development). Everything its members create — agents, conversations, libraries, workflows, traces — lives in that Mistral workspace."
         actions={
           <Button onClick={() => setOpen(true)}>
             <Plus /> New workspace
@@ -112,6 +117,12 @@ function WorkspacesPage() {
                   </span>
                 </span>
                 <KeyStatusBadge status={w.key_status} />
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[10px] font-medium"
+                  title={w.mistral_base_url}
+                >
+                  {environmentLabel(w.mistral_environment)}
+                </span>
                 <WorkerBadge worker={w.worker} />
                 <span>
                   {w.members} member{w.members === 1 ? "" : "s"}
@@ -146,6 +157,10 @@ function CreateWorkspaceDialog({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [env, setEnv] = useState<MistralEnvironmentValue>({
+    environment: "serverless",
+    baseUrl: "",
+  });
   const [error, setError] = useState<string | null>(null);
   const [tested, setTested] = useState<string | null>(null);
 
@@ -154,13 +169,25 @@ function CreateWorkspaceDialog({
       setName("");
       setDescription("");
       setApiKey("");
+      setEnv({ environment: "serverless", baseUrl: "" });
       setError(null);
       setTested(null);
     }
   }, [open]);
 
+  const changeEnv = (v: MistralEnvironmentValue) => {
+    setEnv(v);
+    // A key passes or fails per URL: a new URL needs a new test.
+    setTested(null);
+  };
+
   const test = useMutation({
-    mutationFn: () => adminApi.checkKey(apiKey.trim()),
+    mutationFn: () =>
+      adminApi.checkKey({
+        api_key: apiKey.trim(),
+        mistral_environment: env.environment,
+        mistral_base_url: env.baseUrl.trim(),
+      }),
     onSuccess: (r) => {
       setTested(r.message);
       setError(null);
@@ -172,7 +199,13 @@ function CreateWorkspaceDialog({
   });
   const create = useMutation({
     mutationFn: () =>
-      adminApi.createWorkspace({ name: name.trim(), api_key: apiKey.trim(), description }),
+      adminApi.createWorkspace({
+        name: name.trim(),
+        api_key: apiKey.trim(),
+        description,
+        mistral_environment: env.environment,
+        mistral_base_url: env.baseUrl.trim(),
+      }),
     onSuccess: (w) => {
       toast.success(`Workspace “${w.name}” created`);
       void qc.invalidateQueries({ queryKey: authKeys.admin.workspaces() });
@@ -195,8 +228,8 @@ function CreateWorkspaceDialog({
         <DialogHeader>
           <DialogTitle>New workspace</DialogTitle>
           <DialogDescription>
-            The key is checked with Mistral before anything is saved, then stored encrypted. Only
-            its last four characters are ever shown again.
+            The key is checked with Mistral, at the environment's base URL, before anything is
+            saved, then stored encrypted. Only its last four characters are ever shown again.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
@@ -230,6 +263,7 @@ function CreateWorkspaceDialog({
               maxLength={500}
             />
           </div>
+          <MistralEnvironmentField value={env} onChange={changeEnv} idPrefix="ws-new-env" prefill />
           <div className="space-y-1.5">
             <Label htmlFor="ws-key" className="text-xs">
               Mistral API key
@@ -253,7 +287,7 @@ function CreateWorkspaceDialog({
                 type="button"
                 variant="outline"
                 onClick={() => test.mutate()}
-                disabled={!apiKey.trim() || test.isPending}
+                disabled={!apiKey.trim() || !env.baseUrl.trim() || test.isPending}
               >
                 {test.isPending ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
                 Test
@@ -265,7 +299,8 @@ function CreateWorkspaceDialog({
               </p>
             ) : (
               <p className="text-[11px] text-muted-foreground">
-                Create it in the Mistral workspace this team should use (Admin → API keys).
+                Create it in the Mistral workspace this team should use (Admin → API keys), in the
+                environment chosen above.
               </p>
             )}
           </div>
@@ -273,7 +308,10 @@ function CreateWorkspaceDialog({
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!name.trim() || !apiKey.trim() || create.isPending}>
+            <Button
+              type="submit"
+              disabled={!name.trim() || !apiKey.trim() || !env.baseUrl.trim() || create.isPending}
+            >
               {create.isPending ? <Loader2 className="animate-spin" /> : null}
               Verify and create
             </Button>

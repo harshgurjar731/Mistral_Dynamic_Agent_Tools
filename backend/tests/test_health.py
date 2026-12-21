@@ -24,7 +24,7 @@ def services(monkeypatch):
         return Check("tool_service", "Tool service", "down", "major", "The tool service isn't "
                      "responding.", impact="Tools fail.", details={"url": "http://x:9000"})
 
-    async def mistral(key, label="your workspace"):
+    async def mistral(key, label="your workspace", base_url=None):
         if state["mistral"] == "ok":
             return Check("mistral", "Mistral AI", "ok", "critical", "Connected.", latency_ms=80)
         return Check("mistral", "Mistral AI", "down", "critical", "Mistral rejected the key.",

@@ -51,6 +51,15 @@ async def workflow_plan(run: LiveRun, *, client, goal: str,
     if ctx.metadata.get(plan_control.ROLLED_BACK_KEY):
         result["rolled_back"] = True
         return RunOutcome(status="cancelled", result=result, error=ctx.error)
+    from app.plan_review.layer import BLUEPRINT_KEY, CANCELLED_KEY, STATE_KEY
+
+    if ctx.metadata.get(BLUEPRINT_KEY):
+        # The plan the user approved (or last saw), and the changes they asked for.
+        result["plan"] = ctx.metadata[BLUEPRINT_KEY]
+        result["plan_review"] = (ctx.metadata.get(STATE_KEY) or {}).get("history") or []
+    if ctx.metadata.get(CANCELLED_KEY):
+        # Stopped at review: nothing was built.
+        return RunOutcome(status="cancelled", result=result, error=ctx.error)
     stopped = _prerequisites_stop(ctx, result)
     if stopped:
         return stopped

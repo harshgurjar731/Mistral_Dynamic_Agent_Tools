@@ -41,7 +41,7 @@ async def ensure_connector_registered(server_url: str, server_name: str) -> str:
       POST /v1/connectors/{id}/organization/activate
     Returns the connector_id.
     """
-    from app.workspace_key import current_api_key
+    from app.workspace_key import current_api_key, current_base_url
 
     # The caller's workspace key: a connector exists only in the Mistral
     # workspace that registered it, so it must be the one whose agents use it.
@@ -52,7 +52,7 @@ async def ensure_connector_registered(server_url: str, server_name: str) -> str:
 
     from mistralai.client import Mistral
 
-    client = Mistral(api_key=api_key)
+    client = Mistral(api_key=api_key, server_url=current_base_url())
 
     # Check if connector already exists by listing (SDK 2.x: paginated ``items``)
     try:

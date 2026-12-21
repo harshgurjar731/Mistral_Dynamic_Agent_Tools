@@ -19,6 +19,7 @@ import logging
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS
 from app.layers.workflow.base import WorkflowDecisionLayer
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -178,13 +179,148 @@ def _wire_unreachable_conditions(steps: list, entry: str, deps: dict) -> None:
 
 
 
+#: ctx.metadata key: the graph planned before the build (``PlanTopologyLayer``),
+#: with no agent or activity bound yet. ``StepTopologyLayer`` binds it.
+PLANNED_TOPOLOGY_KEY = "planned_topology"
+
+#: The step type each capability kind runs as.
+_TYPE_FOR_KIND = {"agent": "agent", "activity": "tool", "connector": "connector"}
+
+#: Binding hints a plan may carry for the build: a catalogue activity or a
+#: connector the model chose. Agents are always bound from provisioning.
+_HINT_KEYS = ("tool_name", "connector_id", "connector_name")
+
+
+def _bind(ctx: PipelineContext, step_id: str, step_type: str, binding: dict) -> dict:
+    """The binding config of one agent, tool or connector step.
+
+    The provisioning record, the activity built for the capability and the
+    connector execution mode chose win over whatever the model wrote.
+    """
+    spec = ctx.workflow_spec
+    config: dict = {}
+    if step_type == "agent":
+        agent_ids = {a["agent_id"] for a in spec.provisioned_agents}
+        by_capability = {a["capability_id"]: a["agent_id"] for a in spec.provisioned_agents}
+        agent_id = str(binding.get("agent_id") or "").strip()
+        # Prefer the provisioning record over whatever the model wrote. It
+        # knows which agent was actually created for this capability; the model
+        # is working from a list it may misquote.
+        if step_id in by_capability:
+            agent_id = by_capability[step_id]
+        elif agent_id not in agent_ids:
+            if agent_id:
+                logger.warning("Step '%s' binds unknown agent '%s' — leaving unbound for validation",
+                               step_id, agent_id)
+            agent_id = ""
+        if agent_id:
+            config["agent_id"] = agent_id
+
+    elif step_type == "tool":
+        activity_names = {a["name"] for a in spec.inventory.get("activities", [])}
+        tool_name = str(binding.get("tool_name") or "").strip()
+        bound = (ctx.metadata.get("activity_bindings") or {}).get(step_id)
+        if bound:
+            tool_name = bound
+        if tool_name:
+            config["tool_name"] = tool_name
+            _pin_activity(ctx, step_id, tool_name, config)
+            if tool_name not in activity_names:
+                # Not an error here: an activity deferred by ActivityGapLayer
+                # carries its checked requirement and is rebuilt on the first
+                # run; one that could not be built at all is reported by
+                # validation.
+                logger.info("Step '%s' references activity '%s' not in the catalogue",
+                            step_id, tool_name)
+
+    elif step_type == "connector":
+        for key in ("connector_id", "connector_name", "tool_name"):
+            value = str(binding.get(key) or "").strip()
+            if value:
+                config[key] = value
+        # The execution-mode decision already chose (and checked) the
+        # connector; the topology model may omit or misquote it.
+        chosen = next((c.connector_id for c in spec.capabilities
+                       if c.id == step_id and c.connector_id), None)
+        if chosen:
+            config["connector_id"] = chosen
+    return config
+
+
+def _finish_graph(ctx: PipelineContext, steps: list, entry_step: str) -> tuple[str, int]:
+    """Edges to unknown steps dropped, fan-outs and groups made runnable, an entry
+    chosen and unreachable conditions wired. Returns ``(entry_step, groups)``."""
+    spec = ctx.workflow_spec
+    known_ids = {s["id"] for s in steps}
+    for step in steps:
+        dropped = [n for n in step["next_steps"] if n not in known_ids]
+        if dropped:
+            logger.warning("Step '%s' points at unknown steps %s — dropping", step["id"], dropped)
+        step["next_steps"] = [n for n in step["next_steps"] if n in known_ids]
+
+    # Repair fan-outs first, so the convergence pass below sees the groups
+    # they create.
+    deps = {c.id: set(c.depends_on) for c in spec.capabilities}
+    _repair_fan_outs(steps, deps)
+
+    # Every branch of a parallel group must converge on the same successor.
+    # The execution engine advances a whole group from its first member's
+    # next_steps, so divergent branches silently lose their successors.
+    groups: dict[str, list[dict]] = {}
+    for step in steps:
+        if step["parallel_group"]:
+            groups.setdefault(step["parallel_group"], []).append(step)
+    for group_name, members in groups.items():
+        targets = {tuple(m["next_steps"]) for m in members}
+        if len(targets) > 1:
+            canonical = max((m["next_steps"] for m in members), key=len)
+            logger.warning(
+                "Parallel group '%s' had divergent successors %s — converging on %s",
+                group_name, targets, canonical,
+            )
+            for m in members:
+                m["next_steps"] = list(canonical)
+
+    if entry_step not in known_ids:
+        entry_step = steps[0]["id"]
+        logger.warning("Entry step missing or unknown — defaulting to '%s'", entry_step)
+
+    _wire_unreachable_conditions(steps, entry_step, deps)
+    return entry_step, len(groups)
+
+
+def _topology_event(ctx: PipelineContext, topology: dict, reasoning: str) -> None:
+    ctx.emit("topology", json.dumps({
+        "entry_step": topology["entry_step"],
+        "steps": [
+            {
+                "id": s["id"],
+                "type": s["type"],
+                "description": s["description"],
+                "next_steps": s["next_steps"],
+                "parallel_group": s["parallel_group"],
+            }
+            for s in topology["steps"]
+        ],
+        "reasoning": reasoning,
+    }))
+
+
 class StepTopologyLayer(WorkflowDecisionLayer):
-    """Decide steps, types, edges, parallel groups and bindings."""
+    """Decide steps, types, edges, parallel groups and bindings.
+
+    With an approved plan (``PlanTopologyLayer``) there is nothing left to
+    decide: the planned graph is bound to what the build produced, step by
+    step, without a model call. The model is asked only when a later check
+    sends the run back here — then from the approved plan, to change only what
+    the problems require.
+    """
 
     #: Side-effect free: a later check may send the run back here.
     rewindable = True
 
     name = "step_topology"
+    requirements_view = "structure"
     uses_prerequisites = True
     process_view = "topology"
     label = "Shape the graph"
@@ -192,17 +328,58 @@ class StepTopologyLayer(WorkflowDecisionLayer):
     phase = "step topology"
     status_message = "Designing the workflow graph…"
     timeout_ms = LONG_TIMEOUT_MS
+    #: Bind agents, activities and connectors (``PlanTopologyLayer``: not yet).
+    binds = True
+    #: ``human_review`` only arrives in an approved plan (its prompt offers it);
+    #: this layer's own prompt never asks for one.
+    valid_types = _VALID_TYPES | {"human_review"}
 
-    def build_prompt(self, ctx: PipelineContext) -> tuple[str, str]:
-        from app.prompts_decisions import (
-            STEP_TOPOLOGY_SYSTEM_PROMPT,
-            STEP_TOPOLOGY_USER_PROMPT,
-        )
+    async def process(self, ctx: PipelineContext, next):
+        planned = ctx.metadata.get(PLANNED_TOPOLOGY_KEY)
+        if self.binds and planned and not (ctx.metadata.get("_repair_issues") or {}).get(self.name):
+            self._bind_planned(ctx, planned)
+            return await next(ctx)
+        return await super().process(ctx, next)
+
+    def _bind_planned(self, ctx: PipelineContext, planned: dict) -> None:
+        """The approved graph, bound to the agents and activities the build produced."""
+        import copy
 
         spec = ctx.workflow_spec
-        inv = spec.inventory
+        caps = {c.id: c for c in spec.capabilities}
+        steps = copy.deepcopy(planned["steps"])
+        changed = []
+        for step in steps:
+            hint = step.pop("hint", None) or {}
+            cap = caps.get(step["id"])
+            if cap is not None and step["type"] in _TYPE_FOR_KIND.values():
+                wanted = _TYPE_FOR_KIND.get(cap.kind or "agent", "agent")
+                if wanted != step["type"]:
+                    # An activity that could not be built was handed to an agent.
+                    changed.append(f"{step['id']}: {step['type']} → {wanted}")
+                    step["type"], hint = wanted, {}
+            step["config"] = {**(step.get("config") or {}),
+                              **_bind(ctx, step["id"], step["type"], hint)}
+        entry, groups = _finish_graph(ctx, steps, planned.get("entry_step") or "")
+        spec.topology = {
+            "name": spec.workflow_name or planned.get("name") or "generated_workflow",
+            "description": spec.description or planned.get("description") or spec.goal,
+            "entry_step": entry,
+            "steps": steps,
+            **({"keep_config": list(planned["keep_config"])} if planned.get("keep_config") else {}),
+        }
+        spec.rationale["topology"] = planned.get("reasoning") or ""
+        _topology_event(ctx, spec.topology, spec.rationale["topology"])
+        unbound = [s["id"] for s in steps if s["type"] in ("agent", "tool") and not
+                   (s["config"].get("agent_id") or s["config"].get("tool_name"))]
+        ctx.set_layer_summary(self.name, "Bound the approved plan: "
+                              f"{len(steps)} step(s), {groups} parallel group(s)"
+                              + (f"; changed {', '.join(changed)}" if changed else "")
+                              + (f"; nothing to run for {', '.join(unbound)}" if unbound else "") + ".")
 
-        capabilities = [
+    def _capabilities(self, ctx: PipelineContext) -> list[dict]:
+        spec = ctx.workflow_spec
+        return [
             {
                 "id": c.id,
                 "name": c.name,
@@ -218,29 +395,37 @@ class StepTopologyLayer(WorkflowDecisionLayer):
             for c in spec.capabilities if not c.expanded_from
         ]
 
-        return (
+    def build_prompt(self, ctx: PipelineContext) -> tuple[str, str]:
+        from app.prompts_decisions import (
             STEP_TOPOLOGY_SYSTEM_PROMPT,
-            STEP_TOPOLOGY_USER_PROMPT.format(
-                goal=spec.goal,
-                capabilities=json.dumps(capabilities, indent=2),
-                agents=json.dumps(spec.provisioned_agents, indent=2),
-                activities=json.dumps(inv.get("activities", []), indent=2),
-                connector_descriptions=inv.get("connector_descriptions", ""),
-            ),
+            STEP_TOPOLOGY_USER_PROMPT,
         )
 
-    def apply(self, ctx: PipelineContext, data: dict) -> None:
         spec = ctx.workflow_spec
+        inv = spec.inventory
+        user = STEP_TOPOLOGY_USER_PROMPT.format(
+            goal=goal_text(spec),
+            capabilities=json.dumps(self._capabilities(ctx), indent=2),
+            agents=json.dumps(spec.provisioned_agents, indent=2),
+            activities=json.dumps(inv.get("activities", []), indent=2),
+            connector_descriptions=inv.get("connector_descriptions", ""),
+        )
+        planned = ctx.metadata.get(PLANNED_TOPOLOGY_KEY)
+        if planned:
+            from app.core.decision import fit_json
 
+            user += ("\n\nAPPROVED PLAN (the user approved this graph; keep its steps, ids and "
+                     "order, and change only what the problems below require):\n"
+                     + fit_json({"entry_step": planned.get("entry_step"),
+                                 "steps": [{k: s.get(k) for k in ("id", "type", "next_steps",
+                                                                  "parallel_group", "config")}
+                                           for s in planned.get("steps") or []]}, 8000))
+        return STEP_TOPOLOGY_SYSTEM_PROMPT, user
+
+    def _steps_from_answer(self, ctx: PipelineContext, data: dict) -> list[dict]:
         raw_steps = data.get("steps")
         if not isinstance(raw_steps, list) or not raw_steps:
             raise ValueError("topology returned no steps")
-
-        agent_ids = {a["agent_id"] for a in spec.provisioned_agents}
-        by_capability = {
-            a["capability_id"]: a["agent_id"] for a in spec.provisioned_agents
-        }
-        activity_names = {a["name"] for a in spec.inventory.get("activities", [])}
 
         steps: list[dict] = []
         seen: set[str] = set()
@@ -253,63 +438,27 @@ class StepTopologyLayer(WorkflowDecisionLayer):
             seen.add(step_id)
 
             step_type = str(raw.get("type") or "").strip().lower()
-            if step_type not in _VALID_TYPES:
+            if step_type not in self.valid_types:
                 step_type = "agent"
 
             binding = raw.get("binding") if isinstance(raw.get("binding"), dict) else {}
             config: dict = {}
-
-            if step_type == "agent":
-                agent_id = str(binding.get("agent_id") or "").strip()
-                # Prefer the provisioning record over whatever the model wrote.
-                # It knows which agent was actually created for this capability;
-                # the model is working from a list it may misquote.
-                if step_id in by_capability:
-                    agent_id = by_capability[step_id]
-                elif agent_id not in agent_ids:
-                    logger.warning(
-                        "Step '%s' binds unknown agent '%s' — leaving unbound for validation",
-                        step_id, agent_id,
-                    )
-                    agent_id = ""
-                if agent_id:
-                    config["agent_id"] = agent_id
-
-            elif step_type == "tool":
-                tool_name = str(binding.get("tool_name") or "").strip()
-                bound = (ctx.metadata.get("activity_bindings") or {}).get(step_id)
-                if bound:
-                    tool_name = bound
-                if tool_name:
-                    config["tool_name"] = tool_name
-                    _pin_activity(ctx, step_id, tool_name, config)
-                    if tool_name not in activity_names:
-                        # Not an error here: an activity deferred by
-                        # ActivityGapLayer carries its checked requirement and
-                        # is rebuilt on the first run; one that could not be
-                        # built at all is reported by validation.
-                        logger.info(
-                            "Step '%s' references activity '%s' not in the catalogue",
-                            step_id, tool_name,
-                        )
-
-            elif step_type == "connector":
-                for key in ("connector_id", "connector_name", "tool_name"):
-                    value = str(binding.get(key) or "").strip()
-                    if value:
-                        config[key] = value
-                # The execution-mode decision already chose (and checked) the
-                # connector; the topology model may omit or misquote it.
-                chosen = next((c.connector_id for c in spec.capabilities
-                               if c.id == step_id and c.connector_id), None)
-                if chosen:
-                    config["connector_id"] = chosen
-
-            elif step_type == "condition":
+            hint: dict = {}
+            if step_type == "condition":
                 for key in ("true_step", "false_step"):
                     value = str(binding.get(key) or "").strip()
                     if value:
                         config[key] = value
+            elif step_type == "human_review":
+                config = {"title": str(raw.get("description") or step_id)[:200],
+                          "reviewer_role": str(binding.get("reviewer_role") or "")[:120],
+                          "instructions": "Approve to continue, correct the values that are "
+                                          "wrong, or reject to stop.",
+                          "on_timeout": "fail", "workflow_name": ctx.workflow_spec.workflow_name}
+            elif self.binds:
+                config = _bind(ctx, step_id, step_type, binding)
+            else:
+                hint = {k: str(binding[k]).strip() for k in _HINT_KEYS if binding.get(k)}
 
             next_steps = raw.get("next_steps")
             next_steps = [str(s).strip() for s in next_steps] if isinstance(next_steps, list) else []
@@ -317,7 +466,7 @@ class StepTopologyLayer(WorkflowDecisionLayer):
             parallel_group = raw.get("parallel_group")
             parallel_group = str(parallel_group).strip() if parallel_group else None
 
-            steps.append({
+            step = {
                 "id": step_id,
                 "type": step_type,
                 "tier": raw.get("tier"),
@@ -325,72 +474,59 @@ class StepTopologyLayer(WorkflowDecisionLayer):
                 "next_steps": next_steps,
                 "parallel_group": parallel_group or None,
                 "config": config,
-            })
+            }
+            if hint:
+                step["hint"] = hint
+            steps.append(step)
+        return steps
 
-        known_ids = {s["id"] for s in steps}
-        for step in steps:
-            dropped = [n for n in step["next_steps"] if n not in known_ids]
-            if dropped:
-                logger.warning("Step '%s' points at unknown steps %s — dropping", step["id"], dropped)
-            step["next_steps"] = [n for n in step["next_steps"] if n in known_ids]
-
-        # Repair fan-outs first, so the convergence pass below sees the groups
-        # they create.
-        deps = {c.id: set(c.depends_on) for c in spec.capabilities}
-        _repair_fan_outs(steps, deps)
-
-        # Every branch of a parallel group must converge on the same successor.
-        # The execution engine advances a whole group from its first member's
-        # next_steps, so divergent branches silently lose their successors.
-        groups: dict[str, list[dict]] = {}
-        for step in steps:
-            if step["parallel_group"]:
-                groups.setdefault(step["parallel_group"], []).append(step)
-        for group_name, members in groups.items():
-            targets = {tuple(m["next_steps"]) for m in members}
-            if len(targets) > 1:
-                canonical = max((m["next_steps"] for m in members), key=len)
-                logger.warning(
-                    "Parallel group '%s' had divergent successors %s — converging on %s",
-                    group_name, targets, canonical,
-                )
-                for m in members:
-                    m["next_steps"] = list(canonical)
-
-        entry_step = str(data.get("entry_step") or "").strip()
-        if entry_step not in known_ids:
-            entry_step = steps[0]["id"]
-            logger.warning("Entry step missing or unknown — defaulting to '%s'", entry_step)
-
-        _wire_unreachable_conditions(steps, entry_step, deps)
-
-        spec.topology = {
+    def apply(self, ctx: PipelineContext, data: dict) -> None:
+        spec = ctx.workflow_spec
+        steps = self._steps_from_answer(ctx, data)
+        entry_step, groups = _finish_graph(ctx, steps, str(data.get("entry_step") or "").strip())
+        topology = {
             "name": spec.workflow_name or str(data.get("name") or "generated_workflow"),
             "description": spec.description or str(data.get("description") or spec.goal),
             "entry_step": entry_step,
             "steps": steps,
         }
-        spec.rationale["topology"] = str(data.get("reasoning") or "")
+        reviews = [s["id"] for s in steps if s["type"] == "human_review"]
+        for review in reviews:
+            # What a planned approval reviews: the step that leads into it.
+            before = next((s["id"] for s in steps if review in s["next_steps"]), None)
+            step = next(s for s in steps if s["id"] == review)
+            if before:
+                step["config"].setdefault("review_of", before)
+            step["parallel_group"] = None
+        if reviews:
+            topology["keep_config"] = reviews
+        logger.info("Topology: %d steps, entry='%s', %d parallel group(s)",
+                    len(steps), entry_step, groups)
+        self._store(ctx, topology, str(data.get("reasoning") or ""))
 
-        logger.info(
-            "Topology: %d steps, entry='%s', %d parallel group(s)",
-            len(steps), entry_step, len(groups),
-        )
+    def _store(self, ctx: PipelineContext, topology: dict, reasoning: str) -> None:
+        spec = ctx.workflow_spec
+        spec.topology = topology
+        spec.rationale["topology"] = reasoning
+        _topology_event(ctx, topology, reasoning)
 
-        ctx.emit("topology", json.dumps({
-            "entry_step": entry_step,
-            "steps": [
-                {
-                    "id": s["id"],
-                    "type": s["type"],
-                    "description": s["description"],
-                    "next_steps": s["next_steps"],
-                    "parallel_group": s["parallel_group"],
-                }
-                for s in steps
-            ],
-            "reasoning": spec.rationale["topology"],
-        }))
+    def _fallback_steps(self, ctx: PipelineContext) -> list[dict]:
+        spec = ctx.workflow_spec
+        ordered = sorted((c for c in spec.capabilities if not c.expanded_from),
+                         key=lambda c: len(c.depends_on))
+        steps = []
+        for index, cap in enumerate(ordered):
+            step_type = _TYPE_FOR_KIND.get(cap.kind or "agent", "agent")
+            steps.append({
+                "id": cap.id,
+                "type": step_type,
+                "tier": cap.tier,
+                "description": cap.purpose,
+                "next_steps": [ordered[index + 1].id] if index + 1 < len(ordered) else [],
+                "parallel_group": None,
+                "config": _bind(ctx, cap.id, step_type, {}) if self.binds else {},
+            })
+        return steps
 
     def fallback(self, ctx: PipelineContext) -> None:
         """Build a linear chain from the capability dependency order.
@@ -399,48 +535,88 @@ class StepTopologyLayer(WorkflowDecisionLayer):
         them is a real workflow rather than a placeholder — worse than a
         designed graph, but genuinely runnable.
         """
-        import json as _json
-
         spec = ctx.workflow_spec
         logger.warning("Topology decision failed — falling back to a linear chain")
-
-        by_capability = {a["capability_id"]: a["agent_id"] for a in spec.provisioned_agents}
-        bindings = ctx.metadata.get("activity_bindings") or {}
-
-        ordered = sorted((c for c in spec.capabilities if not c.expanded_from), key=lambda c: len(c.depends_on))
-        steps = []
-        for index, cap in enumerate(ordered):
-            config: dict = {}
-            step_type = "tool" if cap.kind == "activity" else "agent"
-            if step_type == "agent" and cap.id in by_capability:
-                config["agent_id"] = by_capability[cap.id]
-            elif step_type == "tool" and cap.id in bindings:
-                config["tool_name"] = bindings[cap.id]
-                _pin_activity(ctx, cap.id, bindings[cap.id], config)
-            steps.append({
-                "id": cap.id,
-                "type": step_type,
-                "tier": cap.tier,
-                "description": cap.purpose,
-                "next_steps": [ordered[index + 1].id] if index + 1 < len(ordered) else [],
-                "parallel_group": None,
-                "config": config,
-            })
-
+        steps = self._fallback_steps(ctx)
         if not steps:
-            ctx.emit("fatal_error", _json.dumps(
+            ctx.emit("fatal_error", json.dumps(
                 {"error": "Could not build a workflow graph from the goal."}
             ))
             ctx.set_error("Topology construction failed")
             return
-
-        spec.topology = {
+        self._store(ctx, {
             "name": spec.workflow_name or "generated_workflow",
             "description": spec.description or spec.goal,
             "entry_step": steps[0]["id"],
             "steps": steps,
-        }
-        spec.rationale["topology"] = "Linear fallback — the topology decision could not be made."
+        }, "Linear fallback — the topology decision could not be made.")
+
+
+class PlanTopologyLayer(StepTopologyLayer):
+    """The workflow's graph, planned before anything is built — so it can be reviewed.
+
+    The same decision as :class:`StepTopologyLayer` — steps keep their
+    capability ids, so the build can bind them later — but no agent exists yet
+    and none is bound. Planned approval steps (``human_review``) may be added
+    where the requirements ask for a sign-off. The result is kept in
+    ``ctx.metadata[PLANNED_TOPOLOGY_KEY]``; ``StepTopologyLayer`` binds it
+    after the build.
+    """
+
+    name = "plan_topology"
+    label = "Plan the graph"
+    detail = ("Decides which steps exist, how they connect, which run at the same time and where "
+              "a person approves — before anything is built, so you can review it.")
+    phase = "plan topology"
+    status_message = "Planning the workflow graph…"
+    binds = False
+
+    def should_run(self, ctx: PipelineContext) -> bool:
+        from app.config import settings
+
+        return super().should_run(ctx) and bool(getattr(settings, "PLAN_REVIEW", True))
+
+    async def process(self, ctx: PipelineContext, next):
+        return await WorkflowDecisionLayer.process(self, ctx, next)
+
+    def build_prompt(self, ctx: PipelineContext) -> tuple[str, str]:
+        from app.prompts_decisions import (
+            STEP_TOPOLOGY_SYSTEM_PROMPT,
+            STEP_TOPOLOGY_USER_PROMPT,
+        )
+
+        spec = ctx.workflow_spec
+        inv = spec.inventory
+        caps = self._capabilities(ctx)
+        for c in caps:
+            cap = next(x for x in spec.capabilities if x.id == c["id"])
+            if cap.reuse_agent_id:
+                c["reuses_agent"] = cap.reuse_agent_id
+            if cap.connector_id:
+                c["connector_id"] = cap.connector_id
+        user = STEP_TOPOLOGY_USER_PROMPT.format(
+            goal=goal_text(spec),
+            capabilities=json.dumps(caps, indent=2),
+            agents="[] — agents are created after this plan is approved; an agent step is bound "
+                   "to its capability's agent by its id. Leave agent_id empty.",
+            activities=json.dumps(inv.get("activities", []), indent=2),
+            connector_descriptions=inv.get("connector_descriptions", ""),
+        )
+        user += ("\n\nThis graph is shown to the user for approval before anything is built. "
+                 "One more step type is available here: \"human_review\" — a person approves, "
+                 "corrects or rejects what the step before it produced before the workflow "
+                 "continues. Add one only where the requirements ask for an approval or sign-off; "
+                 "put the reviewer's role in binding.reviewer_role. It never sits in a parallel "
+                 "group.")
+        return STEP_TOPOLOGY_SYSTEM_PROMPT, user
+
+    def _store(self, ctx: PipelineContext, topology: dict, reasoning: str) -> None:
+        ctx.metadata[PLANNED_TOPOLOGY_KEY] = {**topology, "reasoning": reasoning}
+        ctx.workflow_spec.rationale["plan_topology"] = reasoning
+        reviews = sum(1 for s in topology["steps"] if s["type"] == "human_review")
+        groups = len({s["parallel_group"] for s in topology["steps"] if s["parallel_group"]})
+        ctx.set_layer_summary(self.name, f"{len(topology['steps'])} step(s), {groups} parallel "
+                                         f"group(s), {reviews} approval step(s). " + reasoning)
 
 
 def _pin_activity(ctx, step_id: str, tool_name: str, config: dict) -> None:

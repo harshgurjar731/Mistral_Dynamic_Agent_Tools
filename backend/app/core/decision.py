@@ -15,11 +15,13 @@ from __future__ import annotations
 import asyncio
 
 from app.services import mistral_async
+import contextlib
+import contextvars
 import json
 import logging
 import random
 import time
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from app.core.context import PipelineContext
 from app.core.layer import Layer, NextFn
@@ -48,6 +50,38 @@ class DecisionTimeout(Exception):
 
 class DecisionRateLimited(Exception):
     """A decision call was rate limited and never got through."""
+
+
+class DecisionAccessDenied(Exception):
+    """The model API refused the account itself: a spending limit or a key it does not
+    accept. Every later call would be refused too, so planning stops and says why."""
+
+
+#: Metadata key set when planning stopped on ``DecisionAccessDenied``.
+ACCESS_DENIED_KEY = "model_access_denied"
+
+
+def access_refused(exc: Exception) -> Optional[str]:
+    """Mistral's reason when ``exc`` refuses the account (401, 402), else None.
+
+    A guardrail's 403 is about one request, not the account, and is not this.
+    Seen as: a workspace's spending limit reached mid-benchmark; every layer
+    after it fell back to a default and the next seven goals each "failed goal
+    decomposition" in two seconds, with no word of the limit.
+    """
+    status = getattr(exc, "status_code", None) or getattr(exc, "raw_status_code", None)
+    text = str(exc)
+    low = text.lower()
+    if not (status in (401, 402) or "status 401" in low or "status 402" in low
+            or "billing_spend_limit" in low):
+        return None
+    start = text.find("{")
+    try:
+        message = json.loads(text[start:]).get("message") if start >= 0 else None
+    except ValueError:
+        message = None
+    kind = "the API key was not accepted" if (status == 401 or "status 401" in low) else "billing"
+    return f"Mistral refused the request ({kind}): {message or text[:300]}"
 
 
 # One gate for every decision call in the process.
@@ -94,6 +128,90 @@ def _rate_limit_retry_after(exc: Exception) -> Optional[float]:
                 except (TypeError, ValueError):
                     pass
     return 0.0  # caller falls back to its own backoff schedule
+
+
+#: A tally of decision calls, set by whoever wants one (the planner benchmark).
+#: Tasks and threads started under it share the same dict, so a whole pipeline
+#: run — its concurrent layers and builds included — is counted together.
+_call_stats: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("decision_call_stats",
+                                                                           default=None)
+
+
+@contextlib.contextmanager
+def track_calls() -> Iterator[dict]:
+    """Count the decision calls made inside the block.
+
+    Yields ``{"calls", "chars_in", "seconds", "by_phase": {phase: {"calls",
+    "chars_in", "seconds"}}}``, filled in as calls complete. ``chars_in`` is the
+    user prompt's length: what grows when context is pasted into prompts.
+    """
+    stats: dict = {"calls": 0, "chars_in": 0, "seconds": 0.0, "by_phase": {}}
+    token = _call_stats.set(stats)
+    try:
+        yield stats
+    finally:
+        _call_stats.reset(token)
+
+
+def _tally(phase: str, chars_in: int, seconds: float) -> None:
+    stats = _call_stats.get()
+    if stats is None:
+        return
+    row = stats["by_phase"].setdefault(phase, {"calls": 0, "chars_in": 0, "seconds": 0.0})
+    for target in (stats, row):
+        target["calls"] += 1
+        target["chars_in"] += chars_in
+        target["seconds"] = round(target["seconds"] + seconds, 1)
+
+
+def fit_json(value: Any, limit: int, *, indent: int = 2) -> str:
+    """``value`` as JSON of at most about ``limit`` characters — always valid JSON.
+
+    Cutting a JSON string at a character count (``json.dumps(x)[:6000]``) hands
+    the model a broken document and silently drops whatever was past the cut.
+    This drops whole entries instead — the last items of the largest list or
+    mapping first — and says how many were left out, so what remains still
+    parses and the model knows the view is partial.
+    """
+    text = json.dumps(value, indent=indent, default=str)
+    if len(text) <= limit:
+        return text
+    import copy
+
+    work = copy.deepcopy(value)
+    omitted = 0
+
+    def _largest(node: Any) -> Optional[Any]:
+        """The list or dict with the most entries, searched depth-first."""
+        best, size = None, 1
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if isinstance(current, (list, dict)):
+                n = len(current)
+                if n > size:
+                    best, size = current, n
+                stack.extend(current.values() if isinstance(current, dict) else current)
+        return best
+
+    while len(text) > limit:
+        target = _largest(work)
+        if target is None:
+            break
+        if isinstance(target, list):
+            target.pop()
+        else:
+            target.pop(next(reversed(target)))
+        omitted += 1
+        text = json.dumps(work, indent=indent, default=str)
+    if omitted:
+        note = f"{omitted} entr{'y' if omitted == 1 else 'ies'} omitted to fit"
+        if isinstance(work, dict):
+            work["_omitted"] = note
+        elif isinstance(work, list):
+            work.append({"_omitted": note})
+        text = json.dumps(work, indent=indent, default=str)
+    return text
 
 
 def parse_json(raw: str, fallback: Any = None) -> Any:
@@ -190,6 +308,9 @@ async def decide(
                                          timeout_ms, effort, fallback)
             except Exception as e:
                 elapsed = time.monotonic() - started
+                refused = access_refused(e)
+                if refused:
+                    raise DecisionAccessDenied(refused) from e
                 text = str(e).lower()
                 if "timed out" in text or "timeout" in text:
                     raise DecisionTimeout(
@@ -207,6 +328,7 @@ async def decide(
                 logger.info(
                     "Decision '%s': completed in %.1fs", phase, time.monotonic() - started
                 )
+                _tally(phase, len(user), time.monotonic() - started)
                 from app.llm_routes import extract_text
 
                 return extract_text(result.choices[0].message.content)
@@ -424,6 +546,11 @@ class DecisionLayer(Layer):
     #: ``process_view``. With no industry knowledge in scope the block is empty.
     industry_view: Optional[str] = None
 
+    #: Which view of the run's requirements list this decision reads (see
+    #: ``app.requirements.ledger.VIEWS``). None: it reads none. Without a
+    #: requirements list for the run the block is empty and the prompt unchanged.
+    requirements_view: Optional[str] = None
+
     #: Whether this decision is told the build prerequisites settled with the
     #: user (``app.build_prereqs.guidance``). Empty when there are none.
     uses_prerequisites: bool = False
@@ -490,6 +617,14 @@ class DecisionLayer(Layer):
 
         return industry_pipeline.block(ctx, view)
 
+    def requirements_block(self, ctx: PipelineContext) -> str:
+        """The user's requirements appended to the user prompt; "" when there are none."""
+        if not self.requirements_view:
+            return ""
+        from app.requirements import ledger
+
+        return ledger.block(ctx, self.requirements_view)
+
     def apply(self, ctx: PipelineContext, data: dict) -> None:
         """Write the parsed decision onto the context."""
         raise NotImplementedError
@@ -515,6 +650,9 @@ class DecisionLayer(Layer):
             industry_block = self.industry_block(ctx)
             if industry_block:
                 user = user + industry_block
+            requirements_block = self.requirements_block(ctx)
+            if requirements_block:
+                user = user + requirements_block
             if self.uses_prerequisites:
                 from app.build_prereqs import guidance as prerequisites
 
@@ -598,6 +736,10 @@ class DecisionLayer(Layer):
                 from app.knowledge import industry_pipeline
 
                 industry_pipeline.record_refs(ctx, self.name, data)
+            if requirements_block:
+                from app.requirements import ledger
+
+                ledger.record_refs(ctx, self.name, data)
             # Shown under this layer's row in the timeline. Every decision
             # prompt is required to justify itself, and this is where that
             # justification surfaces to the user.
@@ -607,6 +749,14 @@ class DecisionLayer(Layer):
             ctx.emit("status", str(e))
             ctx.set_layer_summary(self.name, "Timed out — a default was used instead.")
             self.fallback(ctx)
+        except DecisionAccessDenied as e:
+            # Not a default's job: every later call would be refused the same way.
+            logger.error("Decision '%s' refused: %s", self.phase, e)
+            ctx.metadata[ACCESS_DENIED_KEY] = str(e)
+            ctx.set_layer_summary(self.name, str(e))
+            ctx.emit("fatal_error", json.dumps({"error": str(e), "reason": "model_access_denied"}))
+            ctx.set_error(str(e))
+            return ctx
         except DecisionRateLimited as e:
             logger.error("Decision '%s' rate limited: %s", self.phase, e)
             ctx.set_layer_summary(

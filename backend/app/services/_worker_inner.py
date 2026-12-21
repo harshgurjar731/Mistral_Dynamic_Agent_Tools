@@ -101,8 +101,10 @@ if backend_dir not in sys.path:
 
 try:
     from dotenv import load_dotenv
-    _dotenv_path = os.path.join(backend_dir, ".env")
-    if os.path.exists(_dotenv_path):
+    _dotenv_path = os.path.join(backend_dir, os.environ.get("APP_ENV_FILE") or ".env")
+    if os.environ.get("APP_ENV_FILE", None) == "":
+        pass  # the test suite: read no .env
+    elif os.path.exists(_dotenv_path):
         load_dotenv(_dotenv_path, override=False)  # env vars set above win
     else:
         log.warning(".env not found at %s — relying on inherited env vars.", _dotenv_path)

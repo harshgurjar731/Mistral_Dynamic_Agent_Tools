@@ -581,6 +581,33 @@ def lookup_filtered(expr: str, variables: dict):
     return value
 
 
+#: A Mustache section or inverted section with its body: ``{{#x}}…{{/x}}``, ``{{^x}}…{{/x}}``.
+_SECTION = re.compile(r"\{\{\s*([#^])\s*([^{}]+?)\s*\}\}(.*?)\{\{\s*/\s*\2\s*\}\}", re.S)
+_COMMENT = re.compile(r"\{\{\s*!.*?\}\}", re.S)
+
+
+def expand_sections(text: str, variables: dict) -> str:
+    """Mustache sections and comments a model wrote into a prompt, resolved.
+
+    A section's body is kept when its variable has a value (``{{^x}}``: when it
+    has none); a comment is dropped. Without this a step's prompt carried
+    ``[not available: '#x' …]`` and the run counted ``#x`` as missing.
+    """
+    if not isinstance(text, str) or "{{" not in text:
+        return text
+
+    def repl(match):
+        value = lookup_filtered(match.group(2).strip(), variables or {})
+        present = not (value is _MISSING or value is None or value is False
+                       or value in ("", [], {}))
+        return match.group(3) if present == (match.group(1) == "#") else ""
+
+    previous = None
+    while previous != text:  # sections inside sections
+        previous, text = text, _SECTION.sub(repl, text)
+    return _COMMENT.sub("", text)
+
+
 def substitute_double_brackets(
     text: str,
     variables: dict,
@@ -595,6 +622,7 @@ def substitute_double_brackets(
     worse, treated by the model as a gap it was free to fill with invented
     figures.
     """
+    text = expand_sections(text, variables)
     if not isinstance(text, str) or not variables:
         return text
 
@@ -1149,8 +1177,30 @@ def blocked_categories(error: str) -> Optional[list[str]]:
     return sorted(set(named) | set(_VIOLATED.findall(text)))
 
 
+def guardrail_scores(text: str) -> dict[str, float]:
+    """Each violated category's score, from a guardrail 403's body; empty when unreadable.
+
+    The body lists every category with its score; without the score a block on
+    a harmless example run cannot be told from a real finding.
+    """
+    start = text.find("{")
+    try:
+        body = json.loads(text[start:]) if start >= 0 else {}
+    except ValueError:
+        return {}
+    out: dict[str, float] = {}
+    for entry in body.get("guardrails") or [] if isinstance(body, dict) else []:
+        for config in (entry or {}).values() if isinstance(entry, dict) else []:
+            for name, value in ((config or {}).get("categories") or {}).items():
+                if isinstance(value, dict) and value.get("violated") and isinstance(value.get("score"), (int, float)):
+                    out[name] = round(float(value["score"]), 3)
+    return out
+
+
 def guardrail_message(agent_id: Any, categories: list[str], exc: Exception) -> str:
-    named = ", ".join(f"'{c}'" for c in categories) or "a moderation category"
+    scores = guardrail_scores(str(exc))
+    named = ", ".join(f"'{c}'" + (f" (scored {scores[c]})" if c in scores else "")
+                      for c in categories) or "a moderation category"
     return (f"Blocked by guardrail policy: agent {agent_id}'s own moderation guardrail stopped this "
             f"step on {named}. If the step's input legitimately contains that kind of content "
             f"(e.g. customer details for 'pii'), exempt the category on the agent — set its threshold "

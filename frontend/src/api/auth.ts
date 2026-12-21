@@ -85,10 +85,33 @@ export interface WorkspaceWorker {
   updated_at?: number | null;
 }
 
+/** A Mistral environment a workspace's key can belong to. */
+export type MistralEnvironmentId = "serverless" | "development" | "custom";
+
+export interface MistralEnvironment {
+  id: Exclude<MistralEnvironmentId, "custom">;
+  label: string;
+  /** The URL a new workspace is prefilled with; "" when the platform setting is empty. */
+  suggested_url: string;
+  /** The platform setting holding the suggested URL. */
+  setting: string;
+}
+
+export interface MistralEnvironments {
+  environments: MistralEnvironment[];
+  platform_base_url: string;
+  default: MistralEnvironmentId;
+}
+
 export interface Workspace {
   id: string;
   name: string;
   description: string;
+  /** The Mistral environment the key belongs to, and the URL every call goes to. */
+  mistral_environment: MistralEnvironmentId;
+  mistral_base_url: string;
+  /** Saved before workspaces had a URL: it uses the platform's MISTRAL_API_BASE_URL. */
+  base_url_inherited: boolean;
   key_source: "platform" | "stored";
   key_hint: string | null;
   key_status: KeyStatus;
@@ -390,16 +413,36 @@ export const adminApi = {
 
   workspaces: () => get<{ workspaces: Workspace[] }>(`${A}/workspaces`),
   workspace: (id: string) => get<Workspace>(`${A}/workspaces/${enc(id)}`),
-  checkKey: (api_key: string) =>
-    post<{ ok: true; status: string; message: string; models: number }>(
-      `${A}/workspaces/check-key`,
-      { api_key },
-    ),
-  createWorkspace: (body: { name: string; api_key: string; description?: string }) =>
-    post<Workspace>(`${A}/workspaces`, body),
+  mistralEnvironments: () => get<MistralEnvironments>(`${A}/workspaces/environments`),
+  checkKey: (body: {
+    api_key: string;
+    mistral_environment: MistralEnvironmentId;
+    mistral_base_url: string;
+  }) =>
+    post<{
+      ok: true;
+      status: string;
+      message: string;
+      models: number;
+      mistral_environment: MistralEnvironmentId;
+      mistral_base_url: string;
+    }>(`${A}/workspaces/check-key`, body),
+  createWorkspace: (body: {
+    name: string;
+    api_key: string;
+    description?: string;
+    mistral_environment: MistralEnvironmentId;
+    mistral_base_url: string;
+  }) => post<Workspace>(`${A}/workspaces`, body),
   updateWorkspace: (
     id: string,
-    body: { name?: string; description?: string; disabled?: boolean },
+    body: {
+      name?: string;
+      description?: string;
+      disabled?: boolean;
+      mistral_environment?: MistralEnvironmentId;
+      mistral_base_url?: string;
+    },
   ) => patch<Workspace>(`${A}/workspaces/${enc(id)}`, body),
   deleteWorkspace: (id: string) => del<{ deleted: string }>(`${A}/workspaces/${enc(id)}`),
   recheckKey: (id: string) => post<Workspace>(`${A}/workspaces/${enc(id)}/check`),
@@ -479,6 +522,7 @@ export const authKeys = {
     overview: () => ["admin", "overview"] as const,
     permissions: () => ["admin", "permissions"] as const,
     workspaces: () => ["admin", "workspaces"] as const,
+    environments: () => ["admin", "workspaces", "environments"] as const,
     workspace: (id: string) => ["admin", "workspaces", id] as const,
     members: (id: string) => ["admin", "workspaces", id, "members"] as const,
     users: (params?: object) => ["admin", "users", params ?? {}] as const,

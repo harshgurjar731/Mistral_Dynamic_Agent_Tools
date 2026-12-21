@@ -117,17 +117,28 @@ class WorkspaceCreate(BaseModel):
     name: str = Field(..., max_length=120)
     api_key: str = Field(..., max_length=300)
     description: str = Field("", max_length=1000)
+    #: serverless | development | custom. Empty base URL: the environment's suggested one.
+    mistral_environment: str = Field("serverless", max_length=40)
+    mistral_base_url: str = Field("", max_length=500)
 
 
 class WorkspaceUpdate(BaseModel):
     name: Optional[str] = Field(None, max_length=120)
     description: Optional[str] = Field(None, max_length=1000)
     disabled: Optional[bool] = None
+    mistral_environment: Optional[str] = Field(None, max_length=40)
+    mistral_base_url: Optional[str] = Field(None, max_length=500)
 
 
 class KeyBody(BaseModel):
     api_key: str = Field(..., max_length=300)
     allow_other_workspace: bool = False
+
+
+class KeyCheckBody(BaseModel):
+    api_key: str = Field(..., max_length=300)
+    mistral_environment: str = Field("serverless", max_length=40)
+    mistral_base_url: str = Field("", max_length=500)
 
 
 def _provision_later(workspace_id: str) -> None:
@@ -170,15 +181,23 @@ def list_workspaces():
     return {"workspaces": _worker_summary(store.list_workspaces())}
 
 
+@router.get("/workspaces/environments")
+def mistral_environments():
+    """The Mistral environments a workspace can use, each with its suggested base URL."""
+    return store.mistral_environments()
+
+
 @router.post("/workspaces/check-key")
-def check_key(body: KeyBody):
-    return store.check_key(body.api_key)
+def check_key(body: KeyCheckBody):
+    return store.check_key(body.api_key, environment=body.mistral_environment,
+                           base_url=body.mistral_base_url)
 
 
 @router.post("/workspaces", status_code=201)
 async def create_workspace(body: WorkspaceCreate):
     ws = await run_in_threadpool(lambda: store.create_workspace(
-        name=body.name, api_key=body.api_key, description=body.description, actor=_me()))
+        name=body.name, api_key=body.api_key, description=body.description,
+        environment=body.mistral_environment, base_url=body.mistral_base_url, actor=_me()))
     _provision_later(ws["id"])
     return ws
 
@@ -198,7 +217,8 @@ def get_workspace(workspace_id: str):
 @router.patch("/workspaces/{workspace_id}")
 def update_workspace(workspace_id: str, body: WorkspaceUpdate):
     return store.update_workspace(workspace_id, name=body.name, description=body.description,
-                                  disabled=body.disabled, actor=_me())
+                                  disabled=body.disabled, environment=body.mistral_environment,
+                                  base_url=body.mistral_base_url, actor=_me())
 
 
 @router.delete("/workspaces/{workspace_id}")

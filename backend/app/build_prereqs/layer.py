@@ -35,11 +35,62 @@ from app.build_prereqs import analysis, ask, resolve
 from app.build_prereqs.models import METADATA_KEY, PrereqItem, summary
 from app.core.context import PipelineContext
 from app.core.layer import Layer, NextFn
+from app.core.stages import keep_across_rewinds
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
 #: Set when the build stopped here; the runners report the run as cancelled.
 STOPPED_KEY = "prerequisites_stopped"
+#: What the user settled, kept across rewinds (a plan-review change, a repair):
+#: the layer runs again but asks only about what is new.
+MEMORY_KEY = "_prerequisite_memory"
+keep_across_rewinds(MEMORY_KEY)
+
+#: The fields of an item that hold how it was settled.
+_SETTLEMENT = ("status", "auto", "secret_id", "secret_name", "value", "instruction",
+               "connector_id", "connector_name", "connection_id", "connection_name")
+
+
+def _same_need(item: PrereqItem, old: dict) -> bool:
+    """Whether a remembered item asked for the same thing (keys are model-written)."""
+    if old.get("category") != item.category:
+        return False
+    if old.get("key") == item.key:
+        return True
+    if item.name and old.get("name") == item.name:
+        return True
+    if item.category == "integration" and item.service:
+        return str(old.get("service") or "").lower() == item.service.lower()
+    same_label = bool(item.label) and str(old.get("label") or "").lower() == item.label.lower()
+    if item.category == "database":
+        same_tables = ((old.get("engine") or "") == item.engine
+                       and bool(set(old.get("tables") or []) & set(item.tables)))
+        return same_tables or same_label
+    return same_label
+
+
+def recall(ctx: PipelineContext, items: list[PrereqItem]) -> int:
+    """Settle ``items`` the way the user already settled the same need. Returns how many."""
+    memory = ctx.metadata.get(MEMORY_KEY) or []
+    restored = 0
+    for item in items:
+        if item.settled:
+            continue
+        old = next((m for m in memory if _same_need(item, m)), None)
+        if old is None:
+            continue
+        for key in _SETTLEMENT:
+            if key in old:
+                setattr(item, key, old[key])
+        restored += 1
+    return restored
+
+
+def remember(ctx: PipelineContext, items: list[PrereqItem]) -> None:
+    memory = [m for m in ctx.metadata.get(MEMORY_KEY) or []
+              if not any(_same_need(i, m) for i in items if i.settled)]
+    ctx.metadata[MEMORY_KEY] = memory + [i.as_dict() for i in items if i.settled]
 
 
 class BuildPrerequisitesLayer(Layer):
@@ -78,7 +129,7 @@ class BuildPrerequisitesLayer(Layer):
         """``(user prompt, known step ids, what is being built)``."""
         if self.stage == "workflow":
             spec = ctx.workflow_spec
-            return (analysis.workflow_user_prompt(spec.goal, spec.capabilities),
+            return (analysis.workflow_user_prompt(goal_text(spec), spec.capabilities),
                     {c.id for c in spec.capabilities},
                     spec.workflow_name or "this workflow")
         if self.stage == "tool":
@@ -121,8 +172,11 @@ class BuildPrerequisitesLayer(Layer):
             items, use_vault=bool(settings.VAULT_ENABLED and settings.PREREQ_AUTO_USE_VAULT),
             env_fallback=bool(settings.VAULT_ENV_FALLBACK))
 
+        restored = recall(ctx, items)
         pending = [i for i in items if not i.settled]
-        wants_question = bool(pending) or (bool(items) and settings.PREREQ_ASK_WHEN_SATISFIED)
+        # Everything settled by earlier answers in this run: not asked again.
+        wants_question = bool(pending) or (bool(items) and settings.PREREQ_ASK_WHEN_SATISFIED
+                                           and not restored)
         choice, asked = "continue", False
         if wants_question and ask.can_ask(ctx):
             asked = True
@@ -139,6 +193,8 @@ class BuildPrerequisitesLayer(Layer):
             resolve.settle_unattended(items)
 
         resolve.cascade(items)
+        if choice not in ("cancel", "stop"):
+            remember(ctx, items)
         self._record(ctx, items, reasoning, choice, asked=asked)
         if choice in ("cancel", "stop"):
             return await self._stop(ctx, items, choice, next)

@@ -117,10 +117,10 @@ class _IdGenerator(RandomIdGenerator):
 WORKSPACE_ATTRIBUTE = "app.workspace_id"
 
 
-def _make_exporter(key: str) -> Any:
+def _make_exporter(key: str, base_url: Optional[str] = None) -> Any:
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
-    exporter: Any = OTLPSpanExporter(endpoint=_endpoint(),
+    exporter: Any = OTLPSpanExporter(endpoint=_endpoint(base_url),
                                      headers={"Authorization": f"Bearer {key}"})
     if settings.OBSERVABILITY_REDACT:
         # The SDK's own policy: secrets and PII substrings are masked in
@@ -208,39 +208,41 @@ class _WorkspaceRoutingExporter(SpanExporter):
     def __init__(self) -> None:
         self._exporters: dict[str, Any] = {}
 
-    def _for_key(self, key: str) -> Any:
-        exporter = self._exporters.get(key)
+    def _for_key(self, access: tuple[str, Optional[str]]) -> Any:
+        exporter = self._exporters.get(access)
         if exporter is None:
-            exporter = self._exporters[key] = _make_exporter(key)
+            exporter = self._exporters[access] = _make_exporter(*access)
         return exporter
 
-    def _key_of(self, workspace_id: Optional[str]) -> str:
+    def _key_of(self, workspace_id: Optional[str]) -> tuple[str, Optional[str]]:
+        """(key, base URL) the spans of a workspace are sent with: each workspace's
+        own Mistral environment, since its key is valid only there."""
         if workspace_id:
             try:
                 from app.auth import store
 
                 key = store.workspace_key(workspace_id)
                 if key:
-                    return key
+                    return key, store.workspace_base_url(workspace_id)
             except Exception:
                 pass
-        return settings.MISTRAL_API_KEY
+        return settings.MISTRAL_API_KEY, None
 
     def export(self, spans: Any) -> Any:
         from opentelemetry.sdk.trace.export import SpanExportResult
 
-        groups: dict[str, list] = {}
+        groups: dict[tuple[str, Optional[str]], list] = {}
         for span in spans:
             if (span.attributes or {}).get(PRIVATE_ATTRIBUTE):
                 continue
             ws = (span.attributes or {}).get(WORKSPACE_ATTRIBUTE)
             groups.setdefault(self._key_of(ws), []).append(span)
         result = SpanExportResult.SUCCESS
-        for key, batch in groups.items():
-            if not key:
+        for access, batch in groups.items():
+            if not access[0]:
                 continue
             try:
-                if self._for_key(key).export(batch) != SpanExportResult.SUCCESS:
+                if self._for_key(access).export(batch) != SpanExportResult.SUCCESS:
                     result = SpanExportResult.FAILURE
             except Exception as e:  # noqa: BLE001
                 logger.debug("Span export failed: %s", e)
@@ -270,12 +272,14 @@ def enabled() -> bool:
     return _provider is not None
 
 
-def _endpoint() -> str:
-    return (
-        settings.OBSERVABILITY_ENDPOINT
-        or os.getenv("MISTRAL_OTLP_TRACES_ENDPOINT")
-        or "https://api.mistral.ai/telemetry/v1/traces"
-    )
+def _endpoint(base_url: Optional[str] = None) -> str:
+    """Where spans go: an explicitly configured endpoint, else the traces route of
+    ``base_url`` (a workspace's Mistral environment), else of the platform's."""
+    explicit = settings.OBSERVABILITY_ENDPOINT or os.getenv("MISTRAL_OTLP_TRACES_ENDPOINT")
+    if explicit:
+        return explicit
+    base = (base_url or settings.MISTRAL_API_BASE_URL or "https://api.mistral.ai").rstrip("/")
+    return f"{base}/telemetry/v1/traces"
 
 
 def setup(component: str = "api") -> bool:

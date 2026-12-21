@@ -213,26 +213,36 @@ class Pipeline:
             snapshots[layer_name] = (copy.deepcopy(c.workflow_spec), meta)
 
         def _restore(c: PipelineContext, layer_name: str) -> None:
+            from app.core.stages import PERSISTENT_KEYS, RESTORE_HOOKS
+
             spec, meta = snapshots[layer_name]
-            keep = {k: c.metadata.get(k) for k in (REPAIR_ISSUES_KEY, REWIND_COUNT_KEY)}
+            keep = {k: c.metadata.get(k) for k in PERSISTENT_KEYS}
             c.workflow_spec = copy.deepcopy(spec)
             c.metadata.clear()
             c.metadata.update(copy.deepcopy(meta) if meta else {})
             c.metadata.update({k: v for k, v in keep.items() if v is not None})
+            for hook in RESTORE_HOOKS:
+                hook(c)
 
         index_of = {layer.name: i for i, layer in enumerate(self._layers)}
+        # A layer inside a Concurrent group is rewound to as the group: its
+        # snapshot is the group's, and the group runs again from the start.
+        alias = {child.name: layer.name for layer in self._layers
+                 if getattr(layer, "lanes", None) for child in layer.layers}
         chain_at: dict[int, NextFn] = {}
 
         async def _rewind(c: PipelineContext, request: dict) -> Optional[PipelineContext]:
             """Run the chain again from the earliest responsible layer, or None to go on."""
-            targets = [t for t in request.get("issues", {})
-                       if t in snapshots and t in index_of]
-            if not targets or int(c.metadata.get(REWIND_COUNT_KEY) or 0) >= MAX_REWINDS:
+            targets = [alias.get(t, t) for t in request.get("issues", {})]
+            targets = [t for t in targets if t in snapshots and t in index_of]
+            budget_key = request.get("budget_key") or REWIND_COUNT_KEY
+            budget_max = int(request.get("budget_max") or MAX_REWINDS)
+            if not targets or int(c.metadata.get(budget_key) or 0) >= budget_max:
                 return None
             target = min(targets, key=lambda t: index_of[t])
-            count = int(c.metadata.get(REWIND_COUNT_KEY) or 0) + 1
+            count = int(c.metadata.get(budget_key) or 0) + 1
             _restore(c, target)
-            c.metadata[REWIND_COUNT_KEY] = count
+            c.metadata[budget_key] = count
             c.metadata.setdefault(REPAIR_ISSUES_KEY, {}).update(request["issues"])
             rerun = [layer.name for layer in self._layers[index_of[target]:]]
             for name in {self._stage_of[n].name for n in rerun if n in self._stage_of}:
@@ -243,8 +253,9 @@ class Pipeline:
                 "issues": {k: v[:10] for k, v in request["issues"].items()},
                 "reset": rerun,
             })
-            c.emit("status", f"Going back to fix {len(sum(request['issues'].values(), []))} "
-                             f"problem(s) found by the checks (round {count} of {MAX_REWINDS})…")
+            c.emit("status", request.get("status") or
+                   f"Going back to fix {len(sum(request['issues'].values(), []))} "
+                   f"problem(s) found by the checks (round {count} of {budget_max})…")
             return await chain_at[index_of[target]](c)
 
         # Build the middleware chain from the inside out (last layer first).
@@ -351,7 +362,10 @@ class Pipeline:
     @property
     def layer_names(self) -> list[str]:
         """Return the ordered list of layer names (useful for debugging)."""
-        return [l.name for l in self._layers]
+        out = []
+        for layer in self._layers:
+            out += [c.name for c in layer.layers] if getattr(layer, "lanes", None) else [layer.name]
+        return out
 
     def __repr__(self) -> str:
         return f"Pipeline({' -> '.join(self.layer_names)})"

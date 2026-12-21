@@ -25,6 +25,7 @@ from app.layers.workflow.base import WorkflowStepLayer
 from app.layers.workflow import plan_control
 
 from app.layers.agent import archetype
+from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,10 @@ class AgentProvisioningLayer(WorkflowStepLayer):
     """Create designed agents; collect reused ones into the same record list."""
 
     name = "agent_provisioning"
+    reads = ("capabilities.plan", "capabilities.agent", "inventory.agents", "meta.tool_rationale",
+             "meta.output_contracts")
+    writes = ("capabilities.agent", "provisioned_agents")
+    appends = ("meta.build_issues", "meta.created")
     label = "Provision the agents"
     detail = "Creates the designed agents and collects the reused ones."
 
@@ -247,7 +252,7 @@ class AgentProvisioningLayer(WorkflowStepLayer):
                                 description=config["description"],
                                 instructions=config["agent_instructions"],
                                 tier=config["tier"],
-                                goal=spec.goal,
+                                goal=goal_text(spec),
                             )
                         )
                         rule_summary = rules_apply.finish_agent(

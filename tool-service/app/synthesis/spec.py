@@ -147,6 +147,11 @@ class SynthesisSpec:
     #: business's process document. Shown to the generator, the reference
     #: implementation and the test planner. "" for code outside a process.
     process_stage: str = ""
+    #: The user's own requirements this code carries out, each quoted from
+    #: their request: ``[{"id": "req:…", "type", "text", "quote"}]``. Shown to
+    #: the generator, the reference implementation and the test planner, so a
+    #: number or boundary the user stated is not lost in the author's paraphrase.
+    requirements: list[dict] = field(default_factory=list)
 
     # ── Construction ────────────────────────────────────────────────────
 
@@ -188,6 +193,7 @@ class SynthesisSpec:
             regression_inputs=_regressions(kw.get("regression_inputs")),
             industry_knowledge=_industry(kw.get("industry_knowledge")),
             process_stage=str(kw.get("process_stage") or "").strip()[:PROCESS_STAGE_CHARS],
+            requirements=_requirements(kw.get("requirements")),
         )
 
     @classmethod
@@ -227,6 +233,7 @@ class SynthesisSpec:
                 **({"regression_inputs": self.regression_inputs} if self.regression_inputs else {}),
                 **({"industry_knowledge": self.industry_knowledge} if self.industry_knowledge else {}),
                 **({"process_stage": self.process_stage} if self.process_stage else {}),
+                **({"requirements": self.requirements} if self.requirements else {}),
             },
             sort_keys=True,
             default=str,
@@ -378,6 +385,21 @@ PROCESS_STAGE_CHARS = 8000
 
 _INDUSTRY_KEYS = {"ref": 40, "title": 200, "category": 40, "force": 20, "body": 1200,
                   "jurisdiction": 24, "as_of": 20, "path": 200}
+
+
+_REQUIREMENT_KEYS = {"id": 80, "type": 24, "text": 500, "quote": 500}
+
+
+def _requirements(raw) -> list[dict]:
+    """The user's requirements with only the known keys and bounded lengths; at most 30."""
+    out: list[dict] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        clean = {k: str(item.get(k) or "").strip()[:n] for k, n in _REQUIREMENT_KEYS.items() if item.get(k)}
+        if clean.get("text"):
+            out.append(clean)
+    return out[:30]
 
 
 def _industry(raw) -> list[dict]:

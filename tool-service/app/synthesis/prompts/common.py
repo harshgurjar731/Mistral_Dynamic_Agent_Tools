@@ -192,6 +192,9 @@ def spec_block(spec: SynthesisSpec) -> str:
     process = process_block(spec)
     if process:
         parts.append(process)
+    requirements = requirements_block(spec)
+    if requirements:
+        parts.append(requirements)
     parts.append(f"## Data source\n{spec.api_details}")
     if spec.http_fixtures:
         sample = {k: v for k, v in spec.http_fixtures[0].items() if k != "for_input"}
@@ -244,6 +247,31 @@ def process_block(spec: SynthesisSpec) -> str:
             "the way it says; use the data fields, units and allowed values given. Where the "
             "input schema, output schema or worked examples are more specific, they win.\n"
             + spec.process_stage)
+
+
+def requirement_lines(spec: SynthesisSpec) -> list[str]:
+    """One line per user requirement, with the user's own words when they differ."""
+    lines = []
+    for item in spec.requirements or []:
+        ref = f"[{item['id']}] " if item.get("id") else ""
+        line = f"- {ref}({item.get('type') or 'rule'}) {item.get('text')}"
+        quote = item.get("quote")
+        if quote and quote.strip() != str(item.get("text") or "").strip():
+            line += f'\n    the user wrote: "{quote}"'
+        lines.append(line)
+    return lines
+
+
+def requirements_block(spec: SynthesisSpec) -> str:
+    """The user's own requirements for this code, for the generator. "" without any."""
+    lines = requirement_lines(spec)
+    if not lines:
+        return ""
+    return ("## The user's requirements this code carries out\n"
+            "Quoted from the user's request. Implement every rule, formula and threshold "
+            "exactly as stated — same numbers, units, boundaries (inclusive or exclusive as "
+            "written) and outcomes. Where the input schema, output schema or worked examples "
+            "are more specific, they win.\n" + "\n".join(lines))
 
 
 def feedback_block(feedback: dict) -> str:

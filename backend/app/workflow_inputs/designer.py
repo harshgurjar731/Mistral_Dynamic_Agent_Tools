@@ -140,12 +140,15 @@ def usages(steps: list) -> dict[str, list[dict]]:
                 continue
             for _, text in _strings_with_keys(value):
                 for m in _ANY_REF.finditer(text):
-                    _add_usage(out, step, m.group(1), key, _snippet(text, m.start(), m.end()))
+                    if name := base.ref_name(m.group(1)):
+                        _add_usage(out, step, name, key, _snippet(text, m.start(), m.end()))
         for param, value in arguments.items():
             for _, text in _strings_with_keys(value):
                 for m in _ANY_REF.finditer(text):
+                    if not (name := base.ref_name(m.group(1))):
+                        continue
                     whole = _WHOLE_REF.match(text)
-                    _add_usage(out, step, m.group(1), f"argument:{param}", text.strip()[:200],
+                    _add_usage(out, step, name, f"argument:{param}", text.strip()[:200],
                                whole=bool(whole and whole.group(1) == m.group(1)))
     return out
 

@@ -28,6 +28,12 @@ class Workspace(Base):
     key_checked_at = Column(DateTime, nullable=True)
     key_error = Column(Text, nullable=True)
     key_rotated_at = Column(DateTime, nullable=True)
+    #: The Mistral environment the key belongs to (serverless | development |
+    #: custom) and the base URL every call of this workspace goes to. Chosen
+    #: when the workspace is created. None on a row from before they existed:
+    #: it then uses the platform's MISTRAL_API_BASE_URL.
+    mistral_environment = Column(String, nullable=True)
+    mistral_base_url = Column(String, nullable=True)
     is_default = Column(Boolean, nullable=False, default=False)
     disabled = Column(Boolean, nullable=False, default=False)
     created_by = Column(String, nullable=True)

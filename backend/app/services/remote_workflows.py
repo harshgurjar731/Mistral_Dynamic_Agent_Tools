@@ -19,12 +19,22 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+#: Mistral's public URL; calls go to the caller's base URL (:func:`_base`).
 MISTRAL_API = "https://api.mistral.ai"
 
 #: Matches the SDK's default page size, which the server is known to accept.
 PAGE_SIZE = 50
 #: Stops a listing whose cursor never ends: 200 pages is 10,000 workflows.
 MAX_PAGES = 200
+
+
+def _base(base_url: str | None) -> str:
+    """``base_url``, else the calling workspace's Mistral base URL."""
+    if base_url:
+        return base_url.rstrip("/")
+    from app.dependencies import current_mistral_base_url
+
+    return current_mistral_base_url().rstrip("/")
 
 
 def _headers(api_key: str | None) -> dict:
@@ -35,7 +45,8 @@ def _headers(api_key: str | None) -> dict:
     return {"Authorization": f"Bearer {api_key}"}
 
 
-def list_remote_workflows(api_key: str | None = None, timeout: float | httpx.Timeout = 8.0) -> list[dict]:
+def list_remote_workflows(api_key: str | None = None, timeout: float | httpx.Timeout = 8.0,
+                          base_url: str | None = None) -> list[dict]:
     """Every workflow on Mistral, across all pages.
 
     Raises ``httpx.HTTPError`` when a page cannot be fetched, so a caller can
@@ -47,7 +58,7 @@ def list_remote_workflows(api_key: str | None = None, timeout: float | httpx.Tim
     cursor: str | None = None
     seen_cursors: set[str] = set()
 
-    with httpx.Client(base_url=MISTRAL_API, headers=headers, timeout=timeout) as http:
+    with httpx.Client(base_url=_base(base_url), headers=headers, timeout=timeout) as http:
         for _ in range(MAX_PAGES):
             params: dict = {"limit": PAGE_SIZE}
             if cursor:
@@ -73,7 +84,8 @@ def list_remote_workflows(api_key: str | None = None, timeout: float | httpx.Tim
 
 
 def find_remote_workflow(
-    workflow_name: str, api_key: str | None = None, timeout: float | httpx.Timeout = 8.0
+    workflow_name: str, api_key: str | None = None, timeout: float | httpx.Timeout = 8.0,
+    base_url: str | None = None,
 ) -> dict | None:
     """The Mistral record of one workflow, or None when it is not registered.
 
@@ -85,7 +97,7 @@ def find_remote_workflow(
     headers = _headers(api_key)
     try:
         resp = httpx.get(
-            f"{MISTRAL_API}/v1/workflows/{quote(workflow_name, safe='')}",
+            f"{_base(base_url)}/v1/workflows/{quote(workflow_name, safe='')}",
             headers=headers, timeout=timeout,
         )
         if resp.status_code == 200:
@@ -102,7 +114,7 @@ def find_remote_workflow(
         logger.info("Lookup of workflow '%s' by name failed (%s); using the listing", workflow_name, e)
 
     try:
-        for wf in list_remote_workflows(api_key=api_key, timeout=timeout):
+        for wf in list_remote_workflows(api_key=api_key, timeout=timeout, base_url=base_url):
             if wf.get("name") == workflow_name:
                 return wf
     except (httpx.HTTPError, ValueError) as e:
@@ -136,7 +148,7 @@ def metadata_body(workflow_name: str, description: str | None,
 
 def sync_metadata(remote_id: str, workflow_name: str, description: str | None,
                   api_key: str | None = None, timeout: float = 15.0,
-                  available_in_chat: bool | None = None) -> bool:
+                  available_in_chat: bool | None = None, base_url: str | None = None) -> bool:
     """Set the display name and description of a registered workflow.
 
     Best effort: returns whether Mistral accepted it, never raises. A failure
@@ -144,7 +156,7 @@ def sync_metadata(remote_id: str, workflow_name: str, description: str | None,
     """
     try:
         resp = httpx.put(
-            f"{MISTRAL_API}/v1/workflows/{quote(remote_id, safe='')}",
+            f"{_base(base_url)}/v1/workflows/{quote(remote_id, safe='')}",
             headers={**_headers(api_key), "Content-Type": "application/json"},
             json=metadata_body(workflow_name, description, available_in_chat), timeout=timeout,
         )

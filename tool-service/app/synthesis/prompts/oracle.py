@@ -50,5 +50,7 @@ def user(spec: SynthesisSpec) -> str:
             + "\n".join(common.industry_lines(spec)) + "\n") if spec.industry_knowledge else "")
         + (("Process stage the function performs (decide outcomes by these conditions):\n"
             + spec.process_stage + "\n") if spec.process_stage else "")
+        + (("The user's requirements the function carries out (exact numbers and boundaries):\n"
+            + "\n".join(common.requirement_lines(spec)) + "\n") if spec.requirements else "")
         + "\nAllowed imports: " + ", ".join(sorted(policy.ALLOWED_STDLIB)) + "\n"
     )
