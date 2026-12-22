@@ -99,7 +99,8 @@ For each confirmation:
    is recorded, not blocking.
 3. If any quantity was rejected, add ITEMS_REJECTED and stop for the account representative
    to review the rejected quantities and reasons before anything is written.
-4. Then write, in one transaction:
+4. Then write everything below in ONE database step that runs all its statements in one
+   transaction (a write set), not in separate or parallel steps:
    - customer_receipts: received_at, acknowledged_by, inspection_result, inspection_note =
      note;
    - customer_returns: one row per rejected line, with return_qty = rejected_qty,
@@ -111,9 +112,16 @@ For each confirmation:
    - shipments: shipment_status 'delivered' and delivered_at;
    - order lines: 'returned' when accepted_qty = 0, otherwise 'delivered'; an order becomes
      'delivered' when every line is delivered, returned or cancelled;
-   - process_events with step 'receive_and_verify_by_customer': a decision event (decided_by
-     'customer', or 'warehouse_team' for an inter-unit shipment), customer_rejects_items by
-     'account_representative', shipment_error by 'logistics_planner'.
+   - process_events, all with step 'receive_and_verify_by_customer' and event_at = received_at.
+     event_type only takes milestone, decision, exception, control or note; what happened
+     goes in outcome:
+       - always one event_type 'decision', outcome 'accepted' when nothing was rejected,
+         otherwise 'rejected', decided_by 'customer' ('warehouse_team' for an inter-unit
+         shipment);
+       - when items were rejected: event_type 'exception', outcome 'customer_rejects_items',
+         decided_by 'account_representative', reason like '57 x SP-BELT-FAN failed inspection';
+       - when a carrier claim was raised: event_type 'exception', outcome 'shipment_error',
+         decided_by 'logistics_planner'.
 5. Where a carrier claim was raised, an agent drafts the written damage notice to the
    carrier: shipment number, carrier, damaged items and quantities, claim amount and the
    receiving note.

@@ -93,7 +93,8 @@ def from_plan(*, name: str, description: str = "", capabilities: list, data_cont
                     requirement_refs=list(_attr(cap, "requirement_refs") or []),
                     process_refs=[f"stage:{_attr(cap, 'process_stage')}"] if _attr(cap, "process_stage") else [],
                     kind_reason=f"{choice.rule}: {choice.reason}",
-                    parallel_group=(planned.get(cap_id) or {}).get("parallel_group"))
+                    parallel_group=(planned.get(cap_id) or {}).get("parallel_group"),
+                    depends_on=[d for d in (_attr(cap, "depends_on") or []) if d and d != cap_id])
         if conn:
             node.uses = [f"{conn}.query"]
             node.config["connection"] = conn
@@ -167,7 +168,7 @@ def from_plan(*, name: str, description: str = "", capabilities: list, data_cont
         if node.config.get("writes"):
             use.access_needed = "read_write"
             node.uses = [f"{conn}.execute"]
-            node.effects = [EffectDecl(connection=conn, entity=e) for e in node.config.get("entities") or []]
+            node.effects = write_effects(node, conn, node.config.get("sql") or "")
     for conn, need in access.items():
         if need == "read_write" and conn in systems:
             systems[conn].access_needed = "read_write"
@@ -188,6 +189,50 @@ def _first_example(md: dict) -> dict:
         if isinstance(value, dict) and value:
             return value
     return {}
+
+
+_ACTIONS = {"insert": "insert", "update": "update", "delete": "delete", "merge": "upsert"}
+
+
+def sql_writes(sql: str, engine: str = "") -> list[tuple[str, str]]:
+    """``[(table, action)]`` the statements of ``sql`` write ([] for a read or
+    an unreadable statement)."""
+    from app.gateway.adapters import sql_guard
+
+    if not str(sql or "").strip():
+        return []
+    try:
+        parts = sql_guard.split(sql, engine) or [sql]
+    except Exception:  # noqa: BLE001 — read it as one statement
+        parts = [sql]
+    out = []
+    for part in parts:
+        for w in sql_guard.inspect_one(part, engine).writes or []:
+            if w.get("table"):
+                out.append((w["table"], _ACTIONS.get(w.get("action"), "update")))
+    return list(dict.fromkeys(out))
+
+
+def _named_tables(node: Node, tables: list[str]) -> list[str]:
+    """The tables a step names in its id, label or purpose (``write_customer_receipts``
+    → ``customer_receipts``): before its SQL exists, the best guess of what it writes."""
+    ident = node.id.lower()
+    text = f"{node.label} {node.purpose}".lower()
+    spaced = re.sub(r"[_\W]+", " ", f"{ident} {text}")
+    return [t for t in tables
+            if t.lower() in ident or t.lower() in text or f" {t.lower().replace('_', ' ')} " in f" {spaced} "]
+
+
+def write_effects(node: Node, conn: str, sql: str = "") -> list[EffectDecl]:
+    """What a writing database step writes: the tables of its SQL when written;
+    before that, the tables it names out of those planned for it (marked
+    ``inferred``), or all of them when it names none."""
+    written = sql_writes(sql)
+    if written:
+        return [EffectDecl(connection=conn, entity=t, action=a) for t, a in written]
+    tables = list(node.config.get("entities") or [])
+    named = _named_tables(node, tables)
+    return [EffectDecl(connection=conn, entity=t, inferred=True) for t in (named or tables)]
 
 
 def _with_build(ir: WorkflowIR, md: dict) -> WorkflowIR:
@@ -220,9 +265,10 @@ def _with_build(ir: WorkflowIR, md: dict) -> WorkflowIR:
                 if op.compensation:
                     node.config["compensation"] = op.compensation
                 conn = node.config.get("connection") or op.connection
-                if not node.effects:
-                    node.effects = [EffectDecl(connection=conn, entity=e)
-                                    for e in node.config.get("entities") or ["*"]]
+                sql = q.get("sql") or ""
+                if sql or not node.effects:
+                    node.effects = write_effects(node, conn, sql) or [
+                        EffectDecl(connection=conn, entity="*", inferred=True)]
         entry = expressions.get(node.id)
         if isinstance(entry, dict) and entry.get("kind") in ("decision", "transform"):
             node.kind = entry["kind"]

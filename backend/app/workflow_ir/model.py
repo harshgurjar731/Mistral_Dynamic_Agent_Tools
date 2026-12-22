@@ -29,6 +29,9 @@ class EffectDecl(BaseModel):
     action: Literal["insert", "update", "delete", "upsert", "send", "publish", "put"] = "update"
     business_key: list[str] = Field(default_factory=list)
     operation: Optional[str] = None
+    #: True when the table is a guess (the step's tables named before its SQL is
+    #: written), False when the step's SQL or operation says it writes it.
+    inferred: bool = False
 
 
 class Node(BaseModel):
@@ -46,6 +49,9 @@ class Node(BaseModel):
     kind_reason: str = ""
     parallel_group: Optional[str] = None
     timeout_ms: Optional[int] = None
+    #: Steps whose results this one needs (the plan's ``depends_on``): the build
+    #: runs a step nothing leads to right after the latest of them.
+    depends_on: list[str] = Field(default_factory=list)
 
 
 class Edge(BaseModel):

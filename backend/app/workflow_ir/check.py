@@ -239,17 +239,40 @@ def compile_ir(ir: WorkflowIR) -> tuple[WorkflowIR, list[Diagnostic]]:
                 fix=f"Make {use.connection} read-write on the Databases page, or choose another connection."))
 
     # ── E4: concurrent writers of one entity ────────────────────────────
+    # Known from the steps' SQL, it stops the build. Guessed (no SQL yet: the
+    # tables each step names), it is a warning: several steps writing different
+    # tables of one database in parallel is safe. One finding per group.
     groups: dict = defaultdict(list)
     for node in ir.nodes:
         if node.parallel_group:
             for effect in node.effects:
-                groups[(node.parallel_group, effect.connection, effect.entity.lower())].append(node.id)
-    for (group, conn, entity), ids in groups.items():
-        if len(ids) > 1:
-            diags.append(Diagnostic(code="E4", node=ids[0], owner="plan_topology",
-                                    message=f"{', '.join(ids)} all write {conn}/{entity} in parallel group "
-                                            f"'{group}'.",
-                                    fix="Run them one after the other."))
+                groups[(node.parallel_group, effect.connection)].append((node.id, effect))
+    for (group, conn), writes in groups.items():
+        by_entity: dict = defaultdict(dict)
+        for node_id, effect in writes:
+            if effect.entity == "*":
+                continue
+            by_entity[effect.entity.lower()].setdefault(node_id, effect)
+        clashes = {e: w for e, w in by_entity.items() if len(w) > 1}
+        if not clashes:
+            continue
+        known = {e: w for e, w in clashes.items() if not any(x.inferred for x in w.values())}
+        shown = known or clashes
+        steps = sorted({n for w in shown.values() for n in w})
+        entities = ", ".join(f"{conn}/{e}" for e in sorted(shown))
+        if known:
+            diags.append(Diagnostic(code="E4", node=steps[0], owner="plan_topology",
+                                    message=f"{', '.join(steps)} write {entities} at the same time "
+                                            f"(parallel group '{group}').",
+                                    fix="Run them one after the other, or write them in one step "
+                                        "(one transaction)."))
+        else:
+            diags.append(Diagnostic(code="E4", severity="warning", node=steps[0], owner="plan_topology",
+                                    message=f"{', '.join(steps)} may write {entities} at the same time "
+                                            f"(parallel group '{group}') — going by the tables they name; "
+                                            "their SQL is not written yet.",
+                                    fix="Run them one after the other, or write them in one step "
+                                        "(one transaction)."))
 
     # ── C1: every input port is fed ──────────────────────────────────────
     ids = {n.id for n in ir.nodes}
@@ -324,9 +347,33 @@ def compile_ir(ir: WorkflowIR) -> tuple[WorkflowIR, list[Diagnostic]]:
                     if m not in reached:
                         reached.add(m)
                         todo.append(m)
+            # A step nothing leads to is run by the build right after the latest
+            # reached step it depends on (topology_layer._wire_unreachable_steps):
+            # reached, though not where the plan draws it. Only a step with no
+            # reachable dependency never runs.
+            by_id = {n.id: n for n in ir.nodes}
+            placed: dict[str, list] = {}
+            changed = True
+            while changed:
+                changed = False
+                for n in sorted(ids - reached):
+                    node = by_id[n]
+                    if node.kind == "condition":
+                        continue
+                    producers = [d for d in node.depends_on if d in reached]
+                    if producers:
+                        reached.add(n)
+                        placed[n] = producers
+                        changed = True
+            for n, producers in sorted(placed.items()):
+                diags.append(Diagnostic(code="C5", severity="info", node=n, owner="plan_topology",
+                                        message=f"No step leads to {n}; the build runs it after the step it "
+                                                f"depends on ({', '.join(producers)}).",
+                                        fix="Draw it into the plan where it belongs, if that is not the place."))
             for n in sorted(ids - reached):
                 diags.append(Diagnostic(code="C5", severity="warning", node=n, owner="plan_topology",
-                                        message=f"{n} is never reached from {ir.entry}.",
+                                        message=f"{n} is never reached from {ir.entry}, and depends on no step "
+                                                "that is: it would never run.",
                                         fix="Connect it, or remove it."))
     diags.extend(_effect_checks(ir))
     diags.extend(_shape_checks(ir))

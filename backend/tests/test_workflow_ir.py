@@ -245,3 +245,79 @@ def test_condition_branches_and_parallel_groups_are_followed_when_checking_reach
     _, diags = check.compile_ir(ir)
     unreached = sorted(d.node for d in diags if d.code == "C5" and "never reached" in d.message)
     assert unreached == ["orphan"]
+
+
+# ── E4: what a write step writes (the Receive-and-verify build's false stop) ──
+
+_O2C_TABLES = ["shipments", "shipment_lines", "customer_orders", "customer_order_lines", "customer_receipts",
+               "customer_returns", "shipment_errors", "process_events", "carriers"]
+
+
+def _writer(step_id: str, purpose: str = ""):
+    from app.workflow_ir.model import Node
+
+    return Node(id=step_id, kind="data", label=step_id, purpose=purpose,
+                config={"entities": list(_O2C_TABLES), "writes": True})
+
+
+def test_before_its_sql_a_step_writes_the_tables_it_names():
+    effects = lift.write_effects(_writer("write_customer_receipts"), "INVOICEDB")
+    assert [(e.entity, e.inferred) for e in effects] == [("customer_receipts", True)]
+    effects = lift.write_effects(_writer("update_order_lines_status", "Update the customer order lines' status"),
+                                 "INVOICEDB")
+    assert [e.entity for e in effects] == ["customer_order_lines"]
+    # Naming none of them, it may write any planned table.
+    assert len(lift.write_effects(_writer("record_everything"), "INVOICEDB")) == len(_O2C_TABLES)
+
+
+def test_with_its_sql_a_step_writes_exactly_the_sql_tables():
+    sql = ("INSERT INTO customer_returns (shipment_id, return_qty) VALUES (:s, :q);\n"
+           "UPDATE shipments SET shipment_status = 'delivered' WHERE shipment_id = :s")
+    effects = lift.write_effects(_writer("write_customer_receipts"), "INVOICEDB", sql)
+    assert [(e.entity, e.action, e.inferred) for e in effects] == [
+        ("customer_returns", "insert", False), ("shipments", "update", False)]
+
+
+def test_parallel_writers_stop_the_build_only_when_their_sql_clashes(cat):
+    from app.workflow_ir.model import EffectDecl
+
+    ir = _plan()
+    a, b = ir.node("fetch_context"), ir.node("record_receipt")
+    for node in (a, b):
+        node.parallel_group = "transaction_writes"
+    # Guessed tables (every planned table for each step): a warning, not a stop.
+    a.effects = [EffectDecl(connection="ORDERS_DB", entity=t, inferred=True) for t in ("receipts", "order_lines")]
+    b.effects = [EffectDecl(connection="ORDERS_DB", entity=t, inferred=True) for t in ("receipts", "order_lines")]
+    _, diags = check.compile_ir(ir)
+    e4 = [d for d in diags if d.code == "E4"]
+    assert len(e4) == 1 and e4[0].severity == "warning", [(d.severity, d.message) for d in e4]
+    assert "ORDERS_DB/order_lines" in e4[0].message and "ORDERS_DB/receipts" in e4[0].message
+    # Different tables known from the SQL: no finding at all.
+    a.effects = [EffectDecl(connection="ORDERS_DB", entity="receipts")]
+    b.effects = [EffectDecl(connection="ORDERS_DB", entity="order_lines")]
+    _, diags = check.compile_ir(ir)
+    assert not [d for d in diags if d.code == "E4"]
+    # The same table known from both steps' SQL: the build stops.
+    b.effects = [EffectDecl(connection="ORDERS_DB", entity="receipts")]
+    _, diags = check.compile_ir(ir)
+    assert [d.severity for d in diags if d.code == "E4"] == ["error"]
+
+
+def test_a_step_nothing_leads_to_is_placed_after_what_it_depends_on(cat):
+    ir = _plan()
+    # The plan draws no path to record_receipt; it depends on fetch_context.
+    topology = copy.deepcopy(_TOPOLOGY)
+    for s in topology["steps"]:
+        s["next_steps"] = []
+    ir = _plan(topology=topology)
+    ir.entry = "fetch_context"
+    ir.edges.append(lift.Edge(source="fetch_context", target="fetch_context", order_only=True))
+    ir.node("record_receipt").depends_on = ["fetch_context"]
+    _, diags = check.compile_ir(ir)
+    c5 = [(d.severity, d.node) for d in diags if d.code == "C5" and d.node == "record_receipt"]
+    assert c5 == [("info", "record_receipt")], [(d.code, d.severity, d.message) for d in diags]
+    # Depending on nothing that runs, it never runs: a warning.
+    ir.node("record_receipt").depends_on = []
+    _, diags = check.compile_ir(ir)
+    assert [(d.severity, d.node) for d in diags if d.code == "C5" and d.node == "record_receipt"] == [
+        ("warning", "record_receipt")]
