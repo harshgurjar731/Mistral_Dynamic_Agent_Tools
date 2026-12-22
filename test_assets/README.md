@@ -14,6 +14,10 @@ oversight placed, reviews decided.
 | `industry_knowledge/` | Industry knowledge in planning and code — see its `README.md`: a mortgage affordability pack with workflow and agent prompts and no third-party services (part A), and a parametric weather claims pack whose workflow reads Open-Meteo and Frankfurter and posts to Slack (part B) |
 | `run_inputs/mortgage_affordability_inputs.json` | Three mortgage applications (approve, refer, decline) with exact expected outputs |
 | `run_inputs/parametric_weather_claims_inputs.json` | Six weather claims (paid, capped, below trigger, late, half tier, outside cover) with the fetched weather and rates and exact expected outputs |
+| `process_templates/enterprise_ontology_instance/` | The *Enterprise ontology instance* process template (a JSON Schema) and an example sub-process for it, *Receive and verify product by customer* (SCOR sD1.13): a fill-in template, a filled document and a workflow prompt on the O2C database. See its `RECEIVE_VERIFY_EXAMPLE.md` |
+| `process_documents/o2c_receive_verify_by_customer_v0_1.json` | The filled ontology slice for that sub-process: 244 entities in packages A–H, 364 relationships |
+| `run_inputs/o2c_receive_verify_inputs.json` | Four delivery confirmations for real O2C shipments (recorded, recorded after review with a carrier claim, not shipped, duplicate) with exact expected results |
+| `run_inputs/o2c_receive_verify_inputs.sql` | Query that builds the same workflow's run input from the O2C database: a clean, fully accepted confirmation for each shipment that has left the plant and has no receipt yet |
 | `scripts/smoke_test.py` | Automated API checks against a running backend |
 
 All files were checked against the backend: the guidance loads, the process document is

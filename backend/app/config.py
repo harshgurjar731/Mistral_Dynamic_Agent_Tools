@@ -115,6 +115,11 @@ class Settings(BaseSettings):
     DECISION_HEDGE_SECONDS: int = 45
     DECISION_MAX_RETRIES: int = 4
     DECISION_RETRY_BASE_SECONDS: float = 2.0
+    # Seconds a build waits for an unreachable model server before it stops (no defaults saved).
+    MODEL_SERVER_WAIT_SECONDS: float = 90.0
+    #: After a model times out, decisions that have a fallback model use the
+    #: fallback for this long instead of waiting on it again (0: never skip).
+    MODEL_SLOW_COOLDOWN_SECONDS: float = 600.0
     # Fan-out caps for the workflow planner's parallel layers.
     WORKFLOW_DESIGN_CONCURRENCY: int = 4
     AGENT_CREATION_CONCURRENCY: int = 5
@@ -167,6 +172,8 @@ class Settings(BaseSettings):
     PLAN_REVIEW_TIMEOUT_SECONDS: int = 1800
     #: What happens when nobody answers the plan review in time.
     PLAN_REVIEW_ON_TIMEOUT: str = "cancel"
+    # A build nobody can be asked in stops when the compiled plan has blockers.
+    PLAN_REVIEW_BLOCK_UNATTENDED: bool = True
     #: How many times the plan can be changed before only approve or cancel remain.
     PLAN_REVIEW_MAX_ROUNDS: int = 5
     #: Design the example runs with the plan, before anything is built: every
@@ -300,6 +307,111 @@ class Settings(BaseSettings):
     #: A database connection's schema snapshot older than this is re-read before
     #: planning writes SQL against it (0 = every build; negative = never).
     DB_SCHEMA_MAX_AGE_MINUTES: float = 60
+
+    # Connection gateway (app/gateway, design §4): saved query activities and
+    # agents' database tools go through one component that checks policy,
+    # resolves credentials, dedupes writes and audits every call.
+    GATEWAY_ENABLED: bool = False
+    GATEWAY_SECRET_CACHE_SECONDS: int = 60
+    #: Rate-limit buckets in the backend database, shared by every gateway process
+    #: (design §4.9.2). Off: each process keeps its own.
+    GATEWAY_SHARED_LIMITS: bool = False
+    GATEWAY_SQL_POOL_IDLE_SECONDS: int = 120
+    GATEWAY_AUDIT_DAYS: int = 90
+    GATEWAY_AUDIT_PREVIEW_DAYS: int = 14
+    DATA_WRITE_SET_MAX_STATEMENTS: int = 12
+    #: Serve the gateway's endpoint for code in the runner at /gateway/v1/…
+    #: (app/gateway/server.py; run-token auth). Off when a standalone gateway
+    #: server on the runner network serves it instead.
+    GATEWAY_SERVER_MOUNT: bool = True
+    #: The gateway as code in the runner reaches it ("" = http://127.0.0.1:8000/gateway).
+    GATEWAY_RUNNER_URL: str = ""
+
+    # Isolated step runner (runner/, design §5). RUNNER_URL empty: this process
+    # runs the runner's entrypoint in a child process (process isolation —
+    # development only). RUNNER_TOKEN and the GATEWAY_TOKEN_KEYs are secrets: set
+    # in the environment or .env only, never on the Settings page.
+    GATEWAY_TOKEN_KEY: str = ""
+    GATEWAY_TOKEN_KEY_PREVIOUS: str = ""
+    RUNNER_URL: str = ""
+    RUNNER_TOKEN: str = ""
+    RUNNER_HOME: str = ""
+    RUNNER_TIMEOUT_SECONDS: int = 20
+    RUNNER_MEMORY_MB: int = 512
+    RUNNER_OUTPUT_BYTES: int = 2_000_000
+    #: Contract for newly built activities: "v3" run(inputs, ports) — no I/O but
+    #: through ports, run in the runner (the default from phase 7, when legacy
+    #: activities lost in-process execution), or "v2" run(**kwargs) as before.
+    CODE_CONTRACT: str = "v3"
+
+    # System catalog (app/systems, design §6–7).
+    #: A business system is linked to a connection without asking at this score
+    #: or above, with at least SYSTEMS_LINK_MARGIN over the next candidate.
+    SYSTEMS_LINK_AUTO: float = 0.85
+    SYSTEMS_LINK_MARGIN: float = 0.15
+    SYSTEMS_SAMPLE_ROWS: int = 20
+    SYSTEMS_MAX_ENTITIES: int = 500
+    #: Rows a copy may hold in all; a bigger source is copied as a subset
+    #: (app/systems/subset.py) that keeps every foreign key whole.
+    SYSTEMS_SNAPSHOT_MAX_ROWS: int = 200_000
+    #: Rows sampled per table in a subset, beyond those the scenarios need.
+    SYSTEMS_SNAPSHOT_ROWS: int = 2000
+    #: container_snapshot: with no copy server, start one from the engine's
+    #: official image in Docker (PostgreSQL, MySQL, MariaDB), on 127.0.0.1 only.
+    SYSTEMS_COPY_DOCKER: bool = False
+    SYSTEMS_COPY_DOCKER_BIN: str = "docker"
+    SYSTEMS_COPY_DOCKER_START_SECONDS: int = 90
+    SYSTEMS_COPY_IMAGE_POSTGRES: str = "postgres:16-alpine"
+    SYSTEMS_COPY_IMAGE_MYSQL: str = "mysql:8.4"
+    SYSTEMS_COPY_IMAGE_MARIADB: str = "mariadb:11"
+    #: A platform-owned PostgreSQL server for copies of PostgreSQL databases
+    #: (template clones). Environment-only: it holds a password.
+    SYSTEMS_COPY_SERVER_URL: str = ""
+    #: Where copies of SQLite databases are written ("" = beside the platform database).
+    SYSTEMS_COPY_DIR: str = ""
+    SYSTEMS_COPY_TTL_MINUTES: int = 60
+
+    #: Check the planned workflow as a typed graph against the catalog before
+    #: plan review (app/workflow_ir, design §8): links, access, types, value domains.
+    IR_COMPILER: bool = False
+    #: Wire the built saved-query steps' arguments from the compiled plan's data
+    #: edges (design §8.8; layers/workflow/ir_final_check_layer.py).
+    IR_LOWERING: bool = False
+    # Phase 5 (design §9.5–9.6): deterministic steps are made as transforms and
+    # decision tables in the expression language before falling back to code.
+    EXPRESSION_STEPS: bool = False
+    # Phase 4 (design §9.3–9.4): steps that call a business system's API become
+    # api/action steps on a gateway operation instead of generated code.
+    API_STEPS: bool = False
+
+    # Phase 6 (design §11, §12.5, §13): verification on copies, promotion, shadow, drift.
+    #: The build's dry run runs its scenarios on copies of the linked databases
+    #: (copy mode, recordings, every other effect simulated) instead of rolled-back writes.
+    # Phase 7: activities never run in the backend's process. True keeps legacy
+    # (contract v2) activities running here while they are rebuilt as v3.
+    LEGACY_ACTIVITIES_IN_PROCESS: bool = False
+    #: In a deployment package, old-style (v2) code runs in the shipped runner
+    #: (process isolation; API code limited to public addresses). True runs it
+    #: in the worker's process as before, while a package is being migrated.
+    PACKAGE_V2_IN_PROCESS: bool = False
+    VERIFY_ON_COPIES: bool = False
+    #: Scenarios verified at once (each on its own copy when the workflow writes).
+    VERIFY_PARALLEL: int = 4
+    #: Allow simulate-mode reads of a production connection that cannot be copied.
+    VERIFY_READ_PRODUCTION: bool = False
+    #: A written table with more rows than this is compared by count, not row by row.
+    VERIFY_DIFF_MAX_ROWS: int = 50_000
+    #: Promote a verified version with no write or external effects to live without a person.
+    AUTO_PROMOTE: bool = False
+    #: A version runs in shadow (writes simulated) before it may go live.
+    SHADOW_BEFORE_LIVE: bool = False
+    SHADOW_RUNS: int = 20
+    SHADOW_DAYS: float = 3.0
+    #: A breaking change to a system a live version writes, or a removed field or
+    #: table one of its statements names, blocks the version from starting runs.
+    BLOCK_ON_BREAKING_DRIFT: bool = True
+    #: When every connection is rediscovered ("minute hour * * *", UTC; "" = never).
+    SYSTEMS_DISCOVERY_CRON: str = "0 2 * * *"
     PREREQ_UNATTENDED_POLICY: str = "proceed"
     PREREQ_CODE_CHECK: bool = True
     PREREQ_BLOCK_RUN_ON_MISSING: bool = True

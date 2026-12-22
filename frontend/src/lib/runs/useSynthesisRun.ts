@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, runsApi } from "@/api";
 import type { StepPlacement } from "@/api/runs";
 import type { TrackedRun } from "@/stores/runs";

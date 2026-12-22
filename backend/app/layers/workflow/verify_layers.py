@@ -119,8 +119,166 @@ Design at most {count} scenarios.
 """
 
 
+#: The connection grounded scenarios bind their rows on (None: designed as before).
+GROUNDING_KEY = "dry_run_scenario_grounding"
+
+GROUNDED_SYSTEM_PROMPT = """\
+You design the test scenarios a newly built workflow is run on before anyone
+relies on it. The workflow works on the user's database. Every scenario starts
+from REAL ROWS of that database, found by conditions you write, and its run
+input and expected outcome are built from those rows — never invented.
+
+- The FIRST scenario is the typical case. Further scenarios exercise the
+  decision rules, thresholds and exceptions in the goal: each outcome the
+  workflow can reach, each stop condition. Prefer one per distinct outcome.
+- "preconditions" find the rows, in order. Each is {{"entity": <a TABLE below>,
+  "bind": <a new name>, "where": {{field: value | {{"op": value}}}}}}, with ops
+  eq ne lt le gt ge in not_in is_null like. Use only the TABLES' fields and,
+  for a field with "one of", only those values. Optional: "absent":
+  [{{"entity": <table>, "on": {{<its field>: <this table's field>}}}}] (rows with no
+  related row there), "all": true (bind every matching row as a list, for
+  lines), "min_rows": n, "order_by": <field>. A later precondition reads an
+  earlier binding: "where": {{"shipment_id": "$shipment.shipment_id"}}.
+- "$name.field" is a bound value; {{"expr": "<expression>"}} is computed from the
+  bindings in the expression language below (a list binding is a list:
+  lines.map(l, {{'line_no': string(l.line_no), 'qty': l.qty}})).
+- "run_input": {{"from": "template", "template": {{…}}}} — the run input in the
+  RUN INPUT SCHEMA's exact shape, every value that exists in the database a
+  "$name.field" or an expression over the bindings. A case that needs other
+  values (a rejected quantity, a damaged line) computes them from the rows
+  (l.qty - 1), it does not invent identifiers.
+- "expect": [{{"path": "step_<id>_output.<record>.<field>", "equals": <value>,
+  "why": "…"}}] read by FULL PATH (see the DATA CONTRACT). Make each expected
+  value a bound value or an expression whenever the outcome follows from the
+  rows (identifiers echoed, quantities, amounts, counts) — those are checked.
+  A plain literal you choose (a decision word) is only a guess: it is
+  reported, never fails the test. Never expect model-written prose.
+- "effects": rows a writing step must leave, [{{"entity", "action": insert |
+  update | delete, "count"?, "where"?: {{…}}, "values"?: {{…}}}}], values bound or
+  computed. "no_effects": tables the scenario must not change.
+
+EXPRESSION LANGUAGE:
+{signatures}
+## Output
+{{"scenarios": [{{"name": "string", "description": "string", "preconditions": [],
+   "run_input": {{"from": "template", "template": {{}}}}, "expect": [],
+   "effects": [], "no_effects": []}}],
+ "reasoning": "string"}}
+"""
+
+
 def _definition(ctx: PipelineContext):
     return getattr(ctx.workflow_spec, "definition", None)
+
+
+def grounding_connection(definition) -> Optional[str]:
+    """The SQL connection scenarios are grounded on: the one the workflow uses,
+    with a catalog (IR_COMPILER). None designs scenarios as before."""
+    from app.config import settings
+
+    if definition is None or not getattr(settings, "IR_COMPILER", False):
+        return None
+    try:
+        from app.gateway import connections as gw_connections
+        from app.systems import catalog, discovery
+        from app.verification import effects as step_effects
+
+        sql = [name for name in step_effects.connections_used(definition)
+               if (c := gw_connections.get(name)) is not None and c.adapter == "sql"]
+        if len(sql) != 1:
+            return None
+        discovery.ensure(sql[0])
+        system = catalog.system(sql[0])
+        return sql[0] if system and system.get("discovery_status") == "ok" else None
+    except Exception as e:  # noqa: BLE001 — scenarios are designed without it
+        logger.info("Scenarios not grounded on a database: %s", e)
+        return None
+
+
+def _expectation_value(e: dict) -> Any:
+    """A build expectation ``{path, equals | in | min | max | exists}`` as one value."""
+    if "equals" in e:
+        return e["equals"]
+    return {k: e[k] for k in ("in", "exists", "min", "max") if k in e}
+
+
+def expectation_trusted(scenario: dict, e: dict) -> bool:
+    """A miss may fail the scenario: its value is read from the bound rows or
+    computed from them, or a person wrote or approved the scenario."""
+    from app.verification import scenarios as stored
+
+    if not scenario.get("grounded"):
+        return True     # older scenarios: their misses go to the expectation review
+    if scenario.get("approved_by") or scenario.get("source") == "user":
+        return True
+    return stored.is_derived(_expectation_value(e))
+
+
+def ground(scenario: dict, connection: Optional[str], copy_set: Optional[str],
+           masked_values: Optional[set] = None) -> tuple[dict, dict]:
+    """Bind a grounded scenario's preconditions on ``copy_set`` (None: the live
+    system, read-only, personal data masked — ``masked_values`` collects what was
+    masked) and build its run input. ``(bindings, run input)``.
+    Raises ``scenarios.BindError`` / ``scenarios.ScenarioError``."""
+    from app.verification import scenarios as stored
+
+    extra = {"masked_values": masked_values} if masked_values is not None else {}
+    bindings = stored.bind(scenario, copy_set=copy_set, connection=scenario.get("connection") or connection,
+                           **extra)
+    return bindings, stored.build_input(scenario, bindings)
+
+
+def masked_paths(value: Any, masked_values: set, path: tuple = ()) -> list[tuple]:
+    """Paths (keys and indexes) of the leaves of ``value`` that are masked values."""
+    if isinstance(value, dict):
+        return [p for k, v in value.items() for p in masked_paths(v, masked_values, (*path, k))]
+    if isinstance(value, list):
+        return [p for i, v in enumerate(value) for p in masked_paths(v, masked_values, (*path, i))]
+    hashable = isinstance(value, (str, int, float)) and not isinstance(value, bool)
+    return [path] if hashable and value in masked_values else []
+
+
+def _at(value: Any, path: tuple) -> Any:
+    for key in path:
+        if isinstance(key, int):
+            if not isinstance(value, list) or key >= len(value):
+                raise KeyError(key)
+        elif not isinstance(value, dict) or key not in value:
+            raise KeyError(key)
+        value = value[key]
+    return value
+
+
+def unmasked_example(value: Any, example: Any, paths: list) -> tuple[bool, Any]:
+    """``value`` with each masked leaf (``paths``, relative to it) put back to what
+    ``example`` holds there. ``(False, None)`` when the example has nothing there:
+    the field then keeps its example."""
+    out = json.loads(json.dumps(value, default=str))
+    for path in paths:
+        try:
+            original = _at(example, path)
+        except KeyError:
+            return False, None
+        if not path:
+            return True, original
+        parent = _at(out, path[:-1])
+        parent[path[-1]] = original
+    return True, out
+
+
+def resolved_expectations(scenario: dict, bindings: dict) -> list[dict]:
+    """The scenario's expectations with bound values and expressions replaced."""
+    from app.verification import scenarios as stored
+
+    out = []
+    for e in scenario.get("expect") or []:
+        e2 = dict(e)
+        for key in ("equals", "in", "min", "max"):
+            if key in e2:
+                e2[key] = stored.resolve(e2[key], bindings)
+        e2["trusted"] = expectation_trusted(scenario, e)
+        out.append(e2)
+    return out
 
 
 def _example(definition) -> dict:
@@ -130,6 +288,64 @@ def _example(definition) -> dict:
         return example_payload_of(definition.input_schema) or {}
     except Exception:  # noqa: BLE001
         return {}
+
+
+def _coverage_block(definition) -> str:
+    """What the scenarios together should reach (design §11.1): each decision-table
+    rule and each step that writes. Empty when there is nothing to cover."""
+    from app.verification import scenarios as stored
+
+    try:
+        targets = stored.coverage_targets(definition)
+    except Exception as e:  # noqa: BLE001 — coverage is advice to the designer, not a gate here
+        logger.debug("Coverage targets unavailable: %s", e)
+        return ""
+    if not targets:
+        return ""
+    lines = []
+    for t in targets[:40]:
+        if t["kind"] == "decision":
+            lines.append(f"- step '{t['step']}' rule {t['rule']}"
+                         + (f" (then {json.dumps(t.get('then'), default=str)[:160]})" if t.get("then") else ""))
+        else:
+            lines.append(f"- step '{t['step']}' writes to the database: at least one scenario must reach it")
+    return ("\n\nCOVERAGE — between them the scenarios should reach each of these "
+            "(one scenario may reach several):\n" + "\n".join(lines) + "\n")
+
+
+def _keep_scenarios(definition, designed: list[dict]) -> None:
+    """Store the designed scenarios for verification (source "model", so their
+    expectations count as model-made until a person approves them)."""
+    import re as _re
+
+    from app.verification import scenarios as stored
+
+    if definition is None:
+        return
+    try:
+        # A scenario a person wrote or approved is theirs: a rebuild never replaces it.
+        kept = {s["id"] for s in stored.list_for(definition.name, include_retired=True)
+                if s.get("approved_by") or s.get("source") == "user" or s.get("status") == "retired"}
+    except Exception:  # noqa: BLE001
+        kept = set()
+    for sc in designed:
+        sid = _re.sub(r"[^a-z0-9_]+", "_", str(sc.get("name") or "").lower()).strip("_")[:60] or "scenario"
+        if not sid[0].isalpha():
+            sid = f"s_{sid}"[:64]
+        if sid in kept:
+            continue
+        if sc.get("grounded"):
+            raw = {"id": sid, "title": sc.get("name"), "preconditions": sc.get("preconditions") or [],
+                   "run_input": sc["run_input"], "setup": sc.get("setup") or [],
+                   **({"connection": sc["connection"]} if sc.get("connection") else {}),
+                   "expect": {"outputs": {e["path"]: _expectation_value(e) for e in sc.get("expect") or []},
+                              "effects": sc.get("effects") or [], "no_effects": sc.get("no_effects") or []}}
+        else:
+            raw = {"id": sid, "title": sc.get("name"), "input": sc.get("input"), "expect": sc.get("expect") or []}
+        try:
+            stored.save(definition.name, raw, source="model")
+        except Exception as e:  # noqa: BLE001 — the build's own dry run does not depend on it
+            logger.debug("Scenario %s not stored: %s", sid, e)
 
 
 class ScenarioDesignLayer(WorkflowDecisionLayer):
@@ -163,13 +379,15 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
         except Exception as e:  # noqa: BLE001 — scenarios are still designed without it
             logger.warning("Database context for scenarios unavailable: %s", e)
             ctx.metadata[SCENARIO_DB_KEY] = {}
+        # Grounded on real rows when the workflow's database has a catalog.
+        ctx.metadata[GROUNDING_KEY] = await asyncio.to_thread(grounding_connection, definition)
 
         async def then(c: PipelineContext):
             await _align_example(c, self.name)
             return await next(c)
 
         approved = self._approved(ctx)
-        if approved and not ctx.metadata[SCENARIO_DB_KEY].get("queries"):
+        if approved and not ctx.metadata[SCENARIO_DB_KEY].get("queries") and not ctx.metadata[GROUNDING_KEY]:
             from app.config import settings
             from app.workflow_inputs import run_input
 
@@ -205,12 +423,30 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
         definition = _definition(ctx)
         steps = [{"id": s.id, "type": getattr(s.type, "value", s.type), "description": s.description}
                  for s in definition.steps]
+        connection = ctx.metadata.get(GROUNDING_KEY)
+        if connection:
+            from app.expressions import SIGNATURES
+            from app.systems import catalog
+
+            return GROUNDED_SYSTEM_PROMPT.format(signatures=SIGNATURES), SCENARIO_USER_PROMPT.format(
+                goal=goal_text(ctx.workflow_spec),
+                steps=json.dumps(steps, indent=2),
+                input_schema=fit_json(definition.input_schema, 12000),
+                example=fit_json(_example(definition), 6000),
+                contract=wiring_block(ctx.workflow_spec)
+                         + _coverage_block(definition)
+                         + f"\n\nTABLES of {connection} (the rows scenarios start from):\n"
+                         + catalog.describe_for_prompt(connection, budget_chars=12000) + "\n"
+                         + _approved_block(self._approved(ctx), True),
+                count=max(1, settings.WORKFLOW_DRY_RUN_SCENARIOS),
+            )
         return SCENARIO_SYSTEM_PROMPT, SCENARIO_USER_PROMPT.format(
             goal=goal_text(ctx.workflow_spec),
             steps=json.dumps(steps, indent=2),
             input_schema=fit_json(definition.input_schema, 12000),
             example=fit_json(_example(definition), 6000),
             contract=wiring_block(ctx.workflow_spec)
+                     + _coverage_block(definition)
                      + scenario_data.block(ctx.metadata.get(SCENARIO_DB_KEY))
                      + _approved_block(self._approved(ctx), bool(
                          (ctx.metadata.get(SCENARIO_DB_KEY) or {}).get("queries"))),
@@ -220,6 +456,16 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
     def apply(self, ctx: PipelineContext, data: dict) -> None:
         from app.config import settings
 
+        if ctx.metadata.get(GROUNDING_KEY):
+            scenarios = [self._grounded(raw, ctx.metadata[GROUNDING_KEY], i)
+                         for i, raw in enumerate(data.get("scenarios") or []) if isinstance(raw, dict)]
+            ctx.metadata[SCENARIOS_KEY] = scenarios[:max(1, settings.WORKFLOW_DRY_RUN_SCENARIOS)]
+            _keep_scenarios(_definition(ctx), [s for s in ctx.metadata[SCENARIOS_KEY] if not s.get("format_error")])
+            ctx.set_layer_summary(self.name, f"{len(ctx.metadata[SCENARIOS_KEY])} scenario(s) on real rows of "
+                                  f"{ctx.metadata[GROUNDING_KEY]}: "
+                                  + ", ".join(s["name"] for s in ctx.metadata[SCENARIOS_KEY]))
+            ctx.emit("test_scenarios", json.dumps(ctx.metadata[SCENARIOS_KEY], default=str))
+            return
         scenarios = []
         for raw in data.get("scenarios") or []:
             if not isinstance(raw, dict) or not isinstance(raw.get("input"), dict):
@@ -229,6 +475,7 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
                               "description": str(raw.get("description") or "")[:300],
                               "input": raw["input"], "expect": expect[:8]})
         ctx.metadata[SCENARIOS_KEY] = scenarios[:max(1, settings.WORKFLOW_DRY_RUN_SCENARIOS)]
+        _keep_scenarios(_definition(ctx), ctx.metadata[SCENARIOS_KEY])
         ctx.set_layer_summary(self.name, f"{len(ctx.metadata[SCENARIOS_KEY])} scenario(s): "
                               + ", ".join(s["name"] for s in ctx.metadata[SCENARIOS_KEY]))
         ctx.emit("test_scenarios", json.dumps(ctx.metadata[SCENARIOS_KEY], default=str))
@@ -243,7 +490,11 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
         if not scenarios:
             problems.append("no usable scenario: each needs a name and an input object")
         for sc in scenarios:
-            for p in run_input.check(definition, sc["input"])[:4]:
+            if sc.get("format_error"):
+                problems.append(f"scenario '{sc['name']}': {sc['format_error']}")
+                continue
+            # A grounded scenario's input exists once its rows are bound (apostconditions).
+            for p in ([] if sc.get("grounded") else run_input.check(definition, sc["input"])[:4]):
                 problems.append(f"scenario '{sc['name']}': input — {p}")
             for e in sc["expect"]:
                 head = str(e["path"]).split(".")[0]
@@ -258,13 +509,76 @@ class ScenarioDesignLayer(WorkflowDecisionLayer):
         from app.db_connections import scenario_data
 
         problems = self.postconditions(ctx)
+        grounded = [sc for sc in ctx.metadata.get(SCENARIOS_KEY) or []
+                    if sc.get("grounded") and not sc.get("format_error")]
+        if grounded:
+            problems += await asyncio.to_thread(self._grounding_problems, ctx, grounded)
+        rest = [sc for sc in ctx.metadata.get(SCENARIOS_KEY) or [] if not sc.get("grounded")]
         db = ctx.metadata.get(SCENARIO_DB_KEY)
-        if db and db.get("queries"):
+        if db and db.get("queries") and rest:
             try:
-                problems += await asyncio.to_thread(
-                    scenario_data.scenario_problems, ctx.metadata.get(SCENARIOS_KEY) or [], db)
+                problems += await asyncio.to_thread(scenario_data.scenario_problems, rest, db)
             except Exception as e:  # noqa: BLE001 — never block scenarios on the probe
                 logger.warning("Scenario database check skipped: %s", e)
+        return problems
+
+    @staticmethod
+    def _grounded(raw: dict, connection: str, index: int) -> dict:
+        """A designed scenario on real rows, checked for form (``scenarios.normalise``)."""
+        from app.verification import scenarios as stored
+
+        name = str(raw.get("name") or f"Scenario {index + 1}")[:80]
+        expect = [e for e in raw.get("expect") or [] if isinstance(e, dict) and e.get("path")][:12]
+        sc = {"name": name, "description": str(raw.get("description") or "")[:300], "grounded": True,
+              "connection": connection, "source": "model", "input": {}, "expect": expect}
+        try:
+            norm = stored.normalise({"id": f"s{index + 1}", "preconditions": raw.get("preconditions") or [],
+                                     "run_input": raw.get("run_input"), "setup": raw.get("setup") or [],
+                                     "expect": {"effects": raw.get("effects") or [],
+                                                "no_effects": raw.get("no_effects") or []}})
+        except stored.ScenarioError as e:
+            sc["format_error"] = str(e)
+            return sc
+        sc.update(preconditions=norm["preconditions"], run_input=norm["run_input"], setup=norm["setup"],
+                  effects=norm["expect"]["effects"], no_effects=norm["expect"]["no_effects"])
+        if not norm["preconditions"]:
+            sc["format_error"] = "no preconditions: a scenario starts from real rows the conditions find"
+        return sc
+
+    def _grounding_problems(self, ctx: PipelineContext, scenarios: list[dict]) -> list[str]:
+        """Each grounded scenario bound on the live system (read-only): its rows exist,
+        its run input fits the run form and the database's values, its expectations
+        resolve. The bound input becomes the scenario's preview input."""
+        from app.layers.workflow.scenario_blueprint_layer import domain_problems
+        from app.verification import scenarios as stored
+        from app.workflow_inputs import run_input
+
+        definition = _definition(ctx)
+        problems: list[str] = []
+        for sc in scenarios:
+            label = f"scenario '{sc['name']}'"
+            masked: set = set()
+            try:
+                bindings, value = ground(sc, ctx.metadata.get(GROUNDING_KEY), None, masked)
+                resolved_expectations(sc, bindings)
+            except stored.BindError as e:
+                problems.append(f"{label}: {e} — loosen the conditions or pick values the TABLES hold")
+                continue
+            except stored.ScenarioError as e:
+                problems.append(f"{label}: {e}")
+                continue
+            except Exception as e:  # noqa: BLE001 — the database could not be read
+                logger.warning("Scenario '%s' not bound: %s", sc["name"], e)
+                continue
+            sc["input"] = value
+            # Read live, personal data comes back masked: such a value must not become
+            # the run form's example (_align_example). The copy the scenario runs on is
+            # masked the same way, so its runs are unaffected.
+            sc["masked_inputs"] = {name: [list(p) for p in masked_paths(v, masked)]
+                                   for name, v in value.items() if masked_paths(v, masked)}
+            problems += [f"{label}: input — {p}" for p in run_input.check(definition, value)[:4]]
+            for name, v in value.items():
+                problems += [f"{label}: input — {p}" for p in domain_problems(ctx, name, v)]
         return problems
 
     def fallback(self, ctx: PipelineContext) -> None:
@@ -301,13 +615,21 @@ async def _align_example(ctx: PipelineContext, layer_name: str) -> None:
             or (ctx.metadata.get("unresolved_postconditions") or {}).get(layer_name):
         return
     typical = scenarios[0].get("input") or {}
+    masked = scenarios[0].get("masked_inputs") or {}
     changed = []
     for field in definition.input_schema or []:
         name = field.get("name") if isinstance(field, dict) else None
         if not name or name not in typical or field.get("example") == typical[name]:
             continue
-        if example_problem(field, typical[name]) is None:
-            field["example"] = json.loads(json.dumps(typical[name], default=str))
+        value = typical[name]
+        if masked.get(name):
+            # Values read from personal-data columns were masked: those keep the
+            # example's own value, or the field keeps its example when it has none there.
+            ok, value = unmasked_example(value, field.get("example"), [tuple(p) for p in masked[name]])
+            if not ok or field.get("example") == value:
+                continue
+        if example_problem(field, value) is None:
+            field["example"] = json.loads(json.dumps(value, default=str))
             changed.append(name)
     if not changed:
         return
@@ -447,10 +769,38 @@ async def run_scenario(ctx: PipelineContext, workflow_name: str, scenario: dict)
     outcome: dict = {"name": scenario["name"], "execution_id": execution_id, "passed": False,
                      "problems": [], "failed_steps": [], "warnings": []}
     connected = _live_connectors(ctx)
+    from app.verification import run as verification
+    from app.verification.context import enabled as verifying
+
     try:
-        with dry_run.enabled():
-            run = await engine.execute_workflow(workflow_name, dict(scenario["input"]),
-                                                execution_id=execution_id, wait_for_result=True)
+        # VERIFY_ON_COPIES: the run reads and writes fresh copies of its
+        # databases instead of stubbing them (design §11.3).
+        async with verification.build_environment(workflow_name, definition,
+                                                  scenario_name=scenario.get("name") or "") as check:
+            if check is not None:
+                outcome["environment"] = {"copies": bool(check.copy_set), "modes": dict(check.modes)}
+            expect = scenario.get("expect") or []
+            if scenario.get("grounded"):
+                # Its rows, bound on this run's copy (or read from the system).
+                from app.verification import scenarios as stored
+
+                try:
+                    bindings, value = await asyncio.to_thread(
+                        ground, scenario, scenario.get("connection"), check.copy_set if check else None)
+                    expect = resolved_expectations(scenario, bindings)
+                except (stored.BindError, stored.ScenarioError) as e:
+                    # The test data's fault, never the workflow's: not repaired.
+                    text = f"the scenario's rows could not be bound: {e}"
+                    outcome.update(problems=[text], transient_problems=[text], inconclusive=True,
+                                   data_problem=True)
+                    return outcome
+                scenario["input"] = value
+                outcome["bindings"] = {k: (v if not isinstance(v, list) else f"{len(v)} rows")
+                                       for k, v in bindings.items()}
+            with (verifying(check) if check is not None else dry_run.enabled()):
+                # A dry run (both branches are one) runs the working definition, never a pinned version.
+                run = await engine.execute_workflow(workflow_name, dict(scenario["input"]),
+                                                    execution_id=execution_id, wait_for_result=True)
     except Exception as e:  # noqa: BLE001 — a crash is a failed scenario, not a failed plan
         text = f"the run crashed: {e}"
         outcome["problems"].append(text)
@@ -498,9 +848,11 @@ async def run_scenario(ctx: PipelineContext, workflow_name: str, scenario: dict)
     outcome["hard_problems"] = len(outcome["problems"]) - len(outcome.get("transient_problems") or [])
     outcome["inconclusive"] = bool(outcome.get("transient_problems"))
     outcome["expectation_misses"] = []
+    outcome["advisory"] = []
+    scenario["_resolved_expect"] = expect
     completed = {r.step_id for r in run.step_results if r.status == "completed"}
     stopped_early = bool(outcome["failed_steps"]) or status != "COMPLETED"
-    for index, expectation in enumerate(scenario.get("expect") or []):
+    for index, expectation in enumerate(expect):
         # A run that stopped at a failed step never reached the later ones. Their
         # expectations are not separate failures — the failed step is the failure.
         if stopped_early and expectation_step(expectation["path"]) not in completed:
@@ -511,10 +863,16 @@ async def run_scenario(ctx: PipelineContext, workflow_name: str, scenario: dict)
         if miss:
             text = (f"expected outcome not met — {miss}"
                     + (f" ({expectation['why']})" if expectation.get("why") else ""))
+            if not expectation.get("trusted", True):
+                # A model's own guess on a grounded scenario: reported, never failing.
+                outcome["advisory"].append(text)
+                outcome["warnings"].append(f"model-written expectation not met (advisory): {miss}")
+                continue
             outcome["problems"].append(text)
             outcome["expectation_misses"].append({
                 "index": index, "path": expectation["path"], "text": text,
-                "actual": None if actual is _MISSING else actual})
+                "actual": None if actual is _MISSING else actual,
+                **({"trusted": True} if scenario.get("grounded") else {})})
     outcome["passed"] = not outcome["problems"]
     outcome["steps_run"] = len(run.step_results)
     outcome["steps_completed"] = len(completed)
@@ -579,7 +937,8 @@ async def review_expectations(ctx: PipelineContext, parent: str, round_no: int,
     from app.core.decision import decide, parse_json
 
     todo = [(i, o) for i, o in enumerate(outcomes)
-            if not o["passed"] and not o.get("hard_problems") and o.get("expectation_misses")]
+            if not o["passed"] and not o.get("hard_problems")
+            and any(not m.get("trusted") for m in o.get("expectation_misses") or [])]
     if not todo:
         return 0
     sub = f"r{round_no}:expectations"
@@ -590,7 +949,8 @@ async def review_expectations(ctx: PipelineContext, parent: str, round_no: int,
     corrected = 0
     for i, outcome in todo:
         scenario = scenarios[i]
-        misses = outcome["expectation_misses"]
+        # A value read from the scenario's rows is not the model's to correct.
+        misses = [m for m in outcome["expectation_misses"] if not m.get("trusted")]
         try:
             data = parse_json(await decide(
                 ctx.client, model=settings.MISTRAL_ORCHESTRATOR_MODEL,
@@ -625,7 +985,8 @@ async def review_expectations(ctx: PipelineContext, parent: str, round_no: int,
             notes.append({"path": miss["path"], "was": was, "now": miss["actual"],
                           "why": str(verdict.get("why") or "")[:240]})
             corrected += 1
-        outcome["expectation_misses"] = [m for m in misses if m["text"] in outcome["problems"]]
+        outcome["expectation_misses"] = [m for m in outcome["expectation_misses"]
+                                         if m["text"] in outcome["problems"]]
         outcome["passed"] = not outcome["problems"]
     emit_sublayer(ctx, parent, sub, "completed", label=label,
                   summary=(f"{corrected} expectation(s) were wrong and were corrected; the workflow's "
@@ -782,9 +1143,9 @@ def classify(problem: str, step_types: dict[str, str], outcome: dict) -> tuple[s
 def _expected_output(scenario: dict, step: str) -> Optional[dict]:
     """What the scenario fixes in ``step``'s output, as a partial output: ``{record: {field: v}}``."""
     out: dict = {}
-    for e in scenario.get("expect") or []:
+    for e in scenario.get("_resolved_expect") or scenario.get("expect") or []:
         path = str(e.get("path") or "")
-        if expectation_step(path) != step or "equals" not in e:
+        if expectation_step(path) != step or "equals" not in e or not e.get("trusted", True):
             continue
         parts = path.split(".")[1:]
         if not parts:
@@ -1066,7 +1427,7 @@ async def run_verification(ctx: PipelineContext, parent: str) -> dict:
                               detail=scenario.get("description", ""))
                 outcome = await run_scenario(ctx, workflow_name, scenario)
                 for attempt in range(1, retries + 1):
-                    if not outcome.get("inconclusive"):
+                    if not outcome.get("inconclusive") or outcome.get("data_problem"):
                         break
                     # The model service did not answer: that says nothing about
                     # the workflow. Wait a little and run the scenario again.

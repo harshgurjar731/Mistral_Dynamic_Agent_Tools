@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
+import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as DatabasesRouteImport } from './routes/databases'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as HealthRouteImport } from './routes/health'
@@ -22,6 +23,7 @@ import { Route as OntologyRouteImport } from './routes/ontology'
 import { Route as PlaygroundRouteImport } from './routes/playground'
 import { Route as ReviewsRouteImport } from './routes/reviews'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as SystemsRouteImport } from './routes/systems'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
 import { Route as AdminAccountRouteImport } from './routes/admin.account'
@@ -83,6 +85,11 @@ const AccountRoute = AccountRouteImport.update({
   path: '/account',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConnectionsRoute = ConnectionsRouteImport.update({
+  id: '/connections',
+  path: '/connections',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DatabasesRoute = DatabasesRouteImport.update({
   id: '/databases',
   path: '/databases',
@@ -136,6 +143,11 @@ const ReviewsRoute = ReviewsRouteImport.update({
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SystemsRoute = SystemsRouteImport.update({
+  id: '/systems',
+  path: '/systems',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WelcomeRoute = WelcomeRouteImport.update({
@@ -400,6 +412,7 @@ const AdminLogsWorkspaceIdTraceIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/connections': typeof ConnectionsRoute
   '/databases': typeof DatabasesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/health': typeof HealthRoute
@@ -411,6 +424,7 @@ export interface FileRoutesByFullPath {
   '/playground': typeof PlaygroundRoute
   '/reviews': typeof ReviewsRoute
   '/settings': typeof SettingsRoute
+  '/systems': typeof SystemsRoute
   '/welcome': typeof WelcomeRoute
   '/admin/account': typeof AdminAccountRoute
   '/admin/admins': typeof AdminAdminsRoute
@@ -465,6 +479,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/connections': typeof ConnectionsRoute
   '/databases': typeof DatabasesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/health': typeof HealthRoute
@@ -475,6 +490,7 @@ export interface FileRoutesByTo {
   '/playground': typeof PlaygroundRoute
   '/reviews': typeof ReviewsRoute
   '/settings': typeof SettingsRoute
+  '/systems': typeof SystemsRoute
   '/welcome': typeof WelcomeRoute
   '/admin/account': typeof AdminAccountRoute
   '/admin/admins': typeof AdminAdminsRoute
@@ -530,6 +546,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/connections': typeof ConnectionsRoute
   '/databases': typeof DatabasesRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/health': typeof HealthRoute
@@ -541,6 +558,7 @@ export interface FileRoutesById {
   '/playground': typeof PlaygroundRoute
   '/reviews': typeof ReviewsRoute
   '/settings': typeof SettingsRoute
+  '/systems': typeof SystemsRoute
   '/welcome': typeof WelcomeRoute
   '/admin/account': typeof AdminAccountRoute
   '/admin/admins': typeof AdminAdminsRoute
@@ -597,6 +615,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/account'
+    | '/connections'
     | '/databases'
     | '/forgot-password'
     | '/health'
@@ -608,6 +627,7 @@ export interface FileRouteTypes {
     | '/playground'
     | '/reviews'
     | '/settings'
+    | '/systems'
     | '/welcome'
     | '/admin/account'
     | '/admin/admins'
@@ -662,6 +682,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/account'
+    | '/connections'
     | '/databases'
     | '/forgot-password'
     | '/health'
@@ -672,6 +693,7 @@ export interface FileRouteTypes {
     | '/playground'
     | '/reviews'
     | '/settings'
+    | '/systems'
     | '/welcome'
     | '/admin/account'
     | '/admin/admins'
@@ -726,6 +748,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/account'
+    | '/connections'
     | '/databases'
     | '/forgot-password'
     | '/health'
@@ -737,6 +760,7 @@ export interface FileRouteTypes {
     | '/playground'
     | '/reviews'
     | '/settings'
+    | '/systems'
     | '/welcome'
     | '/admin/account'
     | '/admin/admins'
@@ -792,6 +816,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRoute
+  ConnectionsRoute: typeof ConnectionsRoute
   DatabasesRoute: typeof DatabasesRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   HealthRoute: typeof HealthRoute
@@ -803,6 +828,7 @@ export interface RootRouteChildren {
   PlaygroundRoute: typeof PlaygroundRoute
   ReviewsRoute: typeof ReviewsRoute
   SettingsRoute: typeof SettingsRoute
+  SystemsRoute: typeof SystemsRoute
   WelcomeRoute: typeof WelcomeRoute
   AdminAccountRoute: typeof AdminAccountRoute
   AdminAdminsRoute: typeof AdminAdminsRoute
@@ -867,6 +893,13 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/account'
       preLoaderRoute: typeof AccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/connections': {
+      id: '/connections'
+      path: '/connections'
+      fullPath: '/connections'
+      preLoaderRoute: typeof ConnectionsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/databases': {
@@ -944,6 +977,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/systems': {
+      id: '/systems'
+      path: '/systems'
+      fullPath: '/systems'
+      preLoaderRoute: typeof SystemsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/welcome': {
@@ -1316,6 +1356,7 @@ const LibrariesRouteWithChildren = LibrariesRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
+  ConnectionsRoute: ConnectionsRoute,
   DatabasesRoute: DatabasesRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   HealthRoute: HealthRoute,
@@ -1327,6 +1368,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlaygroundRoute: PlaygroundRoute,
   ReviewsRoute: ReviewsRoute,
   SettingsRoute: SettingsRoute,
+  SystemsRoute: SystemsRoute,
   WelcomeRoute: WelcomeRoute,
   AdminAccountRoute: AdminAccountRoute,
   AdminAdminsRoute: AdminAdminsRoute,

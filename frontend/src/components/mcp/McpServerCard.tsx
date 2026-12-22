@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { ArrowUpRight, Globe, Loader2, Plug, Plus, Server, Trash2, Unplug } from "lucide-react";
 import { errorMessage, mcpApi, QK } from "@/api";
 import {

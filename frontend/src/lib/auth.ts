@@ -126,6 +126,8 @@ const PAGE_PERMISSIONS: [prefix: string, perms: string[]][] = [
     "/databases",
     ["vault.view", "vault.manage", "workflows.manage", "tools.manage", "connectors.view"],
   ],
+  ["/connections", ["vault.view", "vault.manage", "workflows.manage", "tools.manage"]],
+  ["/systems", ["workflows.view", "workflows.manage", "vault.view", "vault.manage"]],
   ["/rules", ["rules.view"]],
   ["/reviews", ["reviews.view"]],
   ["/logs", ["logs.view"]],

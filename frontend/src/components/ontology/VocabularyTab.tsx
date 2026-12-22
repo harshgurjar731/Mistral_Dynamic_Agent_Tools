@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { ChevronRight, ChevronsUpDown, Plus, Trash2, Pencil, Search } from "lucide-react";
 import { ontologyApi, QK, errorMessage } from "@/api";
 import type { Concept, ConceptScheme } from "@/types";

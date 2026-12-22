@@ -117,6 +117,27 @@ def get_tool_by_hash(hash: str, db: Session = Depends(get_db)):
     return _record_to_response(record)
 
 
+@router.get("/tools/legacy-activities")
+def legacy_activities(db: Session = Depends(get_db)):
+    """Approved activities still on the legacy contract (phase 7). ``reaches``
+    says why one cannot run without a network — it must be rebuilt as v3;
+    the others run in the runner's no-network compatibility mode."""
+    from app.config import settings
+    from app.services.execution_service import legacy_reach
+    from app.synthesis import registry
+
+    out = []
+    for r in db.query(ToolRecord).filter_by(status="approved", purpose="activity").all():
+        if not r.is_active:
+            continue
+        spec = registry.spec_of(r)
+        if spec.v3:
+            continue
+        out.append({"name": r.name, "version": r.version_no, "reaches": legacy_reach(r.source_code or "", spec)})
+    return {"in_process": settings.LEGACY_ACTIVITIES_IN_PROCESS, "count": len(out),
+            "must_rebuild": sum(1 for a in out if a["reaches"]), "activities": out}
+
+
 @router.get("/tools/pending", response_model=ToolListResponse)
 def list_pending_tools(db: Session = Depends(get_db)):
     """List tools awaiting approval."""

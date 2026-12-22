@@ -35,6 +35,14 @@ ids point at real entities, that slugs are unique, and that `manifest.contents.e
 data. In `o2c_deliver_outbound_v0_1.json` all references resolve and ids are unique. `entity_counts` leaves
 out `Evidence` (247 entities).
 
+## Example sub-process
+
+`RECEIVE_VERIFY_EXAMPLE.md` covers one sub-process slice for this template, *Receive and verify product by
+customer* (SCOR sD1.13). It has three parts: a fill-in template (`receive_verify_by_customer.blank.json`),
+the filled document (`../../process_documents/o2c_receive_verify_by_customer_v0_1.json`, 483 KB, within the
+default size limit) and a workflow prompt with run inputs for the O2C demo database. Rebuild both JSON files
+with `python build_receive_verify_example.py`.
+
 ## Rebuild
 
 ```

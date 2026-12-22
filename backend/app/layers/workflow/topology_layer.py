@@ -179,6 +179,60 @@ def _wire_unreachable_conditions(steps: list, entry: str, deps: dict) -> None:
 
 
 
+def _depth(steps: list, entry: str) -> dict:
+    """Steps from ``entry`` to each reachable step (breadth first)."""
+    by_id = {s["id"]: s for s in steps}
+    depth, frontier = {entry: 0}, [entry]
+    while frontier:
+        nxt = []
+        for current in frontier:
+            step = by_id.get(current)
+            if not step:
+                continue
+            config = step.get("config") or {}
+            following = [*step["next_steps"], *(v for v in (config.get("true_step"), config.get("false_step")) if v)]
+            if step.get("parallel_group"):
+                following += [o["id"] for o in steps if o.get("parallel_group") == step["parallel_group"]]
+            for m in following:
+                if m in by_id and m not in depth:
+                    depth[m] = depth[current] + 1
+                    nxt.append(m)
+        frontier = nxt
+    return depth
+
+
+def _wire_unreachable_steps(steps: list, entry: str, deps: dict) -> None:
+    """Run a step nobody points at right after the latest step it depends on.
+
+    The Receive-and-verify plan left its damage-notice agent in a parallel group of
+    its own with nothing leading to it, so the notice was never drafted. Conditions
+    are wired by :func:`_wire_unreachable_conditions`; this does the rest: the step
+    is put in sequence after its deepest reachable producer (after the whole group
+    when that producer runs in parallel), and keeps its own successors.
+    """
+    by_id = {s["id"]: s for s in steps}
+    for step in steps:
+        depth = _depth(steps, entry)
+        if step["id"] in depth or step["type"] == "condition":
+            continue
+        producers = [p for p in deps.get(step["id"], ()) if p in by_id and p in depth and p != step["id"]]
+        if not producers:
+            logger.warning("Step '%s' is unreachable and names no reachable producer", step["id"])
+            continue
+        producer = by_id[max(producers, key=lambda p: depth[p])]
+        group = producer.get("parallel_group")
+        members = [s for s in steps if group and s.get("parallel_group") == group] or [producer]
+        after = [n for n in producer["next_steps"] if n != step["id"]]
+        if step.get("parallel_group") and not any(
+                o is not step and o.get("parallel_group") == step["parallel_group"] for o in steps):
+            step["parallel_group"] = None       # a group of one runs nothing in parallel
+        for m in members:
+            m["next_steps"] = [step["id"]]
+        own = [n for n in step["next_steps"] if n != producer["id"] and n not in {m["id"] for m in members}]
+        step["next_steps"] = own or after
+        logger.warning("Step '%s' was unreachable — now runs after %s", step["id"], producer["id"])
+
+
 #: ctx.metadata key: the graph planned before the build (``PlanTopologyLayer``),
 #: with no agent or activity bound yet. ``StepTopologyLayer`` binds it.
 PLANNED_TOPOLOGY_KEY = "planned_topology"
@@ -247,6 +301,38 @@ def _bind(ctx: PipelineContext, step_id: str, step_type: str, binding: dict) -> 
     return config
 
 
+def _expression_steps(ctx: PipelineContext, topology: dict) -> list:
+    """Steps made as decision tables or transforms become ``transform`` steps;
+    steps made as api or action steps become ``tool`` steps carrying their operation.
+
+    Their config (program, arguments, types) was decided before data flow, so
+    it is kept (``keep_config``). Returns the step ids changed.
+    """
+    from app.layers.workflow import api_step_layer, expression_step_layer
+
+    made = ctx.metadata.get(expression_step_layer.EXPRESSION_STEPS_KEY) or {}
+    api_made = ctx.metadata.get(api_step_layer.API_STEPS_KEY) or {}
+    changed = []
+    for step in topology.get("steps") or []:
+        if step["type"] not in ("tool", "agent", "transform"):
+            continue
+        if step["id"] in api_made:
+            # An api or action step: a tool step carrying its operation, no tool_name.
+            step["type"] = "tool"
+            step["config"] = api_step_layer.step_config(ctx.workflow_spec, step["id"], api_made[step["id"]])
+            changed.append(step["id"])
+            continue
+        entry = made.get(step["id"])
+        if not entry:
+            continue
+        step["type"] = "transform"
+        step["config"] = expression_step_layer.step_config(ctx.workflow_spec, step["id"], entry)
+        changed.append(step["id"])
+    if changed:
+        topology["keep_config"] = list(dict.fromkeys((topology.get("keep_config") or []) + changed))
+    return changed
+
+
 def _finish_graph(ctx: PipelineContext, steps: list, entry_step: str) -> tuple[str, int]:
     """Edges to unknown steps dropped, fan-outs and groups made runnable, an entry
     chosen and unreachable conditions wired. Returns ``(entry_step, groups)``."""
@@ -286,7 +372,8 @@ def _finish_graph(ctx: PipelineContext, steps: list, entry_step: str) -> tuple[s
         logger.warning("Entry step missing or unknown — defaulting to '%s'", entry_step)
 
     _wire_unreachable_conditions(steps, entry_step, deps)
-    return entry_step, len(groups)
+    _wire_unreachable_steps(steps, entry_step, deps)
+    return entry_step, len({s["parallel_group"] for s in steps if s.get("parallel_group")})
 
 
 def _topology_event(ctx: PipelineContext, topology: dict, reasoning: str) -> None:
@@ -369,9 +456,10 @@ class StepTopologyLayer(WorkflowDecisionLayer):
             **({"keep_config": list(planned["keep_config"])} if planned.get("keep_config") else {}),
         }
         spec.rationale["topology"] = planned.get("reasoning") or ""
+        changed += [f"{i}: made without code" for i in _expression_steps(ctx, spec.topology)]
         _topology_event(ctx, spec.topology, spec.rationale["topology"])
         unbound = [s["id"] for s in steps if s["type"] in ("agent", "tool") and not
-                   (s["config"].get("agent_id") or s["config"].get("tool_name"))]
+                   (s["config"].get("agent_id") or s["config"].get("tool_name") or s["config"].get("operation"))]
         ctx.set_layer_summary(self.name, "Bound the approved plan: "
                               f"{len(steps)} step(s), {groups} parallel group(s)"
                               + (f"; changed {', '.join(changed)}" if changed else "")
@@ -500,6 +588,7 @@ class StepTopologyLayer(WorkflowDecisionLayer):
             step["parallel_group"] = None
         if reviews:
             topology["keep_config"] = reviews
+        _expression_steps(ctx, topology)
         logger.info("Topology: %d steps, entry='%s', %d parallel group(s)",
                     len(steps), entry_step, groups)
         self._store(ctx, topology, str(data.get("reasoning") or ""))

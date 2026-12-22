@@ -13,9 +13,12 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "Created deploy/$ENV_FILE from the template."
 fi
 
-set_if_empty() {  # key value
+set_if_empty() {  # key value — fills an empty KEY= line, or adds the key when an older .env lacks it
   if grep -qE "^$1=\s*$" "$ENV_FILE"; then
     sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"
+    echo "Generated $1"
+  elif ! grep -qE "^$1=" "$ENV_FILE"; then
+    printf '\n%s=%s\n' "$1" "$2" >> "$ENV_FILE"
     echo "Generated $1"
   fi
 }
@@ -24,6 +27,10 @@ set_if_empty NEO4J_PASSWORD "$(openssl rand -hex 16)"
 # A Fernet key is 32 random bytes, url-safe base64 encoded.
 set_if_empty REMOTE_SERVER_SECRET_KEY "$(openssl rand -base64 32 | tr '+/' '-_')"
 set_if_empty VAULT_MASTER_KEYS "$(openssl rand -base64 32 | tr '+/' '-_')"
+# The runner and the gateway's run tokens (code steps), and the copy server's password.
+set_if_empty RUNNER_TOKEN "$(openssl rand -hex 32)"
+set_if_empty GATEWAY_TOKEN_KEY "$(openssl rand -hex 32)"
+set_if_empty COPY_DB_PASSWORD "$(openssl rand -hex 16)"
 
 IP=$(curl -fs --max-time 3 -H Metadata:true \
   "http://169.254.169.254/metadata/instance/network/interface/0/ipv4/ipAddress/0/publicIpAddress?api-version=2021-02-01&format=text" || true)
@@ -42,6 +49,29 @@ fi
 # its user, who can already write them, and we are not allowed to chmod them.
 mkdir -p ../mistral_workflows
 find ../mistral_workflows -user "$(id -u)" -exec chmod a+rwX {} +
+
+# Generated code runs in gVisor (runsc). Without it (vm-setup.sh not re-run since
+# the runner was added), fall back to plain Docker containers and say so.
+if ! grep -qE "^RUNNER_ISOLATION=" "$ENV_FILE"; then
+  if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q runsc; then
+    printf '\nRUNNER_ISOLATION=gvisor\n' >> "$ENV_FILE"
+  else
+    printf '\nRUNNER_ISOLATION=docker\n' >> "$ENV_FILE"
+    echo "WARNING: gVisor (runsc) is not installed: generated code runs in plain Docker containers."
+    echo "         Run 'bash deploy/azure/vm-setup.sh', set RUNNER_ISOLATION=gvisor in deploy/.env, deploy again."
+  fi
+fi
+
+# The runner's files go into the backend image too: deployment packages ship
+# them, and the backend finds them at backend/runner (git-ignored copy).
+rm -rf ../backend/runner
+mkdir -p ../backend/runner
+cp -r ../runner/entrypoint.py ../runner/ports ../runner/service ../backend/runner/
+find ../backend/runner -name __pycache__ -prune -exec rm -rf {} +
+
+# The image every code step runs in (runner/Dockerfile.base).
+docker build -q -t runner-base:latest -f ../runner/Dockerfile.base ../runner >/dev/null
+echo "Built the step image runner-base:latest"
 
 docker compose up -d --build --remove-orphans
 docker image prune -f >/dev/null

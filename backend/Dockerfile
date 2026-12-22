@@ -29,6 +29,11 @@ ARG WITH_AGENTS_SDK=false
 # login lives in the brev-home volume. Set to false to leave the CLI out.
 ARG WITH_BREV_CLI=true
 
+# Client libraries of the gateway's queue (Redis, RabbitMQ, SQS) and LDAP
+# adapters (requirements-adapters.txt). Off: those connections report the
+# missing package; everything else works.
+ARG WITH_ADAPTERS=true
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssh-client \
     && if [ "$WITH_BREV_CLI" = "true" ]; then \
@@ -41,8 +46,9 @@ RUN apt-get update \
 
 WORKDIR /srv/backend
 
-COPY requirements.txt requirements-workflows.txt requirements-agents.txt ./
+COPY requirements.txt requirements-workflows.txt requirements-agents.txt requirements-adapters.txt ./
 RUN pip install -r requirements.txt cryptography \
+    && if [ "$WITH_ADAPTERS" = "true" ]; then pip install -r requirements.txt -r requirements-adapters.txt; fi \
     && if [ "$WITH_MISTRAL_WORKFLOWS" = "true" ]; then \
          pip install -r requirements.txt -r requirements-workflows.txt; \
          if [ "$WITH_AGENTS_SDK" = "true" ]; then \
@@ -50,6 +56,9 @@ RUN pip install -r requirements.txt cryptography \
          fi; \
        fi
 
+# The runner's files (entrypoint, ports SDK, execution core) are copied into
+# backend/runner by deploy/azure/deploy.sh before the build: packages ship them
+# (workflow_packager._runner_files) and runner_client finds them there.
 COPY . .
 
 RUN mkdir -p /srv/data /srv/backend/uploads /srv/mistral_workflows \

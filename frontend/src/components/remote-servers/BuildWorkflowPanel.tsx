@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Hammer, Loader2 } from "lucide-react";
 import { QK, errorMessage } from "@/api";
 import { remoteServersApi, type BuildService, type RemoteServer } from "@/api/remoteServers";

@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { BookOpenCheck, FolderInput, Lightbulb, Loader2, Paperclip, Search, Sparkles, X } from "lucide-react";
 import { errorMessage, knowledgeApi, processesApi, QK } from "@/api";
 import type { ProcessDocument, ProcessKnowledgeRequest } from "@/api/processes";

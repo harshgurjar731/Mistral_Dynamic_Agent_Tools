@@ -7,7 +7,8 @@ databases its tools need:
     backend/                     the backend source, plus:
       app/bundled_tools/         the approved, tested code of every dynamic
         registry.json            tool the workflow uses — activities (TOOL
-        <name>_v<N>.py           steps) and agent tools — run in-process by
+        <name>_v<N>.py           steps) and agent tools — run in the shipped
+                                 runner (backend/runner/) by
                                  app/services/bundled_tools.py
       seed/knowledge.json        the agents' knowledge graph and domain
                                  knowledge (app/services/deploy_knowledge.py)
@@ -15,6 +16,9 @@ databases its tools need:
       seed/databases.json        the user's database connections the workflow
                                  uses (no URL or password) and its database
                                  query activities; each URL is a .env entry
+      seed/gateway.json          API, connector, queue and directory
+                                 connections and the operations the workflow
+                                 calls (no secrets; each is a .env entry)
       requirements-tools.txt     third-party packages that code imports, and
                                  the SQL driver
       bootstrap_deploy.py        connectors, agents, knowledge — on every start
@@ -173,6 +177,9 @@ async def _resolve_dynamic_tools(wanted: dict[str, tuple[int | None, str]]) -> l
             output_schema=record.get("output_schema"),
             secrets=[str(s) for s in (spec.get("secrets") or [])],
             requirements=_requirements(record["source_code"]),
+            contract=str(spec.get("contract") or "v2"),
+            ports=[{"ref": p.get("ref"), "effect": p.get("effect") or "read"}
+                   for p in (spec.get("ports") or []) if isinstance(p, dict) and p.get("ref")],
         ))
     if problems:
         raise PackagingError("Cannot package this workflow: " + "; ".join(problems) + ".")
@@ -316,6 +323,42 @@ def _database_fields(databases: list[DeploymentDatabaseRef]) -> list[DeploymentS
                      "sqlite": "sqlite:////data/file.db"}.get(d.engine, "engine://user:password@host/db")
                   + ". The platform's vault holds the one this was built with.")))
     return fields
+
+
+def _describe_api_operations(workflow_def: WorkflowDefinition, tools: list[DeploymentDynamicTool]
+                             ) -> tuple[list[str], list[DeploymentSetupField]]:
+    """The gateway operations the package carries (api/action steps, v3 ports)
+    and a setup field for each of their connections' vault entries."""
+    from app.gateway import portable as gateway_portable
+
+    refs = gateway_portable.refs_in_definition(workflow_def.model_dump(mode="json"))
+    for t in tools:
+        refs |= {str(p.get("ref")) for p in (t.ports or []) if isinstance(p, dict) and p.get("ref")}
+    try:
+        seed = gateway_portable.export(refs)
+    except LookupError as e:
+        raise PackagingError(str(e)) from e
+    try:
+        from app.vault import store as vault
+
+        names = gateway_portable.secret_names(seed)
+        in_vault = {n for n, st in vault.status(names).items() if st.get("usable")}
+    except Exception:  # noqa: BLE001 — a package builds without the vault
+        in_vault = set()
+    fields = []
+    for c in seed["connections"]:
+        if not c.get("secret_name"):
+            continue
+        fields.append(DeploymentSetupField(
+            key=c["secret_name"], label=f"{c.get('label') or c['name']} — credential", secret=True,
+            required=True, group="tool", in_vault=c["secret_name"] in in_vault,
+            help=f"{c['adapter']} connection {c['name']} ({(c.get('auth') or {}).get('kind') or 'secret'}), "
+                 "read by the workflow's api and action steps through the gateway."
+                 + (" Stored in the vault — leave blank and choose 'Fill from the vault'."
+                    if c["secret_name"] in in_vault else "")))
+    ops = sorted({f"{o['connection']}.{o['name']}" for o in seed["operations"]}
+                 | {r for r in refs if r.split(".", 1)[0] in {c["name"] for c in seed["connections"]}})
+    return ops, fields
 
 
 def _workspace_base_url() -> str:
@@ -509,6 +552,7 @@ async def build_deployment_manifest(workflow_def: WorkflowDefinition, client) ->
             c["connector_name"] = by_ref.get(c["connector_id"], c["connector_id"])
     uses_kg = uses_kg or DOMAIN_SEARCH_TOOL in native_tools
     databases = _describe_databases(database_uses)
+    api_operations, api_fields = _describe_api_operations(workflow_def, dynamic_tools)
     return DeploymentManifest(
         workflow_name=workflow_def.name,
         description=workflow_def.description,
@@ -520,8 +564,9 @@ async def build_deployment_manifest(workflow_def: WorkflowDefinition, client) ->
         graph_library_ids=sorted(graph_libraries),
         uses_sql_tools=bool(native_tools & _SQL_TOOLS),
         databases=databases,
+        api_operations=api_operations,
         setup=(_setup_fields(workflow_def.name, dynamic_tools, connectors, uses_kg)
-               + _database_fields(databases)),
+               + _database_fields(databases) + api_fields),
         generated_at=datetime.now(timezone.utc).isoformat(),
     )
 
@@ -563,6 +608,18 @@ def _module_file(tool: DeploymentDynamicTool) -> str:
     return f"{re.sub(r'[^0-9A-Za-z_]', '_', tool.name)}_v{tool.version_no or 1}.py"
 
 
+def _runner_files() -> list[tuple[Path, str]]:
+    """The runner files a package needs for process isolation (runner_client)."""
+    from app import runner_client
+
+    root = runner_client.home()
+    wanted = ["entrypoint.py", "ports/__init__.py", "service/__init__.py", "service/execution.py"]
+    missing = [w for w in wanted if not (root / w).is_file()]
+    if missing:
+        raise PackagingError(f"The runner is incomplete at {root}: {', '.join(missing)} missing.")
+    return [(root / w, f"backend/runner/{w}") for w in wanted]
+
+
 def _bundled_registry(manifest: DeploymentManifest) -> dict:
     """What app/services/bundled_tools.py reads: every tool, by name and version."""
     tools: dict[str, dict] = {}
@@ -577,6 +634,8 @@ def _bundled_registry(manifest: DeploymentManifest) -> dict:
             "output_schema": t.output_schema,
             "secrets": t.secrets,
             "hash": t.hash,
+            "contract": t.contract,
+            "ports": t.ports,
         }
     return {"workflow": manifest.workflow_name, "generated_at": manifest.generated_at, "tools": tools}
 
@@ -878,6 +937,14 @@ def build_package_zip(workflow_def: WorkflowDefinition, manifest: DeploymentMani
                           # An agent set to the Agents SDK runtime needs the SDK where it runs.
                           | (set(_requirement_lines("requirements-agents.txt"))
                              if _uses_agents_sdk(manifest) else set()))
+    gateway_seed = None
+    if manifest.api_operations:
+        from app.gateway import portable as gateway_portable
+
+        try:
+            gateway_seed = gateway_portable.export(manifest.api_operations)
+        except LookupError as e:
+            raise PackagingError(str(e)) from e
     database_seed = None
     if manifest.databases:
         from app.db_connections import portable
@@ -911,6 +978,8 @@ def build_package_zip(workflow_def: WorkflowDefinition, manifest: DeploymentMani
         zf.writestr("backend/seed/rules.json", json.dumps(rules))
         if database_seed is not None:
             zf.writestr("backend/seed/databases.json", json.dumps(database_seed, indent=1))
+        if gateway_seed is not None:
+            zf.writestr("backend/seed/gateway.json", json.dumps(gateway_seed, indent=1))
 
         # ── Tool and activity code, verbatim ──────────────────────────────
         for tool in manifest.dynamic_tools:
@@ -918,6 +987,12 @@ def build_package_zip(workflow_def: WorkflowDefinition, manifest: DeploymentMani
         if manifest.dynamic_tools:
             zf.writestr("backend/app/bundled_tools/registry.json",
                         json.dumps(_bundled_registry(manifest), indent=2))
+        if manifest.dynamic_tools:
+            # All code runs in the runner, as on the platform (I5): v3 through
+            # ports, v2 with no network or, for API code, public addresses only.
+            # Its entrypoint, ports SDK and execution core ship next to the backend.
+            for full, arc in _runner_files():
+                zf.write(full, arc)
 
         # ── Compiled workflow ─────────────────────────────────────────────
         zf.writestr(f"mistral_workflows/workflow_{workflow_def.name}.py", compiled_code)

@@ -18,6 +18,17 @@ os.environ["MODEL_CATALOG_PATH"] = os.path.join(_SETTINGS_TMP, "model_catalog.js
 import pytest  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_model_catalog_between_tests():
+    """A model list one test writes must not change another: the served-model check
+    (app.core.decision._served) swaps models the list lacks."""
+    yield
+    try:
+        os.remove(os.environ["MODEL_CATALOG_PATH"])
+    except OSError:
+        pass
+
+
 @pytest.fixture(scope="session")
 def _empty_knowledge_db():
     """An empty database for the knowledge store, created once per session."""

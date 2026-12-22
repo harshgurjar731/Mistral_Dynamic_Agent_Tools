@@ -16,6 +16,7 @@ from typing import Optional
 from app.synthesis.sandbox import SandboxOptions
 from app.synthesis.spec import PURE_API_DETAILS, SynthesisSpec, Verdict
 from app.synthesis.testplan import (
+    EXPECT_ENVELOPE,
     EXPECT_SUCCESS,
     TestCase,
     TestPlan,
@@ -110,13 +111,23 @@ class CodeProfile:
     def build_test_plan(self, spec: SynthesisSpec, llm_inputs: list[dict]) -> TestPlan:
         plan = TestPlan()
         for i, example in enumerate(spec.examples, 1):
+            if spec.v3 and not example.trusted():
+                # A model wrote this example (or nobody said who): its input is a
+                # fair test, its output is not evidence (I4). The code must handle
+                # it without crashing; what it computes is judged by the schema.
+                plan.add(TestCase(
+                    f"example_{i}", "example", example.input, EXPECT_ENVELOPE,
+                    check_repeat=self.check_determinism(spec) and not spec.writes,
+                    note=example.note, provenance=example.provenance or "model",
+                ))
+                continue
             plan.add(TestCase(
                 f"example_{i}", "example", example.input, EXPECT_SUCCESS,
                 expected=example.output if self.compare_example_outputs(spec) else None,
-                check_repeat=self.check_determinism(spec),
-                note=example.note,
+                check_repeat=self.check_determinism(spec) and not spec.writes,
+                note=example.note, provenance=example.provenance or ("approved" if not spec.v3 else ""),
             ))
-        for i, fixture in enumerate(spec.http_fixtures, 1):
+        for i, fixture in enumerate([] if spec.v3 else spec.http_fixtures, 1):
             if spec.kind == "http" and isinstance(fixture.get("for_input"), dict):
                 plan.add(TestCase(f"fixture_{i}", "fixture", fixture["for_input"], EXPECT_SUCCESS,
                                   note="the canned API response answers exactly this input"))
@@ -137,11 +148,25 @@ class CodeProfile:
                 plan.add(TestCase(f"regression_{i}", "regression", earlier, EXPECT_SUCCESS,
                                   note="an input an earlier version failed on at run time"))
         for i, inputs in enumerate(llm_inputs, 1):
-            plan.add(TestCase(f"realistic_{i}", "llm", inputs, EXPECT_SUCCESS,
-                              check_repeat=self.check_determinism(spec)))
+            # Under v3 a model's input may name records that are not in the copy:
+            # the code must answer it with an envelope, not necessarily succeed.
+            plan.add(TestCase(f"realistic_{i}", "llm", inputs,
+                              EXPECT_ENVELOPE if spec.v3 else EXPECT_SUCCESS,
+                              check_repeat=self.check_determinism(spec) and not spec.writes,
+                              provenance="model"))
 
         for case in schema_cases(spec.properties, spec.required, boundary=self.boundary_cases(spec)):
             plan.add(case)
+
+        from app.config import settings
+        from app.synthesis.testplan import property_cases
+
+        count = int(getattr(settings, "VERIFY_PROPERTY_CASES", 0) or 0)
+        if count and not spec.writes and not spec.http_fixtures:
+            # Random inputs reach a stubbed network or a system copy with keys that
+            # are not there: allowed, as long as the answer is an envelope.
+            for case in property_cases(spec.properties, spec.required, count):
+                plan.add(case)
 
         base = (spec.examples[0].input if spec.examples
                 else llm_inputs[0] if llm_inputs
@@ -175,6 +200,7 @@ class CodeProfile:
         return frozenset()
 
     def sandbox_options(self, spec: SynthesisSpec) -> SandboxOptions:
+        # (v2 only: v3 code is tested in the runner, verifiers.verify_candidate)
         return SandboxOptions(
             block_network=spec.kind == "pure",
             http_stub=spec.kind == "http",
@@ -200,6 +226,8 @@ class CodeProfile:
                *, auto_approve_enabled: bool) -> ReviewDecision:
         if spec.side_effects in ("write", "delete"):
             return ReviewDecision(False, True, f"declares '{spec.side_effects}' side effects")
+        if spec.v3 and spec.writes:
+            return ReviewDecision(False, True, "writes through ports — a person approves code that changes data")
         if not auto_approve_enabled:
             return ReviewDecision(False, False, "auto-approval is disabled on this service")
         return self.review_purpose(spec, verdict, plan)

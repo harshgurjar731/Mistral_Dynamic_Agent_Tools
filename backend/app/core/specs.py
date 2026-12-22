@@ -551,6 +551,9 @@ class CodeNeed:
     #: They head the specification's examples whatever the author writes, so the
     #: record one step is built to produce is the record the next is built to read.
     examples: list[dict] = field(default_factory=list)
+    #: Contract v3 (``CODE_CONTRACT``): the gateway operations the code may call
+    #: through ``ports`` — ``[{"ref", "effect", "port", "description"}]``. Empty: none.
+    ports: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -602,16 +605,35 @@ class CodeRequirement:
     #: Fixed examples the author believes are wrong, with why:
     #: ``[{"example": <1-based index>, "reason"}]``. Not sent; the example stays.
     example_disputes: list[dict] = field(default_factory=list)
+    #: v2: ``run(**kwargs)``, the code reaches systems itself (credentials).
+    #: v3: ``run(inputs, ports)``, every system call goes through the gateway
+    #: (design §5) — no secrets, no fixtures, no API details.
+    contract: str = "v2"
+    #: v3: the operations granted to the code (see ``CodeNeed.ports``).
+    ports: list[dict] = field(default_factory=list)
+    #: v3: named constants the process fixes (thresholds, codes), given to the code.
+    constants: dict = field(default_factory=dict)
+    #: v3: ``{"url", "token", "mode", "as_of"}`` for the build's tests — a run
+    #: token for a copy (or a dry run). Sent only when submitting; never stored.
+    test_gateway: dict = field(default_factory=dict)
 
-    def as_request(self) -> dict:
+    def as_request(self, *, with_gateway: bool = False) -> dict:
+        v3 = self.contract == "v3"
         request = {
             "name": self.name, "description": self.description, "purpose": self.purpose,
             "kind": self.kind, "input_schema": self.input_schema,
             "output_schema": self.output_schema, "examples": self.examples,
-            "api_details": self.api_details, "secrets": self.secrets,
-            "side_effects": self.side_effects, "http_fixtures": self.http_fixtures,
+            "api_details": self.api_details, "secrets": [] if v3 else self.secrets,
+            "side_effects": self.side_effects, "http_fixtures": [] if v3 else self.http_fixtures,
             "origin": self.origin,
         }
+        if v3:
+            request["contract"] = "v3"
+            request["ports"] = self.ports
+            if self.constants:
+                request["constants"] = self.constants
+            if with_gateway and self.test_gateway:
+                request["test_gateway"] = self.test_gateway
         if self.feedback:
             request["feedback"] = self.feedback
         if self.checks:
@@ -628,7 +650,7 @@ class CodeRequirement:
 
     @classmethod
     def from_dict(cls, data: dict) -> "CodeRequirement":
-        known = {f.name for f in fields(cls)}
+        known = {f.name for f in fields(cls)} - {"test_gateway"}
         return cls(**{k: copy.deepcopy(v) for k, v in (data or {}).items() if k in known})
 
 

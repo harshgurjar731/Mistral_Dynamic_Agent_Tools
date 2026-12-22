@@ -52,8 +52,13 @@ exactly right.
   schema exactly: every required field, the declared types and enums.
 - Numbers are the EXACT result of the rules on that input — compute them step
   by step and write the calculation in "notes". Never round "for convenience".
+- A field that holds a value from the user's database (a status, a type, a code)
+  uses only the values ALLOWED VALUES lists for it — never a synonym.
 - Free text a model writes (letters, summaries, explanations, reasons) is null:
   its exact words cannot be predicted.
+- A run-input field that names a record in the user's database (an order number,
+  a shipment number) uses a value REAL RECORDS lists for it. A run that tests a
+  record that is not there lists that field in "absent" ("<record>.<field path>").
 - "covers": the requirement ids the run tests.
 
 Return ONLY a JSON object:
@@ -61,6 +66,7 @@ Return ONLY a JSON object:
                 "records": {"<record name>": {}},
                 "outcome": "<the final result in a few words>",
                 "covers": ["req:…"],
+                "absent": ["<record>.<field path> of a record the run means not to exist"],
                 "notes": {"<record name>": "<how its numbers were computed>"}}],
  "reasoning": "string"}
 """
@@ -74,12 +80,107 @@ STEPS, IN ORDER (what each reads and writes):
 
 DATA CONTRACT (records, who produces each, and their schemas):
 {records}
-
+{allowed}{real}
 Design {count} example runs.
 """
 
 
 # ── Records ─────────────────────────────────────────────────────────────────
+
+#: The allowed values of the records' database fields, computed once per build.
+_DOMAINS_KEY = "_example_domains"
+
+
+def example_domains(ctx: PipelineContext) -> dict:
+    """``{record: {path: (catalog ref, allowed values)}}`` — the record fields that are
+    database fields with a fixed set of values (IR_COMPILER and a catalog; else {})."""
+    from app.config import settings
+
+    if not getattr(settings, "IR_COMPILER", False):
+        return {}
+    if _DOMAINS_KEY not in ctx.metadata:
+        try:
+            from app.systems import example_values
+
+            ctx.metadata[_DOMAINS_KEY] = example_values.for_context(ctx)
+        except Exception as e:  # noqa: BLE001 — the schema checks still apply
+            logger.info("Example values not checked against the database: %s", e)
+            ctx.metadata[_DOMAINS_KEY] = {}
+    return ctx.metadata[_DOMAINS_KEY]
+
+
+def allowed_block(ctx: PipelineContext, limit: int = 4000) -> str:
+    """The allowed values of the records' database fields, for the prompt."""
+    lines = [f"- {rec}.{path}: {', '.join(repr(v) for v in allowed[:20])} ({ref})"
+             for rec, paths in example_domains(ctx).items() for path, (ref, allowed) in paths.items()]
+    if not lines:
+        return ""
+    text = "\n".join(lines)
+    return "\nALLOWED VALUES (the database accepts only these):\n" + text[:limit] + "\n"
+
+
+_KEYS_KEY = "_example_keys"
+
+
+def example_keys(ctx: PipelineContext) -> tuple[dict, dict]:
+    """``(key map, samples)``: the run-input fields that name a database record and
+    real values for each (IR_COMPILER and a catalog; else empty)."""
+    from app.config import settings
+
+    if not getattr(settings, "IR_COMPILER", False):
+        return {}, {}
+    if _KEYS_KEY not in ctx.metadata:
+        try:
+            from app.build_prereqs.apply import DATABASE_TABLES_KEY
+            from app.layers.workflow.data_contract_layer import RUN_INPUT, contract_of
+            from app.layers.workflow.database_contract_layer import SOURCES_KEY, targets
+            from app.systems import example_values
+
+            records = (contract_of(ctx.workflow_spec) or {}).get("records") or {}
+            inputs = {n for n, r in records.items() if r.get("origin") == RUN_INPUT}
+            keys = example_values.key_map(records, targets(ctx), inputs,
+                                          sources=ctx.metadata.get(SOURCES_KEY),
+                                          tables=ctx.metadata.get(DATABASE_TABLES_KEY))
+            ctx.metadata[_KEYS_KEY] = (keys, example_values.key_samples(keys) if keys else {})
+        except Exception as e:  # noqa: BLE001 — the examples are still checked against their schemas
+            logger.info("Example keys not read from the database: %s", e)
+            ctx.metadata[_KEYS_KEY] = ({}, {})
+    return ctx.metadata[_KEYS_KEY]
+
+
+def real_block(ctx: PipelineContext) -> str:
+    keys, samples = example_keys(ctx)
+    lines = []
+    for rec, paths in keys.items():
+        for path, (_, table, column) in paths.items():
+            values = (samples.get(rec) or {}).get(path) or []
+            if values:
+                lines.append(f"- {rec}.{path} ({table}.{column}): {', '.join(repr(v) for v in values)}")
+    if not lines:
+        return ""
+    return "\nREAL RECORDS (run-input keys that exist in the database):\n" + "\n".join(lines) + "\n"
+
+
+def key_problems(ctx: PipelineContext, name: str, value: Any, absent: Optional[list] = None) -> list[str]:
+    """Run-input key values that name no record (and are not listed in ``absent``)."""
+    keys, samples = example_keys(ctx)
+    if not keys.get(name):
+        return []
+    from app.systems import example_values
+
+    cache = ctx.metadata.setdefault("_example_key_cache", {})
+    return example_values.missing_keys(name, value, keys, set(absent or []), example_values.live_exists(cache),
+                                       samples)
+
+
+def domain_problems(ctx: PipelineContext, name: str, value: Any) -> list[str]:
+    """Values in example record ``name`` its database field does not allow."""
+    domains = example_domains(ctx)
+    if not domains:
+        return []
+    from app.systems import example_values
+
+    return example_values.problems(name, value, domains)
 
 
 def _types(schema: dict) -> set[str]:
@@ -363,6 +464,10 @@ class ScenarioBlueprintLayer(WorkflowDecisionLayer):
                 and contract_of(ctx.workflow_spec) is not None)
 
     async def process(self, ctx: PipelineContext, next):  # noqa: A002 — the pipeline's name
+        # The contract may have changed since.
+        for key in (_DOMAINS_KEY, _KEYS_KEY, "_example_key_cache"):
+            ctx.metadata.pop(key, None)
+
         async def then(c: PipelineContext):
             self._keep_valid(c)
             return await next(c)
@@ -389,8 +494,11 @@ class ScenarioBlueprintLayer(WorkflowDecisionLayer):
         inputs = [n for n, r in contract.items() if r.get("origin") == RUN_INPUT]
         kept, dropped_runs = [], []
         for sc in scenarios:
-            bad = [n for n, v in sc["records"].items() if record_problems(spec, n, v)]
-            if any(n in bad or n not in sc["records"] for n in inputs):
+            bad = [n for n, v in sc["records"].items()
+                   if record_problems(spec, n, v) or domain_problems(ctx, n, v)]
+            if any(n in bad or n not in sc["records"] for n in inputs) or any(
+                    key_problems(ctx, n, sc["records"][n], sc.get("absent")) for n in inputs):
+                # No run input, an invalid one, or one naming a record that is not there.
                 dropped_runs.append(sc["name"])
                 continue
             for name in bad + list(sc.get("unknown_records") or []):
@@ -428,7 +536,8 @@ class ScenarioBlueprintLayer(WorkflowDecisionLayer):
                    for n, r in (contract_of(spec) or {}).get("records", {}).items()}
         return SYSTEM_PROMPT, USER_PROMPT.format(
             goal=goal_text(spec), steps=json.dumps(steps, indent=1),
-            records=records_block(records), count=self._count())
+            records=records_block(records), count=self._count(), allowed=allowed_block(ctx),
+            real=real_block(ctx))
 
     def apply(self, ctx: PipelineContext, data: dict) -> None:
         from app.layers.workflow.data_contract_layer import contract_of
@@ -446,6 +555,7 @@ class ScenarioBlueprintLayer(WorkflowDecisionLayer):
                 "unknown_records": [k for k in raw["records"] if k not in known],
                 "outcome": str(raw.get("outcome") or "")[:200],
                 "covers": ledger.known_refs(ctx.workflow_spec, raw.get("covers")),
+                "absent": [str(a) for a in raw.get("absent") or [] if isinstance(raw.get("absent"), list)],
                 "notes": {k: str(v)[:400] for k, v in (raw.get("notes") or {}).items()
                           if isinstance(raw.get("notes"), dict)},
             })
@@ -473,6 +583,9 @@ class ScenarioBlueprintLayer(WorkflowDecisionLayer):
                 problems.append(f"{label}: the run-input record(s) {', '.join(missing)} are missing")
             for name, value in sc["records"].items():
                 problems += [f"{label}: {p}" for p in record_problems(spec, name, value)]
+                problems += [f"{label}: {p}" for p in domain_problems(ctx, name, value)]
+                if name in inputs:
+                    problems += [f"{label}: {p}" for p in key_problems(ctx, name, value, sc.get("absent"))]
         if len(scenarios) >= 2:
             for item in ledger.in_scope(spec):
                 n = sum(1 for sc in scenarios if item["id"] in sc["covers"])

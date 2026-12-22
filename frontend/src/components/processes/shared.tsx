@@ -3,7 +3,7 @@
  * the orchestration pages' process controls.
  */
 import { useRef, useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import {
   AlertTriangle,
   CheckCircle2,

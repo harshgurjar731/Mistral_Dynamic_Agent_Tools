@@ -94,6 +94,8 @@ _ROUTES: dict[str, ModelRoute] = {
     "database_query": ModelRoute("database_query", PRIMARY, "high", 180_000, None, FALLBACK),
     # Builder: bind an activity step's parameters to what earlier steps return.
     "argument_wiring": ModelRoute("argument_wiring", PRIMARY, "high", 180_000, None, FALLBACK),
+    # Transform and decision steps in the expression language, and API step mappings.
+    "expression_step": ModelRoute("expression_step", PRIMARY, "high", 180_000, None, FALLBACK),
 }
 
 #: Routes of the tool/activity code pipeline, and Refine with AI (which can rebuild code).

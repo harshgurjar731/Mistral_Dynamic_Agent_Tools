@@ -11,8 +11,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY sandbox_requirements.txt .
 RUN pip install --no-cache-dir -r sandbox_requirements.txt
 
-# Install ruff for static analysis
-RUN pip install --no-cache-dir ruff
+# ruff for static analysis; mypy for the generated code's type check (verifier V2b,
+# VERIFY_TYPES=auto uses pyright, else mypy, and skips the check without either).
+RUN pip install --no-cache-dir ruff "mypy>=1.10"
 
 # Non-root user for sandbox subprocess isolation
 RUN useradd -m sandboxuser

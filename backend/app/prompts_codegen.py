@@ -203,3 +203,38 @@ JSON Schema rules: types are string, number, integer, boolean, array, object,
 null — never float/int/str/dict/list. Every array has "items"; every object
 has "properties". Property names are snake_case Python identifiers.
 """
+
+
+# ── Contract v3: the spec author never asks for credentials or fixtures ──────
+
+V3_SPEC_RULES = """
+
+CONTRACT v3 — this code never reaches a system itself:
+- It reads and writes systems only through the ports the capability lists
+  (ports.db.query, ports.db.execute, ports.api.call …), called through the
+  connection gateway, which holds every credential. Do not name endpoints,
+  hosts, credentials, environment variables or recorded responses.
+- "kind" is "ported" when the capability lists ports, otherwise "pure".
+- "api_details" names the ports it uses and what it asks each for.
+- Example inputs are what earlier steps pass. Never invent a record a system
+  would return as part of an example: the tests read real rows from a copy."""
+
+
+def for_contract(system: str, v3: bool) -> str:
+    """The spec author's system prompt for the contract being built."""
+    if not v3:
+        return system
+    out = []
+    for line in system.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(('"http_fixtures"', '"secrets"')):
+            continue
+        out.append(line.replace('"kind": "pure" | "http"', '"kind": "pure" | "ported"'))
+    text = "\n".join(out)
+    for old in ('- Prefer kind "pure". Use "http" only if the capability cannot be computed\n'
+                '  locally, and then give api_details and an http_fixture with "for_input".\n',
+                '- kind "http" only when the work needs an external API; then api_details\n'
+                '  names the real endpoint and response shape, and http_fixtures holds one\n'
+                '  realistic response with "for_input" set to the input it answers.\n'):
+        text = text.replace(old, "")
+    return text + V3_SPEC_RULES

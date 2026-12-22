@@ -94,6 +94,9 @@ class ExecuteRequest(BaseModel):
     vault: bool = False
     secrets: Optional[dict[str, str]] = None
     secret_names: Optional[list[str]] = None
+    #: Contract v3: ``{"url", "token", "mode", "as_of"}`` — where the code's
+    #: ports reach the gateway, with the run token the caller minted for the step.
+    gateway: Optional[dict] = None
 
 
 class ExecuteResponse(BaseModel):

@@ -57,6 +57,10 @@ class TestCase:
     expected: Optional[Any] = None
     check_repeat: bool = False
     note: str = ""
+    #: Where the expectation came from (design §10.3.1): computed | replayed |
+    #: approved | observed | model | synthetic. Contract v3 holds an exact
+    #: ``expected`` only from the first three: a model proposes inputs, never outputs (I4).
+    provenance: str = ""
 
 
 @dataclass
@@ -217,3 +221,78 @@ def validate_input(schema: dict, value: dict) -> Optional[str]:
         return f"{path or '(root)'}: {e.message}"
     except jsonschema.SchemaError as e:
         return f"invalid schema: {e.message}"
+
+
+# ── V7: property cases ─────────────────────────────────────────────────────
+
+
+def random_value(definition: Any, rng: "random.Random", depth: int = 0) -> Any:
+    """A random value that satisfies ``definition`` (types, enums, bounds, lengths)."""
+    import string
+
+    if not isinstance(definition, dict):
+        definition = {"type": "string"}
+    enum = definition.get("enum")
+    if isinstance(enum, list) and enum:
+        return copy.deepcopy(rng.choice(enum))
+    ptype = definition.get("type", "string")
+    if isinstance(ptype, list):
+        options = [t for t in ptype if t != "null"] or ["string"]
+        if "null" in ptype and rng.random() < 0.2:
+            return None
+        ptype = rng.choice(options)
+    if ptype == "object":
+        props = definition.get("properties") if isinstance(definition.get("properties"), dict) else {}
+        required = set(definition.get("required") or [])
+        if depth >= 3:
+            return {}
+        return {k: random_value(v, rng, depth + 1) for k, v in props.items()
+                if k in required or rng.random() < 0.6}
+    if ptype == "array":
+        lo = int(definition.get("minItems") or 0)
+        hi = max(lo, min(int(definition.get("maxItems") or 3), 3))
+        return [random_value(definition.get("items") or {}, rng, depth + 1) for _ in range(rng.randint(lo, hi))]
+    if ptype == "boolean":
+        return rng.random() < 0.5
+    if ptype in ("integer", "number"):
+        lo = definition.get("minimum")
+        hi = definition.get("maximum")
+        lo = lo if isinstance(lo, (int, float)) else -1000
+        hi = hi if isinstance(hi, (int, float)) else 100000
+        if definition.get("exclusiveMinimum") is not None:
+            lo = definition["exclusiveMinimum"] + (1 if ptype == "integer" else 1e-6)
+        if hi < lo:
+            hi = lo
+        pick = rng.choice([lo, hi, 0 if lo <= 0 <= hi else lo, rng.uniform(lo, hi)])
+        return int(round(pick)) if ptype == "integer" else round(float(pick), 4)
+    if ptype == "null":
+        return None
+    fmt = definition.get("format")
+    if fmt == "date":
+        return f"20{rng.randint(20, 30)}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}"
+    if fmt == "date-time":
+        return f"20{rng.randint(20, 30)}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}T{rng.randint(0, 23):02d}:00:00Z"
+    lo = int(definition.get("minLength") or 0)
+    hi = max(lo, min(int(definition.get("maxLength") or 12), 24))
+    length = rng.choice([lo, hi, rng.randint(lo, hi)])
+    return "".join(rng.choice(string.ascii_letters + string.digits + " -_") for _ in range(length))
+
+
+def property_cases(properties: dict, required: list[str], count: int, seed: int = 7) -> list[TestCase]:
+    """``count`` random valid inputs (design §10.5 V7): whatever they hold, the code
+    returns an envelope — never raises — and a success matches the output schema."""
+    import random
+
+    rng = random.Random(seed)
+    schema = {"type": "object", "properties": properties or {}, "required": list(required or [])}
+    cases, seen = [], []
+    for i in range(max(0, count) * 3):
+        if len(cases) >= count:
+            break
+        value = random_value(schema, rng)
+        if value in seen or validate_input(schema, value) is not None:
+            continue
+        seen.append(value)
+        cases.append(TestCase(f"property_{len(cases) + 1}", "property", value, EXPECT_ENVELOPE,
+                              note="a random input the schema allows", provenance="generated"))
+    return cases

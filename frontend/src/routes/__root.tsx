@@ -25,7 +25,7 @@ import { THEME_BOOT_SCRIPT, useTheme } from "@/lib/theme";
 import { useResizablePanel } from "@/components/shared/ResizeHandle";
 import { cn } from "@/lib/utils";
 import { RunQuestions } from "@/components/runs/RunQuestions";
-import { ActivityTray } from "@/components/activity/ActivityTray";
+import { RunNoticeToasts } from "@/components/runs/RunNoticeToasts";
 import { TopProgressBar } from "@/components/activity/TopProgressBar";
 import { installOpTracking } from "@/lib/ops/tracker";
 import type { SessionUser } from "@/api/auth";
@@ -336,10 +336,11 @@ function AppShell({ user, canEditSettings }: { user: SessionUser; canEditSetting
           </main>
         </div>
 
-        {/* Inside the shell, so both can offset by the nav's width. */}
+        {/* Inside the shell, so it can offset by the nav's width. */}
         <TopProgressBar />
-        <ActivityTray />
       </div>
+      {/* Background builds in progress: live cards top right, with the other notifications. */}
+      <RunNoticeToasts />
       <BackgroundRuns />
       {/* Workflow runs ending, and runs waiting for a review — wherever you are. */}
       <ExecutionWatcher />

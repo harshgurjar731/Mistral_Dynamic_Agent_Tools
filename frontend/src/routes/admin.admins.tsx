@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { KeyRound, Loader2, MoreHorizontal, Power, ShieldPlus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { adminApi, authKeys, type AdminAccount, type IssuedLink } from "@/api/auth";
 import { errorMessage } from "@/api/client";
 import {

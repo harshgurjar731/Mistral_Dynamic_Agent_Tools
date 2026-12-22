@@ -199,34 +199,45 @@ export interface SqlRunResult {
 }
 
 export const databasesApi = {
-  overview: () => get<DatabasesOverview>("/api/databases"),
-  test: (form: DatabaseForm) => post<DatabaseTestResult>("/api/databases/test", form),
-  create: (form: DatabaseForm) => post<DatabaseConnection>("/api/databases", form),
-  get: (ref: string) => get<DatabaseConnection>(`/api/databases/${encodeURIComponent(ref)}`),
+  overview: () => get<DatabasesOverview>("/api/gateway/databases"),
+  test: (form: DatabaseForm) => post<DatabaseTestResult>("/api/gateway/databases/test", form),
+  create: (form: DatabaseForm) => post<DatabaseConnection>("/api/gateway/databases", form),
+  get: (ref: string) =>
+    get<DatabaseConnection>(`/api/gateway/databases/${encodeURIComponent(ref)}`),
   update: (ref: string, body: Partial<DatabaseForm>) =>
-    patch<DatabaseConnection>(`/api/databases/${encodeURIComponent(ref)}`, body),
-  remove: (ref: string) => del<DatabaseConnection>(`/api/databases/${encodeURIComponent(ref)}`),
+    patch<DatabaseConnection>(`/api/gateway/databases/${encodeURIComponent(ref)}`, body),
+  remove: (ref: string) =>
+    del<DatabaseConnection>(`/api/gateway/databases/${encodeURIComponent(ref)}`),
   retest: (ref: string) =>
-    post<DatabaseConnection>(`/api/databases/${encodeURIComponent(ref)}/test`),
+    post<DatabaseConnection>(`/api/gateway/databases/${encodeURIComponent(ref)}/test`),
   preview: (ref: string, sql: string, params: Record<string, unknown> = {}) =>
-    post<DatabasePreview>(`/api/databases/${encodeURIComponent(ref)}/preview`, { sql, params }),
+    post<DatabasePreview>(`/api/gateway/databases/${encodeURIComponent(ref)}/preview`, {
+      sql,
+      params,
+    }),
   /** Run typed SQL (any number of statements) on the connection. */
   runSql: (ref: string, sql: string, opts: SqlRunOptions = {}) =>
-    post<SqlRunResult>(`/api/databases/${encodeURIComponent(ref)}/sql`, { sql, ...opts }),
+    post<SqlRunResult>(`/api/gateway/databases/${encodeURIComponent(ref)}/sql`, { sql, ...opts }),
   /** Run uploaded .sql files, in the order given, as one script. */
   runSqlFiles: (ref: string, files: File[], opts: SqlRunOptions = {}) => {
     const form = new FormData();
     for (const f of files) form.append("files", f, f.name);
     for (const [k, v] of Object.entries(opts)) if (v !== undefined) form.append(k, String(v));
-    return postForm<SqlRunResult>(`/api/databases/${encodeURIComponent(ref)}/sql/files`, form);
+    return postForm<SqlRunResult>(
+      `/api/gateway/databases/${encodeURIComponent(ref)}/sql/files`,
+      form,
+    );
   },
   queries: (connection?: string) =>
     get<{ queries: DatabaseQueryActivity[] }>(
-      "/api/databases/queries",
+      "/api/gateway/databases/queries",
       connection ? { connection } : {},
     ),
   updateQuery: (name: string, body: { sql?: string; description?: string; max_rows?: number }) =>
-    patch<DatabaseQueryActivity>(`/api/databases/queries/${encodeURIComponent(name)}`, body),
+    patch<DatabaseQueryActivity>(
+      `/api/gateway/databases/queries/${encodeURIComponent(name)}`,
+      body,
+    ),
   removeQuery: (name: string) =>
-    del<{ deleted: string }>(`/api/databases/queries/${encodeURIComponent(name)}`),
+    del<{ deleted: string }>(`/api/gateway/databases/queries/${encodeURIComponent(name)}`),
 };

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import {
   Activity,
   AlertTriangle,
@@ -136,6 +136,7 @@ export function ExecutionMonitor({
             <TabsContent value="steps" className="h-full">
               <ExecutionStepTimeline
                 steps={steps}
+                executionId={executionId}
                 renderActions={stepActions}
                 emptyHint={
                   phase === "live" || phase === "connecting"

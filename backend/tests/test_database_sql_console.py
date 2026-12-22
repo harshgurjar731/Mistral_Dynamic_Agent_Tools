@@ -175,13 +175,13 @@ def http(dbs):  # noqa: F811
 
 
 def test_typed_sql_over_http(http):
-    r = http.post("/api/databases/CLAIMS_DB/sql", json={"sql": SCHEMA_AND_DATA})
+    r = http.post("/api/gateway/databases/CLAIMS_DB/sql", json={"sql": SCHEMA_AND_DATA})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["ok"] and body["committed"] and body["statements_total"] == 3
-    r = http.post("/api/databases/CLAIMS_DB/sql", json={"sql": "DROP TABLE orders"})
+    r = http.post("/api/gateway/databases/CLAIMS_DB/sql", json={"sql": "DROP TABLE orders"})
     assert r.json()["needs_confirmation"]
-    r = http.post("/api/databases/CLAIMS_DB/sql",
+    r = http.post("/api/gateway/databases/CLAIMS_DB/sql",
                   json={"sql": "DROP TABLE orders", "confirm_destructive": True})
     assert r.json()["ok"] and "orders" not in r.json().get("tables", [])
 
@@ -190,15 +190,15 @@ def test_uploaded_files_run_in_the_order_sent(http):
     files = [("files", ("01_schema.sql", b"CREATE TABLE lines (n INTEGER, txt TEXT);", "application/sql")),
              ("files", ("02_data.sql", b"INSERT INTO lines VALUES (1, 'one;'), (2, 'two');\n"
                                        b"SELECT count(*) AS n FROM lines;", "application/sql"))]
-    r = http.post("/api/databases/CLAIMS_DB/sql/files", files=files, data={"dry_run": "false"})
+    r = http.post("/api/gateway/databases/CLAIMS_DB/sql/files", files=files, data={"dry_run": "false"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["sources"] == ["01_schema.sql", "02_data.sql"]
     assert body["committed"] and body["statements"][-1]["rows"] == [{"n": 2}]
     # data before schema fails, and nothing is kept
-    r = http.post("/api/databases/CLAIMS_DB/sql/files", files=list(reversed(files)))
+    r = http.post("/api/gateway/databases/CLAIMS_DB/sql/files", files=list(reversed(files)))
     assert r.status_code == 200 and not r.json()["ok"]
-    r = http.post("/api/databases/CLAIMS_DB/sql/files",
+    r = http.post("/api/gateway/databases/CLAIMS_DB/sql/files",
                   files=[("files", ("x.bin", b"\x00\x01", "application/octet-stream"))])
     assert r.status_code == 422
 
@@ -207,11 +207,11 @@ def test_uploaded_files_run_in_the_order_sent(http):
 
 
 def test_running_sql_has_its_own_permission():
-    for path in ("/databases/O2C/sql", "/databases/O2C/sql/files"):
+    for path in ("/gateway/databases/O2C/sql", "/gateway/databases/O2C/sql/files"):
         rule = permissions.match("POST", path)
         assert rule and rule.perms == ("databases.execute",) and rule.admin_ok
     roles = {r.key: r.permissions for r in permissions.SYSTEM_ROLES}
     assert "databases.execute" in roles["maintainer"] and "databases.execute" in roles["builder"]
     assert "databases.execute" not in roles["operator"] | roles["reviewer"] | roles["viewer"]
     # the read-only preview keeps its old rule
-    assert permissions.match("POST", "/databases/O2C/preview").perms == ("vault.manage",)
+    assert permissions.match("POST", "/gateway/databases/O2C/preview").perms == ("vault.manage",)

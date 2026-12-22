@@ -48,6 +48,9 @@ async def test_workflow(definition: WorkflowDefinition, client) -> dict:
 async def _test_step(step: WorkflowStep, client) -> dict:
     row = {"step_id": step.id, "type": step.type.value}
     try:
+        if step.type == StepType.TOOL and (step.config or {}).get("operation"):
+            return {**row, "result": "skipped",
+                    "detail": "an api or action step is verified against its recordings, not tested here"}
         if step.type == StepType.TOOL:
             return {**row, **await _test_activity(step)}
         if step.type == StepType.AGENT:

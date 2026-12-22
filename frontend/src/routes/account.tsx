@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Check, KeyRound, Loader2 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { authApi, authKeys } from "@/api/auth";
 import { errorMessage } from "@/api/client";
 import { Card, PasswordCard, ProfileCard, SessionsCard } from "@/components/auth/AccountCards";

@@ -51,12 +51,19 @@ async def check_prerequisites(definition: WorkflowDefinition, client: Any) -> di
 
     items.extend(_validation_items(definition, builder))
 
-    tool_steps = [s for s in definition.steps if s.type == StepType.TOOL]
+    # An api or action step calls a gateway operation, not the Tool Service.
+    tool_steps = [s for s in definition.steps if s.type == StepType.TOOL and not (s.config or {}).get("operation")]
     agent_steps = [s for s in definition.steps if s.type == StepType.AGENT]
     connector_steps = [s for s in definition.steps if s.type == StepType.CONNECTOR]
 
+    # Saved database queries run in the backend (through the gateway): only the
+    # other activity steps need the Tool Service to be answering.
+    from app.db_connections import queries as database_queries
+
+    service_steps = [s for s in tool_steps
+                     if not database_queries.is_query_tool(str((s.config or {}).get("tool_name") or ""))]
     tool_service_up = True
-    if tool_steps:
+    if service_steps:
         from app.services.tool_resolver import tool_resolver
 
         tool_service_up = await tool_resolver.health_check()
@@ -74,7 +81,7 @@ async def check_prerequisites(definition: WorkflowDefinition, client: Any) -> di
             action=None if tool_service_up else _link("/health", "Open system health"),
         ))
 
-    checks = [*(_activity_items(s) for s in tool_steps if tool_service_up),
+    checks = [*(_activity_items(s) for s in tool_steps if tool_service_up or s not in service_steps),
               *(_agent_items(s, client, builder) for s in agent_steps),
               *(_connector_items(s, builder) for s in connector_steps)]
     for result in await asyncio.gather(*checks, return_exceptions=True):
@@ -179,6 +186,11 @@ async def _activity_items(step: WorkflowStep) -> list[dict]:
                                     "bind an existing activity to the step in the builder."],
                       action=rebuild)]
 
+    from app.db_connections import queries as database_queries
+
+    if database_queries.is_query_tool(name):
+        return await _query_items(step, name)
+
     versions = await tool_resolver.get_tool_versions(name)
     pinned = config.get("tool_version")
     approved = [v for v in versions if v.get("status") == "approved"]
@@ -228,6 +240,65 @@ async def _activity_items(step: WorkflowStep) -> list[dict]:
     secrets = [s for s in (requirement or {}).get("secrets") or [] if s]
     if secrets:
         items.extend(await _secret_items(step, name, secrets))
+    return items
+
+
+async def _query_items(step: WorkflowStep, name: str) -> list[dict]:
+    """A ``dbq_`` step always runs as a saved database query on the backend
+    (tool_registry), never as Tool Service code. So check the query and the
+    credential of its connection, not an activity build or the credentials an
+    activity spec names: code built under this name is never run."""
+    import os
+
+    from app.db_connections import queries as database_queries, store
+    from app.vault import store as vault
+
+    databases = _link("/databases", "Open Databases")
+    key = f"activity.{step.id}"
+    query = await asyncio.to_thread(database_queries.get, name)
+    if not query:
+        return [_item(
+            key, "activity", f"Database query for step '{step.id}' is saved", "unmet",
+            step_id=step.id,
+            detail=f"No saved database query '{name}'. A step whose activity name starts with "
+                   f"'dbq_' runs as a saved query; code built under that name is never run.",
+            instructions=["Build the workflow again with its database connected, so planning "
+                          "saves the query, or",
+                          "bind the step to a query that exists (Databases page) in the builder."],
+            action=databases)]
+    connection = query.get("connection_name") or ""
+    items = [_item(key, "activity", f"Database query for step '{step.id}' is saved", "met",
+                   step_id=step.id, detail=f"'{name}' runs on database connection '{connection}'.",
+                   action=databases)]
+
+    conn = await asyncio.to_thread(store.find, connection)
+    secret = (conn or {}).get("secret_name") or store.secret_name_for(store.normalise_name(connection))
+    title = f"Database connection '{connection}' can be reached"
+    if conn is None:
+        items.append(_item(f"database.{step.id}", "activity", title, "unmet", step_id=step.id,
+                           detail=f"The query runs on '{connection}', which is not a saved "
+                                  f"database connection.",
+                           instructions=[f"Add a connection named '{connection}' on the "
+                                         f"Databases page, then check again."],
+                           action=databases))
+        return items
+    info = (await asyncio.to_thread(vault.status, [secret], f"database_query:{name}")).get(secret) or {}
+    if info.get("usable") or os.environ.get(secret):
+        items.append(_item(f"database.{step.id}", "secret", title, "met", step_id=step.id,
+                           detail=f"Its connection string {secret} is set."))
+    else:
+        items.append(_item(
+            f"database.{step.id}", "secret", title, "unmet", step_id=step.id,
+            detail=f"{secret}, the connection string for '{connection}', is not in the vault "
+                   f"or the backend's environment.",
+            instructions=[f"Add an entry named exactly {secret} in Settings → Vault, with the "
+                          f"database's connection string, or set {secret} in the backend's "
+                          f".env and restart it.",
+                          "Then check the prerequisites again."],
+            action={"type": "vault", "name": secret, "id": info.get("id"),
+                    "label": "Open in the vault" if info.get("exists") else "Add to the vault",
+                    "to": "/settings?category=vault"
+                          + (f"&secret={info['id']}" if info.get("id") else f"&create={secret}")}))
     return items
 
 

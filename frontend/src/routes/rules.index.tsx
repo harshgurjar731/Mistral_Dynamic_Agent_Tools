@@ -13,7 +13,7 @@ import {
   Tags,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, QK, rulesApi } from "@/api";
 import { RuleCard } from "@/components/rules/RuleCard";
 import { BulkActionBar, SelectableItem } from "@/components/shared/BulkSelection";

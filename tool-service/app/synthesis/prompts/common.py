@@ -104,8 +104,74 @@ configuration_error envelope.
 """)
 
 
-def imports_section() -> str:
-    return section("IMPORTS", policy.render_imports_section())
+FILE_STRUCTURE_V3 = section("FILE STRUCTURE (contract v3)", """
+  [1] imports — at the top, allowed modules only; `from ports import Ports`
+  [2] module-level constants — small and declared only (no tables of records)
+  [3] helper functions — optional, private (leading underscore)
+  [4] def run(inputs: dict, ports: Ports) -> dict:   ← exactly this signature
+        docstring: one sentence — what it does and what "data" holds
+        Layer 0: read and validate every field of `inputs`
+        Layer 1: read what you need through ports, compute, return an envelope
+        every return path returns an envelope dict
+
+Nothing else at module level: no statements, no prints, no
+`if __name__ == "__main__":` block, no global mutable state.
+""")
+
+PORT_RULES = section("PORT RULES — how this code reaches systems (contract v3)", """
+The code has NO network, NO files and NO credentials. Everything it needs from
+a system it reads through `ports`, with only the operation refs listed under
+"Ports" in the task:
+
+    got = ports.db.call("ERP.fetch_shipment", {"shipment_no": inputs["shipment_no"]})
+    if not got.ok:
+        return got.error_envelope()        # error_type, message from the gateway
+    shipment = got.data                    # the operation's output, as a dict
+
+  * A call never raises for a system failure: check `.ok` every time, and
+    return an error envelope with its `error_type` when you cannot continue.
+  * A write repeated per item passes `item_key=<the item's business key>`:
+        ports.db.call("ERP.record_return", {...}, item_key=f"{order_no}:{line_no}")
+    Calling the same write twice without distinct item_keys is an error.
+  * Time and randomness come from ports: `ports.clock.now()`, `ports.clock.today()`,
+    `ports.random`. Never datetime.now(), date.today(), time.time() or random.
+  * NEVER embed data. No tables of records, no lookup dicts of business data, no
+    example values (ids, dates, amounts from the examples) in the module. The
+    tests run against a copy of the real system with different records; code
+    that answers from data written into it fails. The only literal tables
+    allowed are the ones the task lists under "Declared constants".
+  * Do not touch private attributes of `ports` (anything starting with "_").
+""")
+
+
+def imports_section(contract: str = "v2") -> str:
+    return section("IMPORTS", policy.render_imports_section(contract))
+
+
+def ports_block(spec: SynthesisSpec) -> str:
+    """The granted operations as typed stubs (design §5.4.3)."""
+    if not spec.ports:
+        return ("## Ports\nNone: this step computes from its inputs alone. Do not call any port; "
+                "`ports` is still the second parameter of `run`.")
+    lines = ["## Ports — the only operations this code may call",
+             "Each is called as `ports.<port>.call(ref, args)` and returns a Result whose `.data` "
+             "follows the output schema shown."]
+    for port in spec.ports:
+        lines.append("")
+        lines.append(f"### ports.{port.get('port') or 'db'}.call({port['ref']!r}, args)"
+                     f"   effect: {port.get('effect') or 'read'}")
+        if port.get("description"):
+            lines.append(str(port["description"])[:600])
+        if port.get("input_schema"):
+            lines.append("args schema:\n" + json.dumps(port["input_schema"], indent=2)[:2500])
+        if port.get("output_schema"):
+            lines.append("data schema:\n" + json.dumps(port["output_schema"], indent=2)[:2500])
+    if spec.constants:
+        lines.append("")
+        lines.append("## Declared constants (the only literal tables allowed)")
+        for c in spec.constants:
+            lines.append(f"- {c.get('name')}: {c.get('reason') or ''}".rstrip())
+    return "\n".join(lines)
 
 
 def directives_of(spec: SynthesisSpec) -> list[str]:
@@ -165,7 +231,8 @@ def spec_block(spec: SynthesisSpec) -> str:
     parts = [
         f"## Name\n{spec.name}",
         f"## Purpose\n{spec.description}",
-        "## Input schema (JSON Schema; parameters arrive as keyword arguments)\n"
+        ("## Input schema (JSON Schema; the fields arrive in the `inputs` dict)\n" if spec.v3 else
+         "## Input schema (JSON Schema; parameters arrive as keyword arguments)\n")
         + json.dumps(spec.input_schema, indent=2),
     ]
     if spec.output_schema:
@@ -177,7 +244,7 @@ def spec_block(spec: SynthesisSpec) -> str:
         rendered = []
         for i, ex in enumerate(spec.examples, 1):
             item = {"input": ex.input}
-            if ex.output is not None:
+            if ex.output is not None and (not spec.v3 or ex.trusted()):
                 item["expected_data"] = ex.output
             if ex.note:
                 item["how"] = ex.note
@@ -195,12 +262,16 @@ def spec_block(spec: SynthesisSpec) -> str:
     requirements = requirements_block(spec)
     if requirements:
         parts.append(requirements)
-    parts.append(f"## Data source\n{spec.api_details}")
-    if spec.http_fixtures:
+    if spec.v3:
+        parts.append(ports_block(spec))
+    else:
+        parts.append(f"## Data source\n{spec.api_details}")
+    # Contract v3 never sees credentials or recorded responses: its systems are ports (phase 7).
+    if spec.http_fixtures and not spec.v3:
         sample = {k: v for k, v in spec.http_fixtures[0].items() if k != "for_input"}
         parts.append("## Sample API response (status and body)\n"
                      + json.dumps(sample, indent=2, default=str))
-    if spec.secrets:
+    if spec.secrets and not spec.v3:
         parts.append("## Credentials\nAvailable as kwargs['_secrets'][NAME] for: "
                      + ", ".join(spec.secrets))
     if spec.side_effects not in ("none", ""):
@@ -304,7 +375,7 @@ OUTPUT_ONLY = "Return ONLY the complete Python module — no fences, no explanat
 #: be overridden in Mistral's prompts registry as ``common.<name lower-case>``
 #: (``app/prompt_registry.py``); this text is the fallback and the default.
 SHARED_SECTIONS = ("PRIME_DIRECTIVE", "FILE_STRUCTURE", "ENVELOPE", "VALIDATION", "ROBUSTNESS",
-                   "HTTP_RULES")
+                   "HTTP_RULES", "FILE_STRUCTURE_V3", "PORT_RULES")
 
 
 def shared(name: str) -> str:

@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { errorMessage, processesApi } from "@/api";
 import type { TemplatePreview } from "@/api/processes";

@@ -111,7 +111,7 @@ def test_the_build_lanes_are_declared_independent():
     group = next(l for l in workflow_pipeline._layers if getattr(l, "lanes", None))
     assert group.name == "build_lanes"
     assert [[l.name for l in lane.layers] for lane in group.lanes] == [
-        ["activity_gap", "activity_chain_check"],
+        ["api_steps", "expression_steps", "activity_gap", "activity_chain_check"],
         ["agent_design", "agent_rule_selection", "agent_provisioning"]]
     assert clashes(group.lanes) == []
 

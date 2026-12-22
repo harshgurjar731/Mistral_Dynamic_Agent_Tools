@@ -142,6 +142,8 @@ def _normalise_tool(raw: dict) -> dict:
         "description": raw.get("description") or "",
         "parameters": schema.get("properties", {}) or {},
         "required": schema.get("required", []) or [],
+        # MCP hints (readOnlyHint, destructiveHint, idempotentHint): the gateway's effect class.
+        "annotations": raw.get("annotations") if isinstance(raw.get("annotations"), dict) else {},
     }
 
 

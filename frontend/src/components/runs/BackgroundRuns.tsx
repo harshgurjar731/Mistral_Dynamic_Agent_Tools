@@ -9,7 +9,7 @@
  */
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { QK, runsApi } from "@/api";
 import { connectRun, mergeServerRuns, onRunFinished } from "@/lib/runs/connections";
 import { useRunsStore } from "@/stores/runs";

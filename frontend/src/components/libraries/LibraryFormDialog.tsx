@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Library as LibraryIcon, Loader2 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, librariesApi, QK } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

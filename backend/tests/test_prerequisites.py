@@ -173,3 +173,57 @@ def test_run_is_refused_while_prerequisites_are_unmet(services, monkeypatch):
     assert err.value.status_code == 409
     assert err.value.detail["prerequisites"]["blocking_count"] == 1
     assert "cannot run yet" in err.value.detail["message"]
+
+
+# ── Database query steps (dbq_*) ────────────────────────────────────────────
+
+DBQ_REQ = {"name": "dbq_fetch_ctx", "description": "ERP context", "kind": "pure",
+           "secrets": ["ERP_DB_CONNECTION_STRING"]}
+
+
+@pytest.fixture
+def saved_query(monkeypatch):
+    """A saved query on connection 'o2c', with its vault entry scripted."""
+    from app.db_connections import queries, store
+    from app.vault import store as vault
+
+    state = {"queries": {"dbq_fetch_ctx": {"name": "dbq_fetch_ctx", "connection_name": "o2c"}},
+             "connections": {"o2c": {"name": "o2c", "secret_name": "O2C_URL"}},
+             "vault": {}}
+    monkeypatch.setattr(queries, "get", lambda name: state["queries"].get(name))
+    monkeypatch.setattr(store, "find", lambda ref: state["connections"].get(ref))
+    monkeypatch.setattr(vault, "status", lambda names, consumer=None: {
+        n: state["vault"].get(n, {"exists": False, "usable": False, "reason": "missing"})
+        for n in names})
+    monkeypatch.delenv("O2C_URL", raising=False)
+    return state
+
+
+def _dbq_step():
+    return {"id": "ctx", "type": "tool",
+            "config": {"tool_name": "dbq_fetch_ctx", "code_requirement": DBQ_REQ}}
+
+
+def test_query_step_is_checked_as_a_saved_query_not_as_code(services, saved_query):
+    """A dbq_ step runs as a saved query, so an activity spec's credentials and an
+    unbuilt Tool Service activity of the same name do not block it."""
+    saved_query["vault"]["O2C_URL"] = {"exists": True, "usable": True}
+    report = _check(_definition(_dbq_step()))
+    ids = _by_id(report)
+    assert report["ready"], [i for i in report["items"] if i["blocking"]]
+    assert ids["activity.ctx"]["status"] == "met" and "o2c" in ids["activity.ctx"]["detail"]
+    assert ids["database.ctx"]["status"] == "met"
+    assert not any(k.startswith("secret.ctx.") for k in ids)
+
+
+def test_query_step_blocks_on_its_connection_credential(services, saved_query):
+    item = _by_id(_check(_definition(_dbq_step())))["database.ctx"]
+    assert item["blocking"] and "O2C_URL" in item["detail"]
+    assert item["action"]["type"] == "vault" and item["action"]["name"] == "O2C_URL"
+
+
+def test_query_step_without_a_saved_query_blocks(services, saved_query):
+    saved_query["queries"].clear()
+    item = _by_id(_check(_definition(_dbq_step())))["activity.ctx"]
+    assert item["blocking"] and "never run" in item["detail"]
+    assert item["action"]["to"] == "/databases"

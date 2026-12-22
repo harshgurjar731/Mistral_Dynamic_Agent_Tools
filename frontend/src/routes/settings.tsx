@@ -38,7 +38,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { agentsApi, errorMessage, QK, settingsApi } from "@/api";
 import type {
   CatalogIssue,

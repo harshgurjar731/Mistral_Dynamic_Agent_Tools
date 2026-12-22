@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { ArrowLeft, Edit2, FileText, Library as LibraryIcon, Trash2 } from "lucide-react";
 import { errorMessage, librariesApi, QK } from "@/api";
 import { DocumentsPanel } from "@/components/libraries/LibraryPanels";

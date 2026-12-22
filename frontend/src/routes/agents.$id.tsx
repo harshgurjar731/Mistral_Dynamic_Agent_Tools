@@ -14,7 +14,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { z } from "zod";
 import { agentsApi, connectorsApi, librariesApi, ontologyApi, QK, rulesApi, toolsApi } from "@/api";
 import { errorMessage } from "@/api/client";

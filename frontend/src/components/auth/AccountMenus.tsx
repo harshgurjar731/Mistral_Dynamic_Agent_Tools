@@ -9,7 +9,7 @@ import {
   LogOut,
   UserRound,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { authApi } from "@/api/auth";
 import { errorMessage } from "@/api/client";
 import {

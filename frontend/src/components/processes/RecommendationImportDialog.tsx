@@ -7,7 +7,7 @@
 import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, FileJson, Loader2, Upload } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, QK, recommendationsApi } from "@/api";
 import type { ImportedRecommendation, ImportReport } from "@/api/knowledge";
 import { Button } from "@/components/ui/button";

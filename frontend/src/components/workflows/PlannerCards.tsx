@@ -15,7 +15,7 @@ import {
 import { useMutation } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import {
   AlertCircle,
   AlertTriangle,

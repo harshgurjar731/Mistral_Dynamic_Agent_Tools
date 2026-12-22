@@ -24,6 +24,9 @@ def prepare_database(*, seed_rules: bool = True) -> None:
     import app.safety.models
     import app.vault.models
     import app.db_connections.models  # noqa: F401
+    import app.gateway.models  # noqa: F401 — connection gateway (phase 1)
+    import app.systems.models  # noqa: F401 — system catalog, links, copies (phase 3)
+    import app.verification.models  # noqa: F401 — verification runs and scenarios (phase 6)
     import app.rag.models
     import app.remote_server_model
     import app.rules.models
@@ -80,6 +83,27 @@ def prepare_database(*, seed_rules: bool = True) -> None:
     from app.vault import store as vault_store
 
     vault_store.purge_audit()
+
+    # Connection gateway: mirror the Databases page's connections and saved
+    # queries, and drop audit rows and ledger entries past their retention.
+    try:
+        from app.gateway import audit as gateway_audit
+        from app.gateway import connections as gateway_connections
+        from app.gateway import idempotency as gateway_idempotency
+
+        gateway_connections.migrate_legacy()
+        gateway_audit.purge()
+        gateway_idempotency.purge_expired()
+    except Exception as e:  # noqa: BLE001 — lookups migrate lazily
+        logger.warning("Gateway start-up tasks skipped: %s", e)
+
+    # Test copies left behind by runs that did not finish (design §7.2).
+    try:
+        from app.systems import copies as system_copies
+
+        system_copies.purge_expired()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Copy clean-up skipped: %s", e)
 
     if seed_rules:
         # The recommended starter rules. Insert-if-missing, so edits made on

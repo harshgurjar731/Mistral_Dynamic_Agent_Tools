@@ -82,7 +82,8 @@ class ActivityGapLayer(WorkflowStepLayer):
     #: activity's step ("capabilities.activity"), settled by AgentHandoverLayer.
     reads = ("capabilities.plan", "capabilities.activity", "data_contract", "ledger",
              "meta.scenario_blueprint", "knowledge", "inventory.activities", "meta.prerequisites",
-             "meta.database_query_bindings")
+             "meta.database_query_bindings", "meta.database_steps", "meta.workflow_ir",
+             "meta.expression_steps", "meta.api_steps")
     writes = ("capabilities.activity", "inventory.activities", "meta.activity_bindings",
               "meta.activity_versions", "meta.activity_requirements", "meta.activity_tool_ids",
               "meta.activity_built", "meta.activity_build_stats", "meta.handed_to_agent",
@@ -104,6 +105,9 @@ class ActivityGapLayer(WorkflowStepLayer):
         spec = ctx.workflow_spec
         # Steps already bound to a database query (DatabaseQueryLayer) are not code.
         on_database = set(ctx.metadata.get("database_query_bindings") or {})
+        # Steps made as decision tables or transforms (ExpressionStepLayer) are not code either.
+        on_database |= set(ctx.metadata.get("expression_steps") or {})
+        on_database |= set(ctx.metadata.get("api_steps") or {})
         activity_caps = [c for c in spec.capabilities if c.kind == "activity" and c.id not in on_database]
 
         if not activity_caps:
@@ -156,6 +160,9 @@ class ActivityGapLayer(WorkflowStepLayer):
                 requirements=ledger.items_for(spec, cap.id) if ledger.active(ctx) else [],
                 # Its part of the approved example runs: fixed worked examples.
                 examples=scenario_slices(spec, cap.id, ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or []),
+                # Contract v3: a step on a linked database whose SQL could not be
+                # written reaches it through ports — never with a credential.
+                ports=_ports(ctx, cap.id),
             ))
 
         from app.core.stages import emit_sublayer
@@ -498,3 +505,24 @@ def _record_new(ctx, resolutions: list, recorded: set[int]) -> None:
             continue
         plan_control.record_created(ctx, "activity", r.tool_id, r.name, version=r.version)
         recorded.add(i)
+
+
+def _ports(ctx: PipelineContext, cap_id: str) -> list[dict]:
+    """The gateway operations a v3 activity for ``cap_id`` may call (design §5.4)."""
+    from app.layers.codegen import v3
+
+    if not v3.enabled():
+        return []
+    from app.build_prereqs.apply import DATABASE_STEPS_KEY
+
+    connection = (ctx.metadata.get(DATABASE_STEPS_KEY) or {}).get(cap_id)
+    if not connection:
+        return []
+    ir = ctx.metadata.get("workflow_ir") or {}
+    node = next((n for n in ir.get("nodes") or [] if n.get("id") == cap_id), None)
+    writes = bool((node or {}).get("config", {}).get("writes")) if node else True
+    try:
+        return v3.ports_for(connection, writes=writes)
+    except Exception as e:  # noqa: BLE001 — built without ports; it reports what it cannot reach
+        logger.info("Ports for %s unavailable: %s", cap_id, e)
+        return []

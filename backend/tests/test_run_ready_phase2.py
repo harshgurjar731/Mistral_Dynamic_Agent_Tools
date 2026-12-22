@@ -427,6 +427,34 @@ def test_nobody_to_ask_approves(monkeypatch):
     assert reached and "automatically" in ctx.layer_summary("plan_review")
 
 
+def test_nobody_to_ask_stops_a_plan_with_blockers(monkeypatch):
+    from app.config import settings
+    from app.layers.workflow.topology_layer import PlanTopologyLayer
+    from app.plan_review import blueprint as bp
+    from app.plan_review.layer import BLOCKED_KEY, CANCELLED_KEY, PlanReviewLayer
+
+    real = bp.build
+    monkeypatch.setattr(bp, "build", lambda c, **k: {**real(c, **k), "blockers": [
+        "record writes customer_receipts, but O2C is read-only (E1)"]})
+    ctx = _ctx(built=False)
+    PlanTopologyLayer().apply(ctx, copy.deepcopy(ANSWER))
+    reached = []
+
+    async def nxt(c):
+        reached.append(c.error)
+        return c
+
+    asyncio.run(PlanReviewLayer().process(ctx, nxt))
+    assert ctx.metadata[CANCELLED_KEY] and ctx.metadata[BLOCKED_KEY]
+    assert ctx.error and "read-only" in ctx.error and reached == [ctx.error]
+    # Off: built anyway, as before.
+    monkeypatch.setattr(settings, "PLAN_REVIEW_BLOCK_UNATTENDED", False, raising=False)
+    ctx = _ctx(built=False)
+    PlanTopologyLayer().apply(ctx, copy.deepcopy(ANSWER))
+    asyncio.run(PlanReviewLayer().process(ctx, nxt))
+    assert not ctx.error and "automatically" in ctx.layer_summary("plan_review")
+
+
 def test_no_answer_takes_the_timeout_choice_not_the_recommended_one():
     from app.runs.manager import LiveRun
 

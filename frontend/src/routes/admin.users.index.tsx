@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Loader2, Search, UserPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { z } from "zod";
 import { adminApi, authKeys, type IssuedLink, type MembershipInput } from "@/api/auth";
 import { errorMessage } from "@/api/client";

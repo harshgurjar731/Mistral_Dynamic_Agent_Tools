@@ -7,7 +7,7 @@
  */
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Hammer, Loader2, Sparkles } from "lucide-react";
 import { errorMessage, toolsApi } from "@/api";
 import type { ExecutionStep, WorkflowDefinition, WorkflowStep } from "@/types";

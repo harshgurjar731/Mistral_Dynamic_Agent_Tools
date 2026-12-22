@@ -35,6 +35,8 @@ class SandboxOptions:
     fixtures: list = field(default_factory=list)
     secrets: Optional[dict] = None
     timeout_seconds: Optional[int] = None
+    #: PYTHONHASHSEED of the run (V8 runs again with another to expose set/dict-order dependence).
+    hash_seed: str = "0"
 
 
 @dataclass
@@ -56,9 +58,9 @@ class SandboxRun:
         return {r["id"]: r for r in self.results}
 
 
-def _sandbox_env() -> dict:
+def _sandbox_env(hash_seed: str = "0") -> dict:
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/usr/local/bin"),
-           "PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1",
+           "PYTHONHASHSEED": str(hash_seed or "0"), "PYTHONDONTWRITEBYTECODE": "1",
            "PYTHONIOENCODING": "utf-8"}
     # Windows' interpreter cannot initialise without these.
     for key in ("SYSTEMROOT", "SystemRoot", "TEMP", "TMP", "WINDIR"):
@@ -113,7 +115,7 @@ def run_in_sandbox(code: str, cases: list[dict], options: SandboxOptions) -> San
                 input=payload.encode("utf-8"),
                 capture_output=True,
                 timeout=timeout,
-                env=_sandbox_env(),
+                env=_sandbox_env(options.hash_seed),
                 cwd=workdir,
                 **demote,
             )

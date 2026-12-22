@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { ChevronDown, Cloud, CloudOff, Cpu, HardDrive, Loader2 } from "lucide-react";
 import { agentsApi, QK } from "@/api";
 import { errorMessage } from "@/api/client";

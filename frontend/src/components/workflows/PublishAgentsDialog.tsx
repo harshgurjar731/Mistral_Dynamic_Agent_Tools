@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Bot, Cloud, HardDrive, Loader2 } from "lucide-react";
 import { QK, errorMessage, workflowsApi } from "@/api";
 import {

@@ -1450,6 +1450,17 @@ export interface PlanScenario {
   notes?: Record<string, string>;
 }
 
+export interface PlanCheck {
+  /** C1–C12 (contract), E1–E7 (effects). */
+  code: string;
+  severity: "blocker" | "error" | "warning" | "info";
+  node?: string | null;
+  port?: string | null;
+  message: string;
+  fix?: string;
+  owner?: string | null;
+}
+
 export interface PlanBlueprint {
   workflow_name?: string | null;
   description: string;
@@ -1487,6 +1498,11 @@ export interface PlanBlueprint {
   reasoning: string;
   round: number;
   scenarios?: PlanScenario[];
+  /** The compiled plan's checks (backend app/workflow_ir/check.py), info left out. */
+  checks?: PlanCheck[];
+  /** Messages of the checks that stop the build (blocker or error). */
+  blockers?: string[];
+  typed_fields?: string[];
   diff: {
     added?: string[];
     removed?: string[];

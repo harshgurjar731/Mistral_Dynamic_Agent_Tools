@@ -16,7 +16,9 @@ requirement each step carries out, what will be created) and asks:
 
 No answer before the deadline takes ``PLAN_REVIEW_ON_TIMEOUT`` (cancel by
 default). A run nobody can be asked in (the plain streaming endpoint, API
-callers) is approved, as before this layer existed.
+callers) is approved, as before this layer existed — unless the compiled plan
+has blockers (``PLAN_REVIEW_BLOCK_UNATTENDED``, on by default): then it stops,
+listing them, instead of building a workflow its checks say will fail.
 """
 
 from __future__ import annotations
@@ -40,6 +42,28 @@ ROUNDS_KEY = "_plan_review_rounds"
 BLUEPRINT_KEY = "plan_blueprint"
 #: Set when the user cancelled at review; the runner reports the run as cancelled.
 CANCELLED_KEY = "plan_review_cancelled"
+#: The blockers an unattended build stopped on (PLAN_REVIEW_BLOCK_UNATTENDED).
+BLOCKED_KEY = "plan_review_blocked"
+#: What the user accepted by approving a plan the checks flagged (design §8.6):
+#: ``automatic_actions`` (E3), ``partial_completion`` (E5), ``unreviewed_writes`` (E2).
+APPROVALS_KEY = "plan_review_approvals"
+
+
+def record_approvals(ctx: PipelineContext) -> dict:
+    """The flagged effects the user saw in the plan and approved anyway."""
+    from app.layers.workflow.ir_compile_layer import DIAGNOSTICS_KEY
+
+    diags = [d for d in ctx.metadata.get(DIAGNOSTICS_KEY) or [] if isinstance(d, dict)]
+    approvals = dict(ctx.metadata.get(APPROVALS_KEY) or {})
+    for code, key in (("E3", "automatic_actions"), ("E2", "unreviewed_writes")):
+        nodes = sorted({d["node"] for d in diags if d.get("code") == code and d.get("node")})
+        if nodes:
+            approvals[key] = sorted(set(approvals.get(key) or []) | set(nodes))
+    if any(d.get("code") == "E5" for d in diags):
+        approvals["partial_completion"] = True
+    if approvals:
+        ctx.metadata[APPROVALS_KEY] = approvals
+    return approvals
 
 #: Where a change may send planning back to, earliest first.
 RESTART_AT = ("goal_decomposition", "execution_mode", "data_contract", "plan_topology",
@@ -117,6 +141,10 @@ class PlanReviewLayer(WorkflowStepLayer):
         ctx.emit("plan_blueprint", json.dumps(plan, default=str))
 
         if not plan_control.can_ask(ctx):
+            blockers = list(plan.get("blockers") or [])
+            if blockers and bool(_setting("PLAN_REVIEW_BLOCK_UNATTENDED", True)):
+                # Nobody can approve a plan the checks say will fail: stop before building it.
+                return await self._blocked(ctx, plan, blockers, next)
             state["history"].append({"round": rounds + 1, "choice": "approve", "by": "auto"})
             ctx.emit("plan_approved", json.dumps({"round": rounds + 1, "by": "auto"}))
             ctx.set_layer_summary(self.name, "Approved automatically: nobody could be asked.")
@@ -129,7 +157,8 @@ class PlanReviewLayer(WorkflowStepLayer):
                 "title": ("Review the plan before it is built" if rounds == 0 else
                           f"Review the changed plan (round {rounds + 1})"),
                 "blueprint": plan, "round": rounds + 1, "max_rounds": max_rounds,
-                **({"problems": [problem]} if problem else {}),
+                **({"problems": ([problem] if problem else []) + list(plan.get("blockers") or [])}
+                   if problem or plan.get("blockers") else {}),
             }
             choice, message = await plan_control.ask_user_with_message(
                 ctx, "plan_review", question, options=options, default="approve",
@@ -150,6 +179,7 @@ class PlanReviewLayer(WorkflowStepLayer):
                 return ctx          # the pipeline goes back; this layer asks again
             ctx.emit("status", "The plan could not be changed again — building it as shown.")
         state["previous"] = plan
+        record_approvals(ctx)
         ctx.emit("plan_approved", json.dumps({"round": rounds + 1, "by": "user"}))
         ctx.set_layer_summary(self.name, "Approved" + (f" after {rounds} change(s)." if rounds else "."))
         return await next(ctx)
@@ -162,6 +192,22 @@ class PlanReviewLayer(WorkflowStepLayer):
         ctx.set_layer_summary(self.name, message)
         # Not set_error: that announces a failure. The error still stops every
         # later layer (``workflow_ready``).
+        ctx.error = message
+        return await next(ctx)
+
+    async def _blocked(self, ctx: PipelineContext, plan: dict, blockers: list, next):
+        shown = "; ".join(str(b) for b in blockers[:5]) + (f" (and {len(blockers) - 5} more)"
+                                                           if len(blockers) > 5 else "")
+        message = (f"Stopped before building: the plan has {len(blockers)} problem(s) that would make it "
+                   f"fail, and nobody could be asked to approve it — {shown}. Fix them (for example, "
+                   "give the connection the access the plan needs) and build again, or build it where "
+                   "you can review the plan.")
+        ctx.metadata[CANCELLED_KEY] = True
+        ctx.metadata[BLOCKED_KEY] = blockers
+        ctx.metadata[STATE_KEY]["history"].append({"choice": "blocked", "by": "auto", "blockers": blockers})
+        ctx.emit("status", message)
+        ctx.emit("fatal_error", json.dumps({"error": message, "reason": "plan_blocked", "blockers": blockers}))
+        ctx.set_layer_summary(self.name, message)
         ctx.error = message
         return await next(ctx)
 

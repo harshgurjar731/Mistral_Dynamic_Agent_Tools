@@ -255,6 +255,9 @@ RULES: list[Rule] = [
     _r("POST|DELETE", r"/workflows/[^/]+/inputs/.*", "perm", "workflows.run"),
     _r("POST", r"/workflows/[^/]+/(publish|register|export)", "perm", "workflows.deploy"),
     _r(W, r"/workflows/[^/]+/deployment/.*", "perm", "workflows.deploy"),
+    # Promotion moves which version runs: deploying, not editing (design §12).
+    # Verifying and repairing are a builder's work (workflows.manage, below).
+    _r("POST", r"/workflows/[^/]+/versions/\d+/(promote|retire)", "perm", "workflows.deploy"),
     # Phase 7 triggers start runs without a person: a schedule, a webhook, Le Chat.
     _r(WRITE, r"/workflows/[^/]+/(schedule(/run)?|webhooks(/.*)?|chat-assistant)",
        "perm", "workflows.deploy"),
@@ -307,13 +310,31 @@ RULES: list[Rule] = [
 
     # Database connections (their URLs live in the vault). Testing an unsaved
     # form stores nothing, so builders may do it while answering a build.
-    _r("GET", r"/databases(/.*)?", "perm", "vault.view", "vault.manage", "workflows.manage",
+    _r("GET", r"/gateway/databases(/.*)?", "perm", "vault.view", "vault.manage", "workflows.manage",
        "tools.manage", "connectors.view"),
-    _r("POST", r"/databases/test", "perm", "vault.manage", "workflows.manage", "tools.manage"),
+    _r("POST", r"/gateway/databases/test", "perm", "vault.manage", "workflows.manage", "tools.manage"),
     # Running SQL scripts and uploaded .sql files: its own permission, because it
     # changes the database itself, not the vault. The connection's access still applies.
-    _r("POST", r"/databases/[^/]+/sql(/files)?", "perm", "databases.execute", admin_ok=True),
-    _r(WRITE, r"/databases(/.*)?", "perm", "vault.manage"),
+    _r("POST", r"/gateway/databases/[^/]+/sql(/files)?", "perm", "databases.execute", admin_ok=True),
+    _r(WRITE, r"/gateway/databases(/.*)?", "perm", "vault.manage"),
+
+    # Connection gateway: call records are part of a run; the rest mirrors the
+    # Databases page. "Try" runs in simulate mode (writes rolled back).
+    _r("GET", r"/gateway/calls", "perm", "workflows.view", "vault.view", "vault.manage"),
+    _r("GET", r"/gateway(/.*)?", "perm", "vault.view", "vault.manage", "workflows.manage",
+       "tools.manage", "connectors.view"),
+    _r("POST", r"/gateway/connections/[^/]+/test", "perm", "vault.manage", "workflows.manage", "tools.manage"),
+    _r("POST", r"/gateway/operations/[^/]+/try", "perm", "vault.manage", "workflows.manage", "tools.manage"),
+    _r(WRITE, r"/gateway(/.*)?", "perm", "vault.manage"),
+    # System Catalog: reading it is part of building workflows; discovery and
+    # links are what a builder does; corrections to PII classes are admin-level.
+    _r("GET", r"/expressions/functions", "perm", "workflows.view", "workflows.manage"),
+    _r("POST", r"/expressions/(check|evaluate)", "perm", "workflows.view", "workflows.manage"),
+    _r("GET", r"/systems(/.*)?", "perm", "workflows.view", "workflows.manage", "vault.view", "vault.manage"),
+    _r("POST", r"/systems/links/suggest", "perm", "workflows.manage", "vault.manage"),
+    _r("POST", r"/systems/[^/]+/(discover|drift)", "perm", "workflows.manage", "vault.manage"),
+    _r(WRITE, r"/systems/links(/.*)?", "perm", "workflows.manage", "vault.manage"),
+    _r(WRITE, r"/systems(/.*)?", "perm", "vault.manage"),
 
     # Vault. The master key is the platform's, not a workspace's.
     _r("POST", r"/vault/(rotate-key|generate-key)", ADMIN),

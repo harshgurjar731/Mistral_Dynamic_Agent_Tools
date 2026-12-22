@@ -276,11 +276,15 @@ def normalise_example_nulls(req: CodeRequirement) -> None:
     string field. Null there means "absent"; the example is rewritten to say so,
     at every depth, exactly as the step runner treats run-time arguments.
     """
-    from app.services.workflow_engine.conform import drop_optional_nulls_deep
+    from app.services.workflow_engine.conform import conform, drop_optional_nulls_deep
 
     for example in req.examples:
         if not isinstance(example, dict):
             continue
+        # An example input is shaped as the step's arguments are at run time
+        # ("1" where the record says 1); outputs are the code's job and stay as written.
+        if isinstance(example.get("input"), (dict, str)) and isinstance(req.input_schema, dict):
+            example["input"] = conform(example["input"], req.input_schema)
         for part, schema in (("input", req.input_schema), ("output", req.output_schema)):
             if isinstance(example.get(part), dict) and isinstance(schema, dict):
                 example[part] = drop_optional_nulls_deep(example[part], schema)

@@ -133,7 +133,8 @@ def test_the_records_database_steps_touch_are_matched_to_the_tables(o2c, monkeyp
     assert "customer_orders has no column status" in repair
     assert "'order_data.lines[].line_no' is required but has no source" in repair
     assert "'order_data.order_no' (integer) from customer_orders.order_no" in repair
-    assert "'order_data.customer_name' disappeared" in repair
+    # A field lost without a word is put back as optional, not argued over.
+    assert "customer_name" not in repair
     records = ctx.workflow_spec.data_contract["records"]
     assert records["order_data"]["schema"]["properties"]["lines"]["items"]["required"] == \
         ["line_no", "item_no", "ordered_qty"]
@@ -307,3 +308,40 @@ def test_without_database_steps_the_run_input_prompt_is_unchanged(monkeypatch):
               "example_payload": {"topic": "tides"}, "reasoning": "r"}
     ctx, seen = _run(InputSchemaLayer(), ctx, [answer], monkeypatch)
     assert "DATABASE" not in seen[0] and DATABASE_KEY not in ctx.metadata
+
+
+def test_sources_written_loosely_are_normalised():
+    assert dcl.normalise_source("order_id -> customer_orders") == "customer_orders.order_id"
+    assert dcl.normalise_source("customer_orders(order_no)") == "customer_orders.order_no"
+    assert dcl.normalise_source("customer_orders.order_no (joined on order_id)") == "customer_orders.order_no"
+    assert dcl.normalise_source("public.shipments.shipment_no") == "public.shipments.shipment_no"
+    assert dcl.normalise_source("computed: qty * price") == "computed: qty * price"
+    assert dcl.normalise_source("l.qty * l.unit_price") == "l.qty * l.unit_price"
+
+
+def test_a_lost_field_is_put_back_as_optional():
+    original = {"type": "object", "properties": {"a": {"type": "string"}, "lines": {
+        "type": "array", "items": {"type": "object", "properties": {"x": {"type": "integer"},
+                                                                     "y": {"type": "string"}}}}},
+        "required": ["a"]}
+    revised = {"type": "object", "properties": {"lines": {"type": "array", "items": {
+        "type": "object", "properties": {"x": {"type": "integer"}}}}}, "required": []}
+    assert dcl.restore_lost(original, revised, ["a"]) == ["lines[].y"]
+    assert revised["properties"]["lines"]["items"]["properties"]["y"] == {"type": "string"}
+    assert "a" not in revised["properties"]
+
+
+def test_a_repair_that_answers_for_one_record_keeps_the_others(o2c, monkeypatch):  # noqa: F811
+    # The first answer gets order_request right and order_data wrong; the repair
+    # sends only order_data.
+    first = {**GOOD_ANSWER, "sources": {**GOOD_ANSWER["sources"],
+                                        "order_data.order_status": "customer_orders.status"}}
+    repair = {"records": {"order_data": ALIGNED_ORDER},
+              "sources": {k: v for k, v in GOOD_ANSWER["sources"].items() if k.startswith("order_data.")},
+              "renamed": {k: v for k, v in GOOD_ANSWER["renamed"].items() if k.startswith("order_data.")},
+              "dropped": GOOD_ANSWER["dropped"], "reasoning": "fixed order_data"}
+    ctx, _ = _run(dcl.DatabaseContractLayer(), _ctx(), [first, repair], monkeypatch)
+    assert not (ctx.metadata.get("unresolved_postconditions") or {}).get("database_contract")
+    records = ctx.workflow_spec.data_contract["records"]
+    assert records["order_request"]["schema"]["required"] == ["order_no"]
+    assert ctx.metadata[dcl.SOURCES_KEY]["order_request"]["order_no"] == "customer_orders.order_no"

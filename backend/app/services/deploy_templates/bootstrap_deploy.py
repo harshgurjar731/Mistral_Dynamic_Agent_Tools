@@ -19,9 +19,13 @@ In order:
      query activities (seed/databases.json); each connection's URL is read
      from .env under its name, and each is checked — an unreachable one is
      reported, not fatal (the steps on it fail until it is reachable).
+  6. API connections — the gateway connections and operations the api and
+     action steps and v3 code call (seed/gateway.json); each credential is
+     read from .env under its vault name.
 
 The tool and activity code needs no provisioning: it is bundled into this
-backend (app/bundled_tools/) and runs inside the worker.
+backend (app/bundled_tools/) and runs in the runner shipped next to it
+(backend/runner/), not in the worker's own process.
 
 Reads its settings from the environment, or from .env here or one level up.
 """
@@ -303,6 +307,18 @@ def load_databases() -> None:
         print(f"  {line}")
 
 
+def load_gateway() -> None:
+    """API connections and operations (seed/gateway.json); secrets come from .env."""
+    seed = HERE / "seed" / "gateway.json"
+    if not seed.exists():
+        return
+    from app.gateway import portable
+
+    print("API connections:")
+    for line in portable.import_seed(json.loads(seed.read_text(encoding="utf-8"))):
+        print(f"  {line}")
+
+
 def main() -> None:
     name = manifest["workflow_name"]
     print(f"Bootstrapping '{name}' — queue {env('DEPLOYMENT_NAME') or '(DEPLOYMENT_NAME unset)'}")
@@ -315,6 +331,7 @@ def main() -> None:
     load_rules(agent_ids)
     load_knowledge(agent_ids)
     load_databases()
+    load_gateway()
     tools = manifest.get("dynamic_tools", [])
     if tools:
         print(f"Bundled code: {', '.join(t['name'] for t in tools)}")

@@ -238,12 +238,40 @@ async def check_agents(ctx: PipelineContext, definition: Any) -> list[dict]:
     return out
 
 
+async def check_gateway(ctx: PipelineContext, definition: Any) -> list[dict]:
+    """Every system a step reaches through the gateway (design §11.4): its
+    connection exists, is not disabled, and is writable when the step writes."""
+    from app import gateway
+    from app.gateway import connections as gw_connections
+    from app.verification import effects
+
+    if not gateway.enabled():
+        return []
+    found = await asyncio.to_thread(effects.of_definition, definition)
+    problems: list[dict] = []
+    for step_id, e in found.items():
+        if not e.connection or e.kind not in ("data", "api"):
+            continue
+        conn = await asyncio.to_thread(gw_connections.get, e.connection)
+        if conn is None:
+            problems.append(_problem("gateway", f"step '{step_id}' uses connection {e.connection}, which does "
+                                     "not exist", step=step_id, options=("add_connection",)))
+        elif conn.status == "disabled":
+            problems.append(_problem("gateway", f"connection {conn.name} is disabled, and step '{step_id}' "
+                                     "uses it", step=step_id, options=("enable", "accept")))
+        elif e.writes_data and conn.access != "read_write":
+            problems.append(_problem("gateway", f"step '{step_id}' writes through {conn.name}, which is "
+                                     "read-only", step=step_id, options=("make_read_write", "accept")))
+    return problems
+
+
 LIVE_CHECKS = {
     "activities": check_activities,
     "credentials": check_credentials,
     "connectors": check_connectors,
     "databases": check_databases,
     "agents": check_agents,
+    "gateway": check_gateway,
 }
 
 

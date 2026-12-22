@@ -213,7 +213,46 @@ def auto_resolve_integrations(items: list[PrereqItem], *, step_connectors: dict[
                          None)
             if exact:
                 settle_database(item, exact["id"], exact["name"], auto=True)
+            else:
+                _link(item)
     cascade(items)
+
+
+def _link(item: PrereqItem) -> None:
+    """The System Catalog's linker (design §6.5): a database item names a business
+    system ("ERP order management"); a connection that clearly serves it — by
+    name, description and the tables the work names — is settled without
+    asking, and the link kept for later builds. Access is not decided here: a
+    read-only connection for work that writes is a plan-review blocker (E1),
+    so the user sees what is missing next to the plan rather than a question."""
+    from app.config import settings
+
+    if not getattr(settings, "IR_COMPILER", False):
+        return
+    try:
+        from app.db_connections import store as databases
+        from app.systems import discovery, linking
+
+        for conn in databases.list_connections():
+            if conn.get("status") == "ok":
+                try:
+                    discovery.ensure(conn["name"])
+                except Exception as e:  # noqa: BLE001 — linking still uses the table list
+                    logger.info("Discovery of %s skipped: %s", conn["name"], e)
+        decision = linking.decide(item.label or item.name, item.tables)
+        if not decision.auto or not decision.connection:
+            return
+        entry = databases.find(decision.connection)
+        if not entry or entry.get("status") != "ok":
+            return
+        linking.save(item.label or item.name, entry["name"], confirmed_by="linker",
+                     confidence=decision.score, entities=item.tables,
+                     evidence={"reason": decision.reason})
+        settle_database(item, entry["id"], entry["name"], auto=True)
+        item.instruction = (item.instruction + " " if item.instruction else "") + \
+            f"Linked automatically: {decision.reason}"
+    except Exception as e:  # noqa: BLE001 — the question is still asked
+        logger.info("Linking %s skipped: %s", item.label or item.name, e)
 
 
 def settle_connector(item: PrereqItem, connector_id: str, connector_name: str, *,

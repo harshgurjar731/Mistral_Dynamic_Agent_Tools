@@ -3,7 +3,7 @@ import { FeatureDescription, FeatureTitle } from "@/components/layout/FeatureTex
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Layers, Plus, Search, Sparkles, X } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { agentsApi, ontologyApi, QK } from "@/api";
 import { errorMessage } from "@/api/client";
 import type { AgentCreate } from "@/api/agents";

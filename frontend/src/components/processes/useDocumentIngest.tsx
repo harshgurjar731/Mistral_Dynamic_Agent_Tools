@@ -10,7 +10,7 @@
  */
 import { useCallback, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, processesApi, QK } from "@/api";
 import type { ProcessDocument, SaveResult, ValidationReport } from "@/api/processes";
 import { AiFixDialog, type AiSource } from "./AiFixDialog";

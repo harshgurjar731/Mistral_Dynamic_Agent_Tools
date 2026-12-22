@@ -71,7 +71,49 @@ def _outside_allowed(sql: str, allowed: list[str]) -> list[str]:
     return sorted({r for r in refs if r.lower() not in ok})
 
 
-def query_database(arguments: dict) -> str:
+async def query_database(arguments: dict) -> str:
+    """With the gateway on, the statement goes through the connection's
+    built-in operation — ``query`` for a read, ``execute`` for a change — so
+    it is guarded, audited and simulated in a dry run. Off, it runs directly."""
+    import asyncio
+
+    from app import gateway
+
+    if not gateway.enabled():
+        return await asyncio.to_thread(_query_direct, arguments)
+    from app.db_connections import store
+    from app.gateway.adapters import sql_guard
+
+    name = store.normalise_name(arguments.get("connection") or "")
+    if not name or (store.find(name) is None and not _known_from_environment(name)):
+        known = ", ".join(c["name"] for c in store.catalogue()) or "none"
+        return json.dumps({"status": "error", "error_type": "configuration_error",
+                           "message": f"No connected database named '{name}'. Connected: {known}."})
+    sql = str(arguments.get("sql") or "")
+    engine = ((store.find(name) or {}).get("engine")) or "postgresql"
+    try:
+        kind = sql_guard.kind_of(sql_guard.inspect(sql, engine))
+    except sql_guard.GuardError:
+        kind = "read"   # the gateway refuses it with the reason
+    args = {"sql": sql}
+    if isinstance(arguments.get("params"), dict):
+        args["params"] = arguments["params"]
+    if kind == "read" and arguments.get("max_rows") is not None:
+        args["max_rows"] = arguments.get("max_rows")
+    envelope = await gateway.invoke(f"{name}.{'query' if kind == 'read' else 'execute'}", args,
+                                    gateway.current())
+    return json.dumps(envelope, default=str)
+
+
+def _known_from_environment(name: str) -> bool:
+    import os
+
+    from app.db_connections import store
+
+    return bool(os.environ.get(store.secret_name_for(name)))
+
+
+def _query_direct(arguments: dict) -> str:
     from app.db_connections import engines, store
     from app.services.workflow_engine import dry_run
 

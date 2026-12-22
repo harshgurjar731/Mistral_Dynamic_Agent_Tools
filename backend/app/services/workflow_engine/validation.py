@@ -112,6 +112,20 @@ def _validate_tool_step(step: WorkflowStep) -> Iterable[ValidationIssue]:
     """
     cfg = step.config or {}
 
+    from app.step_makers import api as api_steps
+
+    if api_steps.is_api_step(cfg) and not cfg.get("tool_name"):
+        # An api or action step: one gateway operation with typed mappings.
+        try:
+            problems = api_steps.check(cfg)
+        except Exception as e:  # noqa: BLE001 — the operation registry is unreachable
+            problems = [f"could not be checked: {type(e).__name__}"]
+        if cfg.get("step_kind") == "action" and not cfg.get("item_key"):
+            problems.append("an action step needs item_key")
+        for problem in problems:
+            yield _issue("error", "api.invalid", f"The step's operation call: {problem}.", step.id, "operation")
+        return
+
     if not cfg.get("tool_name"):
         yield _issue(
             "error", "tool.missing_name",
@@ -212,6 +226,21 @@ def _validate_transform_step(step: WorkflowStep) -> Iterable[ValidationIssue]:
     from app.services.workflow_engine.expression_sandbox import check_transform
 
     cfg = step.config or {}
+    from app.step_makers import expression as expression_steps
+
+    if expression_steps.is_expression_step(cfg):
+        field = "decision_table" if cfg.get("decision_table") else "expression_program"
+        try:
+            kind, compiled = expression_steps.compiled_for(cfg)
+        except Exception as e:  # noqa: BLE001 — any compile failure is the finding
+            yield _issue("error", "transform.does_not_compile",
+                         f"The step's {field.replace('_', ' ')} does not compile: {e}", step.id, field)
+            return
+        if kind == "decision":
+            for p in compiled.check():
+                yield _issue("warning" if p.get("severity") == "warning" else "error",
+                             f"decision.{p.get('code', 'problem').lower()}", p["message"], step.id, field)
+        return
     if not cfg.get("transform_code") and not cfg.get("mappings"):
         yield _issue(
             "error", "transform.empty",

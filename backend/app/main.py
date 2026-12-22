@@ -333,6 +333,12 @@ async def lifespan(app: FastAPI):
         from app.runs.recovery import reclaim_interrupted_plans
 
         spawn(reclaim_interrupted_plans(), name="recovery:plans")
+
+        # Drift (design §13.1): every connected database read again on
+        # SYSTEMS_DISCOVERY_CRON; versions that depend on what changed are marked.
+        from app.systems import drift
+
+        spawn(drift.scheduler(), name="systems:discovery")
     except Exception as e:
         logger.warning("⚠️ Workspace provisioning skipped: %s", e)
 
@@ -570,8 +576,23 @@ app.include_router(safety_routes.router, prefix=settings.API_PREFIX)
 from app.routes import vault as vault_routes  # noqa: E402
 app.include_router(vault_routes.router, prefix=settings.API_PREFIX)
 
-from app.routes import db_connections as db_connection_routes  # noqa: E402
-app.include_router(db_connection_routes.router, prefix=settings.API_PREFIX)
+# SQL connections (the Databases page) live under /gateway/databases since phase 7.
+from app.routes import gateway_databases as gateway_database_routes  # noqa: E402
+app.include_router(gateway_database_routes.router, prefix=settings.API_PREFIX)
+
+from app.routes import gateway as gateway_routes  # noqa: E402
+app.include_router(gateway_routes.router, prefix=settings.API_PREFIX)
+from app.routes import systems as systems_routes  # noqa: E402
+app.include_router(systems_routes.router, prefix=settings.API_PREFIX)
+from app.routes import expressions as expression_routes  # noqa: E402
+app.include_router(expression_routes.router, prefix=settings.API_PREFIX)
+from app.routes import verification as verification_routes  # noqa: E402
+app.include_router(verification_routes.router, prefix=settings.API_PREFIX)
+# The gateway's endpoint for code in the runner (run-token auth, outside /api).
+if settings.GATEWAY_SERVER_MOUNT:
+    from app.gateway import server as gateway_server  # noqa: E402
+
+    app.include_router(gateway_server.router, prefix="/gateway")
 
 # ── Static file serving for uploads ─────────────────────────────────────────
 import os

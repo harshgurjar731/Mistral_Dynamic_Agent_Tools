@@ -69,6 +69,22 @@ SECTIONS = [
     Section("vault", "Vault behaviour",
             "How stored credentials are protected, shown, kept and handed to the code that "
             "uses them.", "shield", "vault"),
+    Section("gateway", "Connection gateway",
+            "How workflow steps and agents reach your databases: through one gateway that checks "
+            "what each step may do, resolves the credential from the vault, never applies a "
+            "workflow's write twice, simulates writes in dry runs and records every call.",
+            "shield", "vault"),
+    Section("runner", "Step runner",
+            "Where generated code runs: an isolated runner that reaches your systems only through "
+            "the connection gateway, with a run token for each step.", "shield", "vault"),
+    Section("systems", "System catalog",
+            "What the planner knows about each connected system — tables, fields, allowed values, "
+            "keys — how business systems named in a request are linked to connections, and the "
+            "copies used to test on real data.", "database", "vault"),
+    Section("verification", "Verification and promotion",
+            "How a built workflow is proved before it runs for real: scenarios on copies of your "
+            "databases, the gate a version passes to be verified, shadow runs before going live, "
+            "and what happens when a connected system's structure changes.", "shield", "vault"),
     Section("build_prereqs", "Build prerequisites",
             "Before an agent or workflow is built, what it needs from you — credentials, "
             "service URLs, facts — is worked out and settled, so a build is never wasted on "
@@ -319,6 +335,19 @@ DEFS: list[SettingDef] = [
                type="float", minimum=0.1, maximum=60, unit="seconds",
                impact=("Agent creation", "Workflow planning"),
                used_in=("core/decision.py — decide",)),
+    SettingDef("MODEL_SERVER_WAIT_SECONDS", "orchestration", "Wait for an unreachable model server",
+               "When a planning call cannot reach the model server, the build waits this long for it "
+               "to answer again and then asks again; if it stays down the build stops — nothing is "
+               "saved from defaults.",
+               type="float", minimum=0, maximum=1800, unit="seconds",
+               impact=("Agent creation", "Workflow planning"),
+               used_in=("core/decision.py — DecisionLayer.process",)),
+    SettingDef("MODEL_SLOW_COOLDOWN_SECONDS", "orchestration", "Skip a model that timed out",
+               "After a model times out, planning calls that have a second model use that one for this "
+               "long instead of waiting a full timeout on the first again. 0 always tries the first.",
+               type="float", minimum=0, maximum=86400, unit="seconds",
+               impact=("Agent creation", "Workflow planning"),
+               used_in=("core/decision.py — decide",)),
     SettingDef("WORKFLOW_DESIGN_CONCURRENCY", "orchestration", "Agent design concurrency",
                "Agents designed in parallel while planning a workflow.",
                type="int", minimum=1, maximum=32, unit="agents",
@@ -420,6 +449,13 @@ DEFS: list[SettingDef] = [
                option_labels=(("cancel", "Cancel — build nothing"),
                               ("approve", "Approve and build the plan as shown")),
                impact=("Workflow planning",),
+               used_in=("plan_review/layer.py — PlanReviewLayer",)),
+    SettingDef("PLAN_REVIEW_BLOCK_UNATTENDED", "orchestration", "Plan review: stop unattended plans with blockers",
+               "A build nobody can be asked in (API callers, scheduled builds) is approved automatically. "
+               "On: not when the compiled plan has blockers (a write to a read-only connection, an "
+               "unreachable step) — the build stops and lists them. Off: it is built anyway and fails "
+               "at run time.",
+               type="bool", impact=("Workflow planning",),
                used_in=("plan_review/layer.py — PlanReviewLayer",)),
     SettingDef("PLAN_REVIEW_MAX_ROUNDS", "orchestration", "Plan review: change rounds",
                "How many times a plan can be changed at review; after that only approve or "
@@ -1050,6 +1086,165 @@ DEFS: list[SettingDef] = [
                type="float", minimum=-1, maximum=10080, unit="minutes",
                impact=("Build prerequisites", "Workflow planning speed"),
                used_in=("db_connections/store.py — ensure_fresh",)),
+    SettingDef("GATEWAY_ENABLED", "gateway", "Route database work through the gateway",
+               "On: saved query steps and agents' query_database calls go through the connection "
+               "gateway — policy checks, idempotent writes in workflow runs, writes simulated and "
+               "rolled back in dry runs, and an audit record per call (Runs → step → gateway calls). "
+               "Off: they run directly, as before.", type="bool",
+               impact=("Workflow database steps", "Agent database tools", "Dry runs"),
+               used_in=("db_connections/queries.py — execute", "db_connections/tools.py — query_database",
+                        "gateway/client.py")),
+    SettingDef("GATEWAY_SECRET_CACHE_SECONDS", "gateway", "Credential cache",
+               "How long the gateway keeps a connection's credential in memory after reading it "
+               "from the vault. A rejected credential is always re-read once.",
+               type="int", minimum=0, maximum=3600, unit="seconds",
+               impact=("Gateway calls", "Vault audit volume"), used_in=("gateway/credentials.py",)),
+    SettingDef("GATEWAY_SHARED_LIMITS", "gateway", "Share rate limits between processes",
+               "A connection's rate limit is counted in the backend database, so several backend or "
+               "gateway processes together stay within it. Off: each process counts on its own.",
+               type="bool", impact=("Gateway calls",), used_in=("gateway/limits.py — take_token",)),
+    SettingDef("GATEWAY_SQL_POOL_IDLE_SECONDS", "gateway", "Database pool idle time",
+               "A connection's pool of open database sessions is closed after this long unused.",
+               type="int", minimum=0, maximum=86400, unit="seconds",
+               impact=("Gateway calls", "Open database sessions"), used_in=("gateway/adapters/sql.py — sweep",)),
+    SettingDef("GATEWAY_AUDIT_DAYS", "gateway", "Keep call records",
+               "Days the gateway keeps its record of each call (0 = forever).",
+               type="int", minimum=0, maximum=3650, unit="days",
+               impact=("Run view — gateway calls", "Storage"), used_in=("gateway/audit.py — purge",)),
+    SettingDef("GATEWAY_AUDIT_PREVIEW_DAYS", "gateway", "Keep argument and result previews",
+               "Days the redacted previews of each call's arguments and result are kept (0 = forever). "
+               "The call record itself stays for the period above.",
+               type="int", minimum=0, maximum=3650, unit="days",
+               impact=("Run view — gateway calls", "Storage"), used_in=("gateway/audit.py — purge",)),
+    SettingDef("DATA_WRITE_SET_MAX_STATEMENTS", "gateway", "Statements in one write set",
+               "The most write statements one database step may run in a single transaction "
+               "(a write set) — a receipt, its returns and status updates together.",
+               type="int", minimum=1, maximum=50, unit="statements",
+               impact=("Workflow database steps",), used_in=("gateway/adapters/sql.py", "gateway/operations.py")),
+    SettingDef("GATEWAY_RUNNER_URL", "runner", "Gateway address for the runner",
+               "The gateway as code in the runner reaches it. Empty: http://127.0.0.1:8000/gateway "
+               "(this backend). With the runner in Docker, for example "
+               "http://host.docker.internal:8000/gateway.",
+               type="string", impact=("Code steps (contract v3)",), used_in=("runner_client.py — gateway_url",)),
+    SettingDef("RUNNER_URL", "runner", "Runner service",
+               "The runner service's address (runner/service/main.py). Empty: this backend runs code in "
+               "a child process (process isolation, for development only).",
+               type="string", impact=("Code steps (contract v3)",), used_in=("runner_client.py",)),
+    SettingDef("RUNNER_TIMEOUT_SECONDS", "runner", "Step time limit",
+               "The longest one code step may run before it is stopped.",
+               type="int", minimum=1, maximum=600, unit="seconds",
+               impact=("Code steps (contract v3)",), used_in=("runner_client.py",)),
+    SettingDef("RUNNER_MEMORY_MB", "runner", "Step memory limit",
+               "The memory one code step may use.", type="int", minimum=64, maximum=8192, unit="MB",
+               impact=("Code steps (contract v3)",), used_in=("runner_client.py",)),
+    SettingDef("CODE_CONTRACT", "runner", "Contract for new activities",
+               "v3: new activities are written as run(inputs, ports) — they read and write systems only "
+               "through ports, run in the isolated runner, and may not embed example data. v2: the "
+               "earlier run(**kwargs) contract. Existing activities keep the contract they were built with.",
+               type="enum", options=("v2", "v3"),
+               option_labels=(("v2", "v2 — run(**kwargs)"), ("v3", "v3 — run(inputs, ports)")),
+               impact=("Activity building",), used_in=("layers/workflow/tool_gap_layer.py",)),
+    SettingDef("SYSTEMS_LINK_AUTO", "systems", "Link a system without asking at",
+               "A business system named in a request or process document is linked to a connection "
+               "automatically when the match scores at least this (0–1) and clearly beats the next "
+               "candidate; otherwise the build asks.", type="float", minimum=0.5, maximum=1.0,
+               impact=("Build prerequisites",), used_in=("systems/linking.py",)),
+    SettingDef("SYSTEMS_SAMPLE_ROWS", "systems", "Sample rows per table",
+               "Rows kept per table as masked samples for planning.", type="int", minimum=0, maximum=200,
+               unit="rows", impact=("System catalog",), used_in=("systems/sql_discovery.py",)),
+    SettingDef("SYSTEMS_SNAPSHOT_MAX_ROWS", "systems", "Largest copy",
+               "Rows a test copy of a database may hold in all.", type="int", minimum=1000,
+               maximum=10_000_000, unit="rows", impact=("Test copies",), used_in=("systems/copies.py",)),
+    SettingDef("SYSTEMS_SNAPSHOT_ROWS", "systems", "Rows sampled per table",
+               "A database too large to copy whole is copied as a subset: the rows the scenarios "
+               "need, this many more from each table, and every row they reference.",
+               type="int", minimum=50, maximum=100_000, unit="rows", impact=("Test copies",),
+               used_in=("systems/subset.py",)),
+    SettingDef("SYSTEMS_COPY_DOCKER", "systems", "Copy servers in Docker",
+               "With no copy server set, start one from the official PostgreSQL, MySQL or MariaDB "
+               "image in Docker (on this machine only) to hold test copies.",
+               type="bool", impact=("Test copies",), used_in=("systems/copies.py — container_server",)),
+    SettingDef("SYSTEMS_COPY_TTL_MINUTES", "systems", "Keep test copies",
+               "A test copy is dropped this long after it was made, if nothing dropped it sooner.",
+               type="int", minimum=5, maximum=1440, unit="minutes",
+               impact=("Test copies",), used_in=("systems/copies.py — purge_expired",)),
+    SettingDef("IR_COMPILER", "systems", "Check plans against the catalog",
+               "Before plan review, check the planned workflow as a typed graph: every business system "
+               "linked to a connection, writes only on read-write connections, field types from the "
+               "real tables, and constants within each field's allowed values. Problems are shown at "
+               "plan review.", type="bool",
+               impact=("Workflow planning",), used_in=("layers/workflow/ir_compile_layer.py",
+                                                       "layers/workflow/ir_final_check_layer.py")),
+    SettingDef("IR_LOWERING", "systems", "Wire database steps from the checked plan",
+               "Once the workflow is built, each database step's arguments are taken from the checked "
+               "plan's data links instead of the wiring step's matching by name. Needs 'Check plans "
+               "against the catalog'.", type="bool",
+               impact=("Workflow planning",), used_in=("layers/workflow/ir_final_check_layer.py",)),
+    SettingDef("EXPRESSION_STEPS", "systems", "Write rules as expressions, not code",
+               "Deterministic steps — validations, decisions, calculations — are made as decision tables "
+               "and transforms in a small typed expression language, checked before anything runs, "
+               "instead of generated Python. A step the language cannot express is still generated "
+               "as code.", type="bool",
+               impact=("Workflow building",), used_in=("layers/workflow/expression_step_layer.py",)),
+    SettingDef("API_STEPS", "systems", "Call APIs through the gateway, not code",
+               "A step that reads from or writes to a business system's API — one linked to an API or "
+               "connector connection with discovered operations — calls one of its operations through the "
+               "connection gateway, with checked mappings, instead of generated code. Reads on a "
+               "non-production system are recorded for later verification.", type="bool",
+               impact=("Workflow building",), used_in=("layers/workflow/api_step_layer.py",)),
+    SettingDef("VERIFY_ON_COPIES", "verification", "Test builds on copies of your databases",
+               "The build's dry run runs each scenario on a copy of every database the workflow uses "
+               "(PostgreSQL needs SYSTEMS_COPY_SERVER_URL), checks the rows each scenario adds and "
+               "changes, and re-runs it to prove writes are never applied twice. Off: writes are "
+               "simulated and rolled back, as before.", type="bool",
+               impact=("Workflow building", "Test runs"),
+               used_in=("layers/workflow/verify_layers.py — run_scenario", "verification/run.py")),
+    SettingDef("VERIFY_PARALLEL", "verification", "Scenarios at once",
+               "How many scenarios a verification runs at the same time; each that writes gets its own copy.",
+               type="int", minimum=1, maximum=16, impact=("Verification",), used_in=("verification/run.py",),
+               low_effect="Lower: verification takes longer; fewer copies exist at once.",
+               high_effect="Higher: faster verification; more database copies and connections at once."),
+    SettingDef("VERIFY_READ_PRODUCTION", "verification", "Read production when it cannot be copied",
+               "A database that cannot be copied is read in simulate mode during verification (writes "
+               "rolled back). Off: such a connection is verified with simulated effects only, which "
+               "the promotion gate reports.", type="bool",
+               impact=("Verification", "Promotion gate"), used_in=("verification/environment.py",)),
+    SettingDef("VERIFY_DIFF_MAX_ROWS", "verification", "Compare tables row by row up to",
+               "A table a workflow writes is compared row by row before and after each scenario when it "
+               "holds at most this many rows; a bigger one is compared by its row count only.",
+               type="int", minimum=100, maximum=10_000_000, unit="rows",
+               impact=("Verification",), used_in=("verification/assertions.py",),
+               low_effect="Lower: big tables are checked by row count only, so a wrong value can pass.",
+               high_effect="Higher: more tables are checked row by row; scenarios use more memory and time."),
+    SettingDef("AUTO_PROMOTE", "verification", "Promote read-only workflows automatically",
+               "A verified version that writes nothing and acts on no outside system goes live without "
+               "a person promoting it.", type="bool",
+               impact=("Promotion",), used_in=("verification/promotion.py",)),
+    SettingDef("SHADOW_BEFORE_LIVE", "verification", "Shadow before live",
+               "A verified version runs beside the live one on real runs, with every write and outside "
+               "action simulated, before it may be promoted to live.", type="bool",
+               impact=("Promotion", "Workflow runs"), used_in=("verification/shadow.py",)),
+    SettingDef("SHADOW_RUNS", "verification", "Shadow runs needed",
+               "Runs a shadow version must complete before it may go live (or SHADOW_DAYS, whichever "
+               "comes first).", type="int", minimum=1, maximum=1000, unit="runs",
+               impact=("Promotion",), used_in=("verification/shadow.py",),
+               low_effect="Lower: a version goes live sooner, compared on fewer real inputs.",
+               high_effect="Higher: more real inputs compared before going live; promotion waits longer."),
+    SettingDef("SHADOW_DAYS", "verification", "Shadow period",
+               "Days a shadow version runs before it may go live, if it has not reached SHADOW_RUNS sooner.",
+               type="float", minimum=0, maximum=60, unit="days",
+               impact=("Promotion",), used_in=("verification/shadow.py",),
+               low_effect="Lower: a quiet workflow can go live after few shadow runs.",
+               high_effect="Higher: a shadow version waits longer for its runs before going live."),
+    SettingDef("BLOCK_ON_BREAKING_DRIFT", "verification", "Block live versions on breaking changes",
+               "When a connected system changes in a way a live version cannot survive — a table or "
+               "field one of its statements names is gone, or something it writes changed — the "
+               "version stops starting new runs until it is repaired. Runs already started finish.",
+               type="bool", impact=("Workflow runs",), used_in=("systems/drift.py",)),
+    SettingDef("SYSTEMS_DISCOVERY_CRON", "verification", "Rediscover systems",
+               "When every database connection is read again to detect changes: \"minute hour * * *\" in "
+               "UTC (\"0 2 * * *\" is 02:00 daily). Empty: only on demand and before promotion.",
+               type="string", impact=("Drift detection",), used_in=("systems/drift.py — scheduler",)),
     SettingDef("PREREQ_UNATTENDED_POLICY", "build_prereqs", "When nobody can be asked",
                "A build started without a live page (the plain streaming endpoints, API "
                "clients) cannot ask. Proceed: build anyway — code that needs a missing "
@@ -1209,6 +1404,10 @@ _ROUTE_JOBS = {
                           "Turns an instruction into edits of a saved workflow, and repairs "
                           "edits that would leave it invalid.",
                           "layers/revision/intent_layer.py, layers/revision/repair_layer.py"),
+    "expression_step": ("Expression steps",
+                        "Writes transform programs, decision tables and API step mappings in the "
+                        "expression language instead of generated code.",
+                        "step_makers/expression.py, step_makers/api.py"),
     "argument_wiring": ("Builder argument wiring",
                         "In the visual builder, binds an activity step's parameters to the "
                         "fields earlier steps and the workflow inputs provide, where the names "
@@ -1277,6 +1476,45 @@ def _route_defs() -> list[SettingDef]:
 #: shown under the control with the default, minimum and maximum. Every int and
 #: float setting must have an entry (tests/test_app_settings.py).
 EFFECTS: dict[str, tuple[str, str]] = {
+    "RUNNER_TIMEOUT_SECONDS": (
+        "A code step is stopped after one second — only trivial computations finish.",
+        "A hung code step holds its run for up to ten minutes before it is stopped."),
+    "RUNNER_MEMORY_MB": (
+        "64 MB: libraries such as pandas cannot load; small pure computations still run.",
+        "A code step may use 8 GB, which the runner's host must have free."),
+    "SYSTEMS_LINK_AUTO": (
+        "Weak name matches link a system without asking — check the links at plan review.",
+        "Only an exact, earlier-confirmed match links without asking; the build asks for the rest."),
+    "SYSTEMS_SAMPLE_ROWS": (
+        "No sample rows: the planner sees tables and fields but no example values.",
+        "200 masked rows per table are kept and shown to the planner (longer prompts)."),
+    "SYSTEMS_SNAPSHOT_MAX_ROWS": (
+        "Only databases of up to a thousand rows can be copied for testing.",
+        "Copies of up to ten million rows are made — slow, and large on disk."),
+    "SYSTEMS_SNAPSHOT_ROWS": (
+        "Subsets hold little beyond the scenarios' own records (fast, but fewer neighbours to test against).",
+        "Subsets sample up to 100,000 rows per table (slow to build, large on disk)."),
+    "SYSTEMS_COPY_DOCKER": (
+        "PostgreSQL databases are copied only with a copy server set; MySQL and MariaDB are not copied.",
+        "Docker containers are started on this machine to hold copies (needs Docker running)."),
+    "SYSTEMS_COPY_TTL_MINUTES": (
+        "A copy left behind by a failed run is dropped after five minutes (a long test may lose it).",
+        "Left-behind copies stay up to a day."),
+    "GATEWAY_SECRET_CACHE_SECONDS": (
+        "Read from the vault on every call — always current, one vault audit event per call.",
+        "A changed password reaches running workflows up to an hour late (a rejected one is re-read at once)."),
+    "GATEWAY_SQL_POOL_IDLE_SECONDS": (
+        "Pools close right after use — every call opens a fresh database session (slower).",
+        "Sessions stay open up to a day without use, holding connections on your database."),
+    "GATEWAY_AUDIT_DAYS": (
+        "0 keeps call records forever.",
+        "Records are kept for ten years."),
+    "GATEWAY_AUDIT_PREVIEW_DAYS": (
+        "0 keeps argument and result previews forever.",
+        "Previews are kept for ten years."),
+    "DATA_WRITE_SET_MAX_STATEMENTS": (
+        "A database step writes with a single statement.",
+        "One step may run up to 50 writes in one transaction — long locks on your tables."),
     "DB_SCHEMA_MAX_AGE_MINUTES": (
         "Never re-read: SQL is written against the table list from the last connection test.",
         "Re-read at most once a week — a table added or renamed since may be missed."),
@@ -1304,6 +1542,12 @@ EFFECTS: dict[str, tuple[str, str]] = {
     "DECISION_MAX_RETRIES": (
         "A rate-limited call is not retried; the step falls back to its default at once.",
         "Keeps retrying for a long time before giving up — builds stay slow under limits."),
+    "MODEL_SLOW_COOLDOWN_SECONDS": (
+        "Every call waits on a slow model again before its second model answers.",
+        "A model that timed out once is skipped for hours, even after it recovers."),
+    "MODEL_SERVER_WAIT_SECONDS": (
+        "A build stops at once when the model server cannot be reached.",
+        "A build waits up to half an hour for a server that is down before it stops."),
     "DECISION_RETRY_BASE_SECONDS": (
         "Retries almost immediately and may be rate limited again.",
         "Waits a minute or more between retries — builds stall under rate limits."),

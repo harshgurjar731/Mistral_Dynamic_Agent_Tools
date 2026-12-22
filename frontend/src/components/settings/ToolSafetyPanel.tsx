@@ -10,7 +10,7 @@
  */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Edit2, Info, Loader2, Plus, PowerOff, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { errorMessage, QK, safetyApi } from "@/api";
 import type {

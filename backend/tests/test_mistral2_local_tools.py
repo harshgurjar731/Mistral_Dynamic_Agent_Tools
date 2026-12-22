@@ -122,11 +122,19 @@ def test_a_missing_package_is_remembered_and_not_retried(service):
     assert len(remote) == 1 and "ModuleNotFoundError" in next(iter(remote.values()))
 
 
-def test_llm_fallback_on_sends_agent_tools_to_the_tool_service_but_not_activities(service):
+def test_llm_fallback_on_sends_agent_tools_to_the_tool_service(service):
     service["fallback"] = True
     service["versions"]["apply_gst"] = [_record()]
-    service["versions"]["sum_rows"] = [_record(name="sum_rows", purpose="activity")]
     assert _run("apply_gst", {"subtotal": 1}) is None
+
+
+def test_legacy_activities_never_run_in_the_backend(service, monkeypatch):
+    """Phase 7: a legacy (v2) activity goes to the Tool Service, which runs it in the
+    runner without a network; only LEGACY_ACTIVITIES_IN_PROCESS keeps it here."""
+    service["versions"]["sum_rows"] = [_record(name="sum_rows", purpose="activity")]
+    assert _run("sum_rows", {"subtotal": 1}) is None
+    monkeypatch.setattr(settings, "LEGACY_ACTIVITIES_IN_PROCESS", True)
+    local_tools.forget()
     assert _run("sum_rows", {"subtotal": 1})["result"]["status"] == "success"
 
 

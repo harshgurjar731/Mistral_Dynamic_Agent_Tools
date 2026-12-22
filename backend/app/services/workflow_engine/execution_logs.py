@@ -32,6 +32,8 @@ from typing import Optional
 # which is what stops unrelated request logging from being captured.
 CURRENT_EXECUTION: ContextVar[Optional[str]] = ContextVar("current_execution", default=None)
 CURRENT_STEP: ContextVar[Optional[str]] = ContextVar("current_step", default=None)
+# The workflow the current execution runs (the gateway's call context).
+CURRENT_WORKFLOW: ContextVar[Optional[str]] = ContextVar("current_workflow", default=None)
 
 # Retained per execution. Enough to cover a long multi-round run without letting
 # a runaway loop exhaust memory.

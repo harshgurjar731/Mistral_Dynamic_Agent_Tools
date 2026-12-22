@@ -6,7 +6,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, Pencil, Plus, Search, Trash2, Undo2, X } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, knowledgeApi, QK } from "@/api";
 import type { ItemInput, ItemStatus, KnowledgeItem, KnowledgeVocabulary, Strength } from "@/api/knowledge";
 import { Button } from "@/components/ui/button";

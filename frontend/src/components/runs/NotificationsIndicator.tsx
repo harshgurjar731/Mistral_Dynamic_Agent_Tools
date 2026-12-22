@@ -1,9 +1,21 @@
 /**
- * The notification bell: runs that completed or failed, and runs waiting for
- * a review — each with a button that goes straight to it.
+ * The notification bell: runs that completed or failed, runs waiting for a
+ * review, and the app's important notifications (``lib/notify``: errors,
+ * warnings, finished builds) — each with a button that goes straight to it.
  */
 import { useEffect, useState } from "react";
-import { Bell, BellRing, CheckCircle2, ShieldAlert, X, XCircle } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  AlertTriangle,
+  Bell,
+  BellRing,
+  CheckCircle2,
+  Info,
+  ShieldAlert,
+  X,
+  XCircle,
+} from "lucide-react";
+import { notificationAction } from "@/lib/notify";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { formatRelative } from "@/lib/status";
@@ -26,6 +38,25 @@ const KIND = {
   failed: { icon: XCircle, tone: "border-red/30 bg-red/10 text-red", action: "See the error" },
 } as const;
 
+const ALERT = {
+  error: { icon: XCircle, tone: "border-red/30 bg-red/10 text-red", action: "Open" },
+  warning: { icon: AlertTriangle, tone: "border-amber/30 bg-amber/10 text-amber", action: "Open" },
+  success: {
+    icon: CheckCircle2,
+    tone: "border-emerald/30 bg-emerald/10 text-emerald",
+    action: "Open",
+  },
+  info: { icon: Info, tone: "border-primary/30 bg-primary/10 text-primary", action: "Open" },
+} as const;
+
+function metaOf(n: AppNotification) {
+  if (n.kind === "alert") {
+    const m = ALERT[n.level ?? "info"];
+    return { ...m, action: n.action_label || m.action };
+  }
+  return KIND[n.kind];
+}
+
 function useDesktopPermission() {
   const supported = typeof window !== "undefined" && "Notification" in window;
   const [permission, setPermission] = useState<string>(
@@ -46,7 +77,7 @@ function useDesktopPermission() {
 }
 
 function Row({ n, onOpen }: { n: AppNotification; onOpen: (n: AppNotification) => void }) {
-  const meta = KIND[n.kind];
+  const meta = metaOf(n);
   const Icon = meta.icon;
   const remove = () =>
     useExecutionWatch.setState((s) => ({
@@ -116,7 +147,9 @@ export function NotificationsIndicator({
 
   const unread = notifications.filter((n) => !n.read);
   const reviewsWaiting = unread.filter((n) => n.kind === "review").length;
-  const failed = unread.some((n) => n.kind === "failed");
+  const failed = unread.some(
+    (n) => n.kind === "failed" || (n.kind === "alert" && n.level === "error"),
+  );
   const tone = reviewsWaiting
     ? "text-amber"
     : failed
@@ -130,9 +163,17 @@ export function NotificationsIndicator({
       ? `${unread.length} new notification${unread.length === 1 ? "" : "s"}`
       : "Notifications";
 
+  const navigate = useNavigate();
   const onOpen = (n: AppNotification) => {
     markRead(n.id);
     setOpen(false);
+    if (n.kind === "alert") {
+      // Its own action while this page lives; else the page it happened on.
+      const action = notificationAction(n.id);
+      if (action) action();
+      else if (n.route) void navigate({ href: n.route });
+      return;
+    }
     openTarget(n);
   };
 
@@ -233,7 +274,8 @@ export function NotificationsIndicator({
             <div className="px-3 py-8 text-center">
               <Bell className="mx-auto size-5 text-muted-foreground/60" />
               <p className="mt-2 text-xs text-muted-foreground">
-                Nothing yet. Runs you start, and reviews waiting on a person, show up here.
+                Nothing yet. Runs and builds you start, reviews waiting on a person, and errors that
+                need your attention show up here.
               </p>
             </div>
           ) : (

@@ -13,6 +13,7 @@ which was the only caller that already got both right.
 from __future__ import annotations
 
 import asyncio
+import re
 
 from app.services import mistral_async
 import contextlib
@@ -59,6 +60,56 @@ class DecisionAccessDenied(Exception):
 
 #: Metadata key set when planning stopped on ``DecisionAccessDenied``.
 ACCESS_DENIED_KEY = "model_access_denied"
+#: Metadata key set when planning stopped because the model server could not be reached.
+SERVER_UNREACHABLE_KEY = "model_server_unreachable"
+
+_UNREACHABLE = re.compile(
+    r"connection refused|connecterror|connect ?timeout|name or service not known|getaddrinfo|"
+    r"nodename nor servname|failed to establish a new connection|network is unreachable|"
+    r"no route to host|connection reset|connection aborted|server disconnected|"
+    r"remoteprotocolerror|temporary failure in name resolution|\b50[234]\b.*(gateway|unavailable)|"
+    r"service unavailable|bad gateway|gateway time-?out", re.I)
+
+
+def server_unreachable(exc: BaseException) -> Optional[str]:
+    """Why the model server could not be reached, when that is what ``exc`` (or what
+    caused it) says — a connection that failed, not a slow or refused answer."""
+    seen: set = set()
+    e: Optional[BaseException] = exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        name = type(e).__name__
+        if name in ("ConnectError", "ConnectTimeout", "RemoteProtocolError", "ConnectionRefusedError",
+                    "ConnectionResetError", "ConnectionAbortedError", "gaierror"):
+            return f"{name}: {str(e)[:200]}"
+        status = getattr(e, "status_code", None) or getattr(e, "raw_status_code", None)
+        if status in (502, 503, 504):
+            return f"HTTP {status}: {str(e)[:200]}"
+        if _UNREACHABLE.search(str(e)):
+            return str(e)[:240]
+        e = e.__cause__ or e.__context__
+    return None
+
+
+async def wait_for_server(client: Any, *, seconds: Optional[float] = None) -> bool:
+    """Whether the model server answers again within ``seconds`` (MODEL_SERVER_WAIT_SECONDS):
+    a cheap call (the model list), tried every few seconds."""
+    from app.config import settings
+
+    budget = float(seconds if seconds is not None else getattr(settings, "MODEL_SERVER_WAIT_SECONDS", 90))
+    deadline = time.monotonic() + max(0.0, budget)
+    delay = 5.0
+    while True:
+        try:
+            await asyncio.wait_for(asyncio.to_thread(client.models.list), timeout=15)
+            return True
+        except Exception as e:  # noqa: BLE001 — still down, or answering with an error
+            if server_unreachable(e) is None and not isinstance(e, asyncio.TimeoutError):
+                return True        # it answered, even if not with a model list
+        if time.monotonic() + delay > deadline:
+            return False
+        await asyncio.sleep(delay)
+        delay = min(delay * 1.5, 20.0)
 
 
 def access_refused(exc: Exception) -> Optional[str]:
@@ -272,12 +323,14 @@ async def decide(
         from app.llm_routes import route_for
 
         r = route_for(route)
-        model = model or r.model
+        # A route's default model the server does not serve (a development server
+        # serves fewer) is swapped for one it does; a model the caller named is kept.
+        model = model or _served(r.model, None) or r.model
         effort = r.reasoning_effort
         timeout_ms = max(timeout_ms, r.timeout_ms)
         if r.temperature is not None:
             temperature = r.temperature
-        fallback = r.fallback_model
+        fallback = _served(r.fallback_model, model)
     elif model and model == settings.MISTRAL_ORCHESTRATOR_MODEL:
         # A planning decision on the orchestrator model: reason before
         # answering (when the model can), and fall back to a second model
@@ -287,6 +340,11 @@ async def decide(
         fallback = _orchestrator_fallback(model)
     if not model:
         raise ValueError("decide() needs a model or a route")
+    if fallback and model_is_slow(model):
+        # The primary timed out recently: go straight to the second model rather
+        # than spend another full timeout on it.
+        logger.info("Decision '%s': %s timed out recently; using %s", phase, model, fallback)
+        model, fallback = fallback, None
 
     started = time.monotonic()
     attempts = max(1, int(settings.DECISION_MAX_RETRIES))
@@ -313,6 +371,8 @@ async def decide(
                     raise DecisionAccessDenied(refused) from e
                 text = str(e).lower()
                 if "timed out" in text or "timeout" in text:
+                    if fallback:
+                        mark_slow(model)
                     raise DecisionTimeout(
                         f"The '{phase}' step timed out after {elapsed:.0f}s. The request may be "
                         f"too broad — try narrowing it."
@@ -347,6 +407,29 @@ async def decide(
     raise DecisionRateLimited(
         f"The '{phase}' step was rate limited after {attempts} attempts."
     ) from last_rate_limit
+
+
+#: model → when it last timed out (time.monotonic()).
+_slow_models: dict[str, float] = {}
+
+
+def mark_slow(model: str) -> None:
+    """``model`` timed out: calls with a fallback skip it for MODEL_SLOW_COOLDOWN_SECONDS."""
+    _slow_models[model] = time.monotonic()
+    logger.warning("Model %s timed out; calls with a fallback use it for a while", model)
+
+
+def model_is_slow(model: str) -> bool:
+    from app.config import settings
+
+    since = _slow_models.get(model)
+    cooldown = float(getattr(settings, "MODEL_SLOW_COOLDOWN_SECONDS", 600) or 0)
+    if since is None or cooldown <= 0:
+        return False
+    if time.monotonic() - since > cooldown:
+        _slow_models.pop(model, None)
+        return False
+    return True
 
 
 _capability_cache: dict = {"stamp": None, "index": {}}
@@ -389,7 +472,46 @@ def _orchestrator_fallback(model: Optional[str] = None) -> Optional[str]:
     value = str(getattr(settings, "ORCHESTRATOR_FALLBACK_MODEL", "") or "").strip()
     if value.lower() in ("", "none"):
         return None
-    return other_model(model, value) if model else value
+    chosen = other_model(model, value) if model else value
+    return _served(chosen, model)
+
+
+_SWAPPED: set = set()
+
+
+def _served(fallback: Optional[str], primary: Optional[str]) -> Optional[str]:
+    """``fallback`` (or a route's default model, with ``primary`` None), unless the
+    server's model list says it does not serve it.
+
+    A fallback the server does not have only adds a failing request to every slow
+    decision (a development server serves fewer models than the public API). It is
+    swapped for its family's ``-latest`` alias, else ``mistral-large-latest``, when
+    those are served and differ from the primary; else there is no fallback. An
+    unfetched catalog leaves the choice as configured.
+    """
+    if not fallback:
+        return fallback
+    try:
+        from app.app_settings import catalog
+
+        idx = catalog.index()
+    except Exception:
+        return fallback
+    if not idx or fallback in idx:
+        return fallback
+    if fallback == primary:
+        return fallback
+    family = re.sub(r"-(\d{4}|latest)$", "", fallback)
+    for candidate in (f"{family}-latest", "mistral-large-latest"):
+        if candidate in idx and candidate != primary:
+            if fallback not in _SWAPPED:
+                _SWAPPED.add(fallback)
+                logger.warning("Fallback model %s is not served here — using %s", fallback, candidate)
+            return candidate
+    if fallback not in _SWAPPED:
+        _SWAPPED.add(fallback)
+        logger.warning("Fallback model %s is not served here, and no replacement is — no fallback", fallback)
+    return None
 
 
 def rejects_effort(exc: Exception) -> bool:
@@ -634,6 +756,37 @@ class DecisionLayer(Layer):
         return None
 
     async def process(self, ctx: PipelineContext, next: NextFn) -> PipelineContext:
+        """Decide; when the model server cannot be reached, wait for it and decide again,
+        and when it stays down stop the build (``_stop_unreachable``) — a default here
+        would be saved as part of a degraded workflow."""
+        for attempt in range(2):
+            outcome = await self._decide_once(ctx)
+            if outcome != "unreachable":
+                break
+            if attempt == 0 and await wait_for_server(ctx.client):
+                logger.warning("Decision '%s': the model server is back — deciding again", self.phase)
+                ctx.emit("status", f"The model server is reachable again — {self.phase} is decided again.")
+                continue
+            return self._stop_unreachable(ctx)
+        if outcome == "stopped":
+            return ctx
+        return await next(ctx)
+
+    def _stop_unreachable(self, ctx: PipelineContext) -> PipelineContext:
+        reason = ctx.metadata.get("_unreachable_reason") or "no connection"
+        message = (f"The model server could not be reached while deciding {self.phase} ({reason}). "
+                   "The build was stopped before anything was saved, so no workflow was made from "
+                   "defaults. Run it again when the server is back.")
+        logger.error(message)
+        ctx.metadata[SERVER_UNREACHABLE_KEY] = message
+        ctx.set_layer_summary(self.name, message)
+        ctx.emit("fatal_error", json.dumps({"error": message, "reason": "model_server_unreachable"}))
+        ctx.set_error(message)
+        return ctx
+
+    async def _decide_once(self, ctx: PipelineContext) -> str:
+        """One decision: "ok", "fallback" (a default was used), "stopped" (access
+        refused) or "unreachable" (the model server could not be reached)."""
         if self.status_message:
             ctx.emit("status", self.status_message)
 
@@ -714,8 +867,24 @@ class DecisionLayer(Layer):
                     repair_id = f"repair_{attempt + 1}"
                     started = time.monotonic()
                     emit_sublayer(ctx, self.name, repair_id, "active", label=f"Repair ({attempt + 1})")
-                    fixed = parse_json(await ask(
-                        user + "\n\n## YOUR PREVIOUS ANSWER\n" + raw[:12000] + repair_block(issues)), None)
+                    try:
+                        fixed = parse_json(await ask(
+                            user + "\n\n## YOUR PREVIOUS ANSWER\n" + raw[:12000] + repair_block(issues)), None)
+                    except (DecisionAccessDenied, asyncio.CancelledError):
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        # The answer already applied stands, with its problems
+                        # recorded: a repair that times out on a slow server must
+                        # not throw away a usable decision for the default.
+                        ctx.metadata.setdefault("unresolved_postconditions", {})[self.name] = issues
+                        logger.warning("Decision '%s': repair %d failed (%s) — keeping the answer with "
+                                       "%d open problem(s)", self.phase, attempt + 1, type(e).__name__,
+                                       len(issues))
+                        emit_sublayer(ctx, self.name, repair_id, "failed",
+                                      summary=f"The repair failed ({type(e).__name__}); the first answer "
+                                              f"is kept with {len(issues)} open problem(s).",
+                                      ms=(time.monotonic() - started) * 1000)
+                        break
                     if isinstance(fixed, dict):
                         raw = json.dumps(fixed)
                         data = fixed
@@ -744,11 +913,7 @@ class DecisionLayer(Layer):
             # prompt is required to justify itself, and this is where that
             # justification surfaces to the user.
             ctx.set_layer_summary(self.name, str(data.get("reasoning") or ""))
-        except DecisionTimeout as e:
-            logger.error("Decision '%s' timed out: %s", self.phase, e)
-            ctx.emit("status", str(e))
-            ctx.set_layer_summary(self.name, "Timed out — a default was used instead.")
-            self.fallback(ctx)
+            return "ok"
         except DecisionAccessDenied as e:
             # Not a default's job: every later call would be refused the same way.
             logger.error("Decision '%s' refused: %s", self.phase, e)
@@ -756,20 +921,27 @@ class DecisionLayer(Layer):
             ctx.set_layer_summary(self.name, str(e))
             ctx.emit("fatal_error", json.dumps({"error": str(e), "reason": "model_access_denied"}))
             ctx.set_error(str(e))
-            return ctx
-        except DecisionRateLimited as e:
-            logger.error("Decision '%s' rate limited: %s", self.phase, e)
-            ctx.set_layer_summary(
-                self.name,
-                "Rate limited by the model API — a default was used instead.",
-            )
-            self.fallback(ctx)
+            return "stopped"
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            logger.error("Decision '%s' failed: %s", self.phase, e, exc_info=True)
-            ctx.set_layer_summary(self.name, "Could not be decided — a default was used instead.")
+            unreachable = server_unreachable(e)
+            if unreachable:
+                logger.error("Decision '%s': the model server could not be reached: %s", self.phase, unreachable)
+                ctx.metadata["_unreachable_reason"] = unreachable
+                return "unreachable"
+            if isinstance(e, DecisionTimeout):
+                logger.error("Decision '%s' timed out: %s", self.phase, e)
+                ctx.emit("status", str(e))
+                ctx.set_layer_summary(self.name, "Timed out — a default was used instead.")
+            elif isinstance(e, DecisionRateLimited):
+                logger.error("Decision '%s' rate limited: %s", self.phase, e)
+                ctx.set_layer_summary(self.name, "Rate limited by the model API — a default was used instead.")
+            else:
+                logger.error("Decision '%s' failed: %s", self.phase, e, exc_info=True)
+                ctx.set_layer_summary(self.name, "Could not be decided — a default was used instead.")
             self.fallback(ctx)
-
-        return await next(ctx)
+            return "fallback"
 
 
 class AgentDecisionLayer(DecisionLayer):

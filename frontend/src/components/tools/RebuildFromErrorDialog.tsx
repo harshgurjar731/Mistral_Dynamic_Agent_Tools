@@ -10,7 +10,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { CheckCircle2, Hammer, Loader2, Undo2, XCircle } from "lucide-react";
 import { errorMessage, QK, runsApi } from "@/api";
 import type { Tool } from "@/types";

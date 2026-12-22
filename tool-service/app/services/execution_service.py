@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
@@ -133,7 +134,7 @@ def _error(error_type: str, message: str, detail: str = "") -> dict:
 
 def execute_tool(db: Session, tool_name: str, arguments: dict, version: Optional[int] = None,
                  *, secrets: Optional[dict] = None, secret_names: Optional[list] = None,
-                 vault: bool = False) -> dict:
+                 vault: bool = False, gateway: Optional[dict] = None) -> dict:
     """Execute a tool by name (``name`` or ``name@N``).
 
     Returns ``{"result": ..., "tool_name", "version"}`` or, when the call
@@ -169,6 +170,17 @@ def execute_tool(db: Session, tool_name: str, arguments: dict, version: Optional
                 "reason": "bad_arguments", "tool_name": name}
 
     spec = registry.spec_of(record)
+    if spec.v3:
+        # Contract v3 never runs in this process: the runner, with the run token
+        # the caller (the backend) minted for the step, if it sent one.
+        return _execute_ported(record, spec, args, gateway)
+    if record.purpose == "activity" and not settings.LEGACY_ACTIVITIES_IN_PROCESS:
+        # Phase 7: a legacy activity runs in the runner too — no gateway, no network.
+        reach = legacy_reach(record.source_code or "", spec)
+        if reach:
+            return {"result": _error("legacy_activity", legacy_message(name, reach)),
+                    "tool_name": name, "version": record.version_no}
+        return _execute_ported(record, spec, args, None, contract="v2")
     if spec.secrets:
         supplied = {str(k): str(v) for k, v in (secrets or {}).items() if isinstance(v, str)}
         allowed = settings.secrets_allowlist
@@ -223,6 +235,68 @@ def execute_tool(db: Session, tool_name: str, arguments: dict, version: Optional
                         repr(result)[:500])
 
     return {"result": result, "tool_name": name, "version": record.version_no}
+
+
+_REACHES = re.compile(r"^\s*(?:import|from)\s+(requests|httpx|aiohttp|urllib3?|http\.client|socket|smtplib|"
+                      r"ftplib|imaplib|poplib|paramiko|psycopg2?|pymysql|sqlalchemy|pyodbc|boto3)\b", re.M)
+
+
+def legacy_reach(source: str, spec) -> Optional[str]:
+    """Why a legacy (v2) activity cannot run without a network, or None."""
+    if getattr(spec, "secrets", None):
+        return f"it reads secrets ({', '.join(spec.secrets)})"
+    found = _REACHES.search(source or "")
+    if found:
+        return f"it imports {found.group(1)} to reach a system itself"
+    return None
+
+
+def legacy_message(name: str, reach: str) -> str:
+    return (f"{name} is a legacy activity and {reach}. Activities now reach systems only through the "
+            "connection gateway: rebuild it (Activities → Rebuild, or 'Build it now' on the workflow's "
+            "prerequisites). To run it as before while you migrate, set LEGACY_ACTIVITIES_IN_PROCESS=true "
+            "on the Tool Service.")
+
+
+def _execute_ported(record: ToolRecord, spec, args: dict, gateway: Optional[dict], *,
+                    contract: str = "v3") -> dict:
+    from app.synthesis import runner_client
+
+    gateway = gateway or {}
+    payload = {"source": record.source_code or "", "contract": contract,
+               "grant": spec.grant if contract == "v3" else {},
+               "gateway": {"url": gateway["url"], "token": gateway["token"]}
+               if gateway.get("url") and gateway.get("token") else None,
+               "mode": str(gateway.get("mode") or "live"), "as_of": gateway.get("as_of"),
+               "seed": record.name, "cases": [{"id": "run", "inputs": args}]}
+    metrics.incr(f"execute.{record.purpose}")
+    try:
+        outcome = runner_client.run(payload)
+    except Exception as e:  # noqa: BLE001
+        return {"result": _error("internal_error", f"{record.name}: the runner is unavailable",
+                                 f"{type(e).__name__}: {e}"), "tool_name": record.name,
+                "version": record.version_no}
+    entry = (outcome.get("results") or [{}])[0] if outcome.get("phase") == "cases" else {}
+    if not entry:
+        result = _error("runtime_crash", f"{record.name} could not run", str(outcome.get("error") or "")[-1500:])
+    elif entry.get("raised"):
+        result = _error("runtime_crash", f"{record.name} raised an exception", str(entry.get("exception")))
+    else:
+        result = entry.get("result")
+        if isinstance(result, dict):
+            result = {k: v for k, v in result.items() if k != "provenance"}
+            if entry.get("provenance"):
+                result["provenance"] = entry["provenance"]
+    if contract == "v2":
+        result = _handle_file_write(result)   # a legacy document writer asks this service to write
+    output_schema = registry.output_schema_of(record)
+    if output_schema and isinstance(result, dict) and result.get("status") == "success":
+        problem = validate_against(output_schema, result.get("data"))
+        if problem:
+            result = _error("contract_violation",
+                            f"{record.name} returned data that does not match its output schema", problem)
+    return {"result": result, "tool_name": record.name, "version": record.version_no,
+            **({"isolation": outcome.get("isolation")} if outcome.get("isolation") else {})}
 
 
 def _is_failure(result: Any) -> bool:

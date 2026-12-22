@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { FlaskConical, Flag, Loader2, Trash2, Wand2 } from "lucide-react";
 import { errorMessage, workflowsApi, type WireArgumentsResult } from "@/api";
 import type { BuilderCatalog, WorkflowDefinition, WorkflowStep } from "@/types";
@@ -9,6 +9,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/ui/EmptyState";
+import {
+  DecisionTableEditor,
+  type DecisionTable,
+} from "@/components/workflows/DecisionTableEditor";
 import { STEP_TYPE_IDENTITY } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
@@ -405,7 +409,21 @@ export function StepInspector({
           </>
         ) : null}
 
-        {step.type === "tool" ? (
+        {step.type === "tool" && cfg["decision_table"] ? (
+          <Field
+            label="Decision table"
+            hint="This step decides by these rules — no code and no model. Saving the workflow checks the table again."
+          >
+            <DecisionTableEditor
+              table={cfg["decision_table"] as DecisionTable}
+              inputSchemas={cfg["input_schemas"] as Record<string, unknown> | undefined}
+              outputSchema={cfg["output_schema"] as Record<string, unknown> | undefined}
+              onChange={(next) => setCfg({ decision_table: next })}
+            />
+          </Field>
+        ) : null}
+
+        {step.type === "tool" && !cfg["decision_table"] ? (
           <>
             <Field
               label="Activity"

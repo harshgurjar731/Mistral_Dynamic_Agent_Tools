@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Crosshair, Loader2, Sparkles } from "lucide-react";
 import { errorMessage, ontologyApi, QK } from "@/api";
 import type { ClassificationResult } from "@/types";

@@ -162,6 +162,24 @@ def test_free_text_is_not_compared_and_figures_are_compared_at_the_runs_rounding
     assert "data contract" in record_problem(spec, "affordability", expected, {"ratio": 30.0}, {})
 
 
+def test_a_record_is_judged_as_the_next_step_receives_it():
+    """Run 4 on the development server: a pass-through step kept the run input's
+    "30" where the record says a number; every consumer conforms it at run time."""
+    from app.layers.workflow.chain_check_layer import record_problem
+
+    ctx, _ = _ctx()
+    spec = ctx.workflow_spec
+    expected = {"dti": 30.0, "within_limit": True}
+    assert record_problem(spec, "affordability", expected, {"dti": "30.0", "within_limit": True}, {}) is None
+    assert record_problem(spec, "affordability", expected,
+                          '{"dti": 30.0, "within_limit": true}', {}) is None
+    assert "data contract" in record_problem(spec, "affordability", expected,
+                                             {"dti": "thirty", "within_limit": True}, {})
+    # The run's own record may hold the text too: both sides are judged as received.
+    assert record_problem(spec, "affordability", {"dti": "30.0", "within_limit": True},
+                          {"dti": 30.0, "within_limit": True}, {}) is None
+
+
 # ── The chain ───────────────────────────────────────────────────────────────
 
 

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   Check,
   ChevronRight,
+  Database,
   GitMerge,
   Layers,
   Loader2,
@@ -13,6 +15,7 @@ import {
   Tag,
 } from "lucide-react";
 import type { ExecutionStep } from "@/types";
+import { gatewayApi, QK, type GatewayCall } from "@/api";
 import { executionStatusIdentity, formatDuration } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
@@ -116,6 +119,57 @@ function PreviewBlock({
   );
 }
 
+/** The calls one step made to connected systems, through the gateway. */
+function GatewayCallList({ calls }: { calls: GatewayCall[] }) {
+  return (
+    <div className="rounded-lg border border-border bg-background-elevated/60">
+      <p className="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+        <Database className="size-2.5" /> System calls · {calls.length}
+      </p>
+      <ul className="divide-y divide-border">
+        {calls.map((call) => {
+          const ok = call.status === "success";
+          const tags = [
+            call.mode !== "live" ? call.mode : null,
+            call.effect && call.effect !== "read" && call.effect !== "none" ? call.effect : null,
+            call.idempotent_replay ? "replayed" : null,
+            call.decision === "denied" ? "denied" : null,
+            call.rows != null ? `${call.rows} row${call.rows === 1 ? "" : "s"}` : null,
+          ].filter(Boolean);
+          return (
+            <li key={call.id} className="px-2.5 py-1.5" title={call.args_preview ?? undefined}>
+              <div className="flex items-center gap-2">
+                <span
+                  className={cn("size-1.5 shrink-0 rounded-full", ok ? "bg-emerald" : "bg-red")}
+                />
+                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground">
+                  {call.op_ref}
+                </span>
+                {tags.map((tag) => (
+                  <span
+                    key={String(tag)}
+                    className="rounded border border-border px-1 font-mono text-[9px] text-muted-foreground"
+                  >
+                    {tag}
+                  </span>
+                ))}
+                <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                  {call.ms != null ? formatDuration(call.ms) : ""}
+                </span>
+              </div>
+              {!ok && call.message ? (
+                <p className="mt-0.5 pl-3.5 font-mono text-[10px] break-words text-red">
+                  {call.error_type}: {call.message}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function StepRow({
   step,
   index,
@@ -125,6 +179,7 @@ function StepRow({
   dotSize = "size-[22px]",
   dotOffset = "-left-7",
   renderActions,
+  calls = [],
 }: {
   step: ExecutionStep;
   index: number;
@@ -134,6 +189,7 @@ function StepRow({
   dotSize?: string;
   dotOffset?: string;
   renderActions?: StepActions | undefined;
+  calls?: GatewayCall[] | undefined;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const state = rowState(step.status);
@@ -158,6 +214,7 @@ function StepRow({
     !!step.output_preview ||
     !!step.error ||
     extraAttributes.length > 0 ||
+    calls.length > 0 ||
     actions != null;
 
   // Relative bar width, so a 20s step reads as visibly longer than a 200ms one.
@@ -266,6 +323,7 @@ function StepRow({
                     value={step.output_preview}
                   />
                 ) : null}
+                {calls.length > 0 ? <GatewayCallList calls={calls} /> : null}
                 {extraAttributes.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
                     {extraAttributes.slice(0, 12).map(([key, value]) => (
@@ -308,13 +366,35 @@ export function ExecutionStepTimeline({
   steps,
   emptyHint,
   renderActions,
+  executionId,
 }: {
   steps: ExecutionStep[];
   emptyHint?: string;
   renderActions?: StepActions | undefined;
+  /** When given, each step lists the calls it made through the connection gateway. */
+  executionId?: string | null | undefined;
 }) {
   const anyRunning = steps.some((s) => rowState(s.status) === "running");
   const now = useNow(anyRunning);
+
+  const gatewayCalls = useQuery({
+    queryKey: QK.gatewayCalls(executionId ?? ""),
+    queryFn: () => gatewayApi.calls({ run_id: executionId ?? "", limit: 1000 }),
+    enabled: !!executionId,
+    refetchInterval: anyRunning ? 3000 : false,
+    // A user without access to call records still sees the timeline.
+    retry: false,
+  });
+  const callsByStep = useMemo(() => {
+    const out = new Map<string, GatewayCall[]>();
+    for (const call of gatewayCalls.data?.calls ?? []) {
+      if (!call.step_id) continue;
+      const list = out.get(call.step_id) ?? [];
+      list.push(call);
+      out.set(call.step_id, list);
+    }
+    return out;
+  }, [gatewayCalls.data]);
 
   const groups = useMemo(() => {
     const ordered: Array<{ key: string; group: string | null; steps: ExecutionStep[] }> = [];
@@ -389,6 +469,7 @@ export function ExecutionStepTimeline({
                 maxDuration={maxDuration}
                 defaultExpanded={rowState(first.status) === "failed"}
                 renderActions={renderActions}
+                calls={callsByStep.get(first.id)}
               />
             );
           }
@@ -416,6 +497,7 @@ export function ExecutionStepTimeline({
                       dotSize="size-[18px]"
                       dotOffset="-left-[33px]"
                       renderActions={renderActions}
+                      calls={callsByStep.get(step.id)}
                     />
                   ))}
                 </ul>

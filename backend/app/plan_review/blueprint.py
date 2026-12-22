@@ -200,6 +200,12 @@ def build(ctx: Any, *, round_no: int = 1, previous: Optional[dict] = None) -> Op
         "reasoning": planned.get("reasoning") or "",
         "round": round_no,
     }
+    diagnostics = ctx.metadata.get("ir_diagnostics")
+    if diagnostics:
+        blueprint["checks"] = [d for d in diagnostics if d.get("severity") != "info"]
+        blueprint["blockers"] = [d["message"] for d in diagnostics if d.get("severity") in ("blocker", "error")]
+        blueprint["typed_fields"] = [d["message"] for d in diagnostics
+                                     if d.get("code") == "C2" and d.get("severity") == "info"]
     scenarios = ctx.metadata.get("scenario_blueprint")
     if scenarios:
         blueprint["scenarios"] = [{k: v for k, v in s.items() if k != "unknown_records"}

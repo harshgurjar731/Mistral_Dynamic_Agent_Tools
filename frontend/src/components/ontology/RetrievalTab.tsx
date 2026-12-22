@@ -16,7 +16,7 @@ import { GlassPanel, GlassPanelHeader } from "@/components/glass/GlassPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { cn } from "@/lib/utils";
 import { LivePercent } from "@/components/activity/LiveProgress";
 import { useCanCall } from "@/lib/policy";

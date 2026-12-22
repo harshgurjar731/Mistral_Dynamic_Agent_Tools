@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, QK, revisionsApi, runsApi, workflowsApi } from "@/api";
 import type { RevisionOperation, WorkflowRevision } from "@/types";
 import { trackStartedRun } from "@/lib/runs/connections";

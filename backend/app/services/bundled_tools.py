@@ -206,6 +206,10 @@ def execute(name: str, arguments: dict, version: int | None = None) -> dict:
                 "reason": "not_found", "tool_name": name}
 
     version_no = int(entry.get("version_no") or 1)
+    if is_ported(entry):
+        # Contract v3: the code runs in the runner and reaches systems through ports.
+        source = (_dir() / entry["module"]).read_text(encoding="utf-8")
+        return run_ported(name, entry, arguments, source)
     secrets = entry.get("secrets") or []
     values: dict[str, str] | None = None
     vaulted: dict[str, str] = {}
@@ -219,9 +223,108 @@ def execute(name: str, arguments: dict, version: int | None = None) -> dict:
         except Exception:  # noqa: BLE001 — no vault here: the environment alone
             vaulted = {}
         values = {**{s: os.environ[s] for s in secrets if s in os.environ}, **vaulted}
+    if _legacy_in_runner():
+        source = (_dir() / entry["module"]).read_text(encoding="utf-8")
+        return run_legacy(name, entry, arguments, source, secret_values=values, scrub_values=vaulted)
     return run_entry(name, entry, arguments,
                      lambda: _load(name, version_no, entry["module"]),
                      secret_values=values, scrub_values=vaulted)
+
+
+def _legacy_in_runner() -> bool:
+    """Old-style (v2) code runs in the shipped runner, not in the worker's process
+    (design §12.7), unless PACKAGE_V2_IN_PROCESS is set while migrating."""
+    try:
+        from app.config import settings
+
+        return not bool(getattr(settings, "PACKAGE_V2_IN_PROCESS", False))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def run_legacy(name: str, entry: dict, arguments: dict, source: str, *,
+               secret_values: dict[str, str] | None = None,
+               scrub_values: dict[str, str] | None = None) -> dict:
+    """Run a v2 version in the runner (process isolation, limits, a timeout).
+    A version that reads secrets calls a third-party API itself, so it may reach
+    public internet addresses — never private ones; one without secrets gets no
+    network at all. Its secrets are passed as ``_secrets``, as in-process, and
+    scrubbed from what comes back."""
+    from app import runner_client
+
+    version_no = int(entry.get("version_no") or 1)
+    args, refusal = _checked_arguments(name, entry, arguments)
+    if refusal is not None:
+        return refusal
+    if secret_values is not None:
+        args["_secrets"] = dict(secret_values)
+    out = runner_client.execute(source, args, contract="v2", legacy_internet=bool(entry.get("secrets")))
+    result = out.get("envelope") or _error("internal_error", f"{name}: the runner returned nothing")
+    hidden = {**(scrub_values or {}), **(secret_values or {})}
+    if hidden:
+        from app.vault.redact import scrub
+
+        result = scrub(result, hidden)
+    output_schema = entry.get("output_schema")
+    if output_schema and isinstance(result, dict) and result.get("status") == "success":
+        problem = _schema_problem(output_schema, result.get("data"), "data")
+        if problem:
+            result = _error("contract_violation",
+                            f"{name} returned data that does not match its output schema", problem)
+    return {"result": result, "tool_name": name, "version": version_no, "isolation": out.get("isolation")}
+
+
+def is_ported(entry: dict) -> bool:
+    """Contract v3: ``run(inputs, ports)``, run in the isolated runner (design §5.4)."""
+    return str(entry.get("contract") or "") == "v3"
+
+
+def _checked_arguments(name: str, entry: dict, arguments: dict) -> tuple[dict | None, dict | None]:
+    """``(arguments, None)`` coerced and valid, or ``(None, error reply)``."""
+    input_schema = (entry.get("schema") or {}).get("function", {}).get("parameters") or {}
+    args = _coerce(arguments or {}, input_schema, lenient=entry.get("purpose") != "activity")
+    missing = [p for p in (input_schema.get("required") or []) if p not in args]
+    if missing:
+        return None, {"error": f"Tool '{name}' requires {', '.join(missing)}, which "
+                               f"{'was' if len(missing) == 1 else 'were'} not supplied.",
+                      "reason": "bad_arguments", "tool_name": name}
+    if input_schema.get("properties"):
+        problem = _schema_problem({**input_schema, "type": "object"}, args, "arguments")
+        if problem:
+            return None, {"error": f"Invalid arguments for '{name}': {problem}",
+                          "reason": "bad_arguments", "tool_name": name}
+    return args, None
+
+
+def run_ported(name: str, entry: dict, arguments: dict, source: str) -> dict:
+    """Run a v3 version in the runner. Its grant is the operations its spec
+    declares (``entry["ports"]``); its run token carries the step's context —
+    the run, the step, the mode (a dry run simulates writes) — so the gateway
+    applies the same policy, ledger and audit as to any other call.
+    Must run in a worker thread with the step's context variables."""
+    from app import gateway, runner_client
+
+    version_no = int(entry.get("version_no") or 1)
+    args, refusal = _checked_arguments(name, entry, arguments)
+    if refusal is not None:
+        return refusal
+    ctx = gateway.current()
+    grant = {str(p.get("ref")): str(p.get("effect") or "read") for p in entry.get("ports") or []
+             if isinstance(p, dict) and p.get("ref")}
+    step_gateway = runner_client.step_gateway(ctx, grant) if grant else None
+    out = runner_client.execute(source, args, contract="v3", gateway=step_gateway, grant=grant,
+                                mode=ctx.mode.value, seed=f"{ctx.run_id or ''}:{ctx.step_id or ''}",
+                                deadline_ms=ctx.deadline_ms)
+    result = out.get("envelope") or _error("internal_error", f"{name}: the runner returned nothing")
+    output_schema = entry.get("output_schema")
+    if output_schema and isinstance(result, dict) and result.get("status") == "success":
+        problem = _schema_problem(output_schema, result.get("data"), "data")
+        if problem:
+            result = _error("contract_violation",
+                            f"{name} returned data that does not match its output schema", problem)
+    return {"result": result, "tool_name": name, "version": version_no,
+            "provenance": out.get("provenance"), "isolation": out.get("isolation"),
+            "ports_calls": out.get("ports_calls") or []}
 
 
 def run_entry(name: str, entry: dict, arguments: dict, load_run: Callable[[], Callable], *,
@@ -236,19 +339,9 @@ def run_entry(name: str, entry: dict, arguments: dict, load_run: Callable[[], Ca
     of the result.
     """
     version_no = int(entry.get("version_no") or 1)
-    input_schema = (entry.get("schema") or {}).get("function", {}).get("parameters") or {}
-    args = _coerce(arguments or {}, input_schema, lenient=entry.get("purpose") != "activity")
-
-    missing = [p for p in (input_schema.get("required") or []) if p not in args]
-    if missing:
-        return {"error": f"Tool '{name}' requires {', '.join(missing)}, which "
-                         f"{'was' if len(missing) == 1 else 'were'} not supplied.",
-                "reason": "bad_arguments", "tool_name": name}
-    if input_schema.get("properties"):
-        problem = _schema_problem({**input_schema, "type": "object"}, args, "arguments")
-        if problem:
-            return {"error": f"Invalid arguments for '{name}': {problem}",
-                    "reason": "bad_arguments", "tool_name": name}
+    args, refusal = _checked_arguments(name, entry, arguments)
+    if refusal is not None:
+        return refusal
 
     if secret_values is not None:
         args["_secrets"] = dict(secret_values)

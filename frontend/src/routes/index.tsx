@@ -17,7 +17,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { z } from "zod";
 import { parseEventData, type SSEEvent } from "@/api/sse";
 import { errorMessage, runsApi, type RunDecision, type RunStatus } from "@/api";

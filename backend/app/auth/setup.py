@@ -19,6 +19,10 @@ def register_scoped_models() -> None:
     from app.services.workflow_engine.reviews import HumanReview
     from app.services.workflow_engine.run_history import LocalExecution
     from app.db_connections.models import DatabaseConnection, DatabaseQuery
+    from app.gateway.models import (GatewayCall, GatewayConnection, GatewayIdempotency, GatewayOperation,
+                                    GatewayRecording)
+    from app.verification.models import ScenarioRecord, VerificationRunRecord
+    from app.systems.models import CopyRecord, EntityRecord, SampleRecord, SystemLink, SystemRecord
     from app.agents_runtime.definitions import AgentDefinitionRecord
     from app.services.local_conversations import LocalConversation, LocalConversationEntry
     from app.services.workflow_triggers import WorkflowTrigger
@@ -30,6 +34,9 @@ def register_scoped_models() -> None:
         PipelineRunRecord, HumanReview, VaultSecret, VaultAuditEvent, RemoteServer,
         RemoteDeployment, LocalExecution, DatabaseConnection, DatabaseQuery, AgentDefinitionRecord,
         LocalConversation, LocalConversationEntry, WorkflowTrigger,
+        GatewayConnection, GatewayOperation, GatewayCall, GatewayIdempotency, GatewayRecording,
+        SystemRecord, EntityRecord, SampleRecord, SystemLink, CopyRecord,
+        VerificationRunRecord, ScenarioRecord,
     )
     scoping.install()
 

@@ -10,7 +10,7 @@ import {
   type XYPosition,
 } from "@xyflow/react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import {
   Blocks,
   Code2,

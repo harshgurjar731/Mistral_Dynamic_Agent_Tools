@@ -94,8 +94,11 @@ def test_fast_tier_decisions_do_not_reason_and_defaults_are_the_measured_ones(mo
     from app.core import decision
     from app.layers.agent.facets import ToolSelectionLayer
     from app.layers.workflow.dataflow_layer import DataFlowLayer
+    from app.app_settings import catalog
     from app.llm_routes import other_model, route_for
 
+    # No model list fetched: the configured fallback is used as it is.
+    monkeypatch.setattr(catalog, "load", lambda: {"models": []})
     seen = {}
 
     async def fake_complete(client, model, system, user, temperature, timeout_ms, effort, fallback):

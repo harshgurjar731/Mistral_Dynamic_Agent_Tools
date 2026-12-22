@@ -1,0 +1,4 @@
+# The runner service (service/main.py). The step containers need none of these:
+# they run entrypoint.py and the ports SDK, which are standard library only.
+fastapi
+uvicorn[standard]

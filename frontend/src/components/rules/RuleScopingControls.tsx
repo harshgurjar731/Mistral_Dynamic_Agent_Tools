@@ -6,7 +6,7 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, Plus, Search, X } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, QK, rulesApi } from "@/api";
 import { cn } from "@/lib/utils";
 import type { RuleApplies, RuleCategory, RuleScope } from "@/types";

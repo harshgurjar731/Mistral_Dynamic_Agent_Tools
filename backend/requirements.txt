@@ -22,6 +22,10 @@ sqlalchemy
 psycopg2-binary   # PostgreSQL
 pymysql           # MySQL and MariaDB
 pymssql           # Microsoft SQL Server (wheels bundle FreeTDS)
+# SQL guards on the parse tree (app/gateway/adapters/sql_guard.py). Pure Python.
+sqlglot>=25
+# YAML OpenAPI documents (gateway API discovery); also arrives with uvicorn[standard].
+PyYAML>=6
 watchfiles
 # The Mistral Workflows worker (Temporal) is in requirements-workflows.txt,
 # installed next to this file when the worker is wanted.

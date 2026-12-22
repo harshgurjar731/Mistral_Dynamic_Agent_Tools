@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Loader2, Search } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, knowledgeApi, QK } from "@/api";
 import type { RetrieveResult } from "@/api/knowledge";
 import { Button } from "@/components/ui/button";

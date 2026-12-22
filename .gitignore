@@ -138,3 +138,7 @@ mistral_dynamic_solution_md_files/
 # Generated `agents serve` projects of agents served as Agents SDK workers
 # (backend/app/agents_runtime/sdk_serving.py, AGENT_SERVE_DIR).
 agent_serve/
+
+# The runner's files, copied into the backend's build context by
+# deploy/azure/deploy.sh (the source is runner/).
+backend/runner/

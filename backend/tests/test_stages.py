@@ -134,3 +134,28 @@ def test_decision_repairs_itself_from_its_postconditions(monkeypatch):
     subs = [(e["id"], e["state"]) for e in _events(ctx, "sublayer")]
     assert subs == [("decide", "active"), ("decide", "completed"), ("check", "failed"),
                     ("repair_1", "active"), ("repair_1", "completed"), ("check_2", "completed")]
+
+
+def test_a_repair_that_fails_keeps_the_first_answer(monkeypatch):
+    """Seen on a slow development server: the data contract's first answer came in
+    110 s, its repair timed out, and the build went on with no contract at all."""
+    import httpx
+
+    answers = iter([{"value": 1}])
+
+    async def fake(client, **kw):
+        try:
+            return json.dumps(next(answers))
+        except StopIteration:
+            raise httpx.ReadTimeout("timed out") from None
+
+    monkeypatch.setattr("app.core.decision.decide", fake)
+
+    async def done(c):
+        return c
+
+    ctx = asyncio.run(Counting().process(PipelineContext(), done))
+    assert ctx.metadata["value"] == 1                       # not the default
+    assert ctx.metadata["unresolved_postconditions"]["counting"] == ["value must be 2, got 1"]
+    subs = [(e["id"], e["state"]) for e in _events(ctx, "sublayer")]
+    assert ("repair_1", "failed") in subs

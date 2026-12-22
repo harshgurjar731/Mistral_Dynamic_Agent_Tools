@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Plus, Square, Trash2 } from "lucide-react";
 import { QK, errorMessage } from "@/api";
 import { remoteServersApi, type RemoteServer } from "@/api/remoteServers";

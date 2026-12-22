@@ -185,6 +185,12 @@ def _version_to_dict(row: WorkflowVersionRecord, *, with_definition: bool) -> di
         "revision_id": row.revision_id,
         "step_count": row.step_count,
         "created_at": _iso(row.created_at),
+        "stage": row.stage or "draft",
+        "stage_changed_at": _iso(row.stage_changed_at),
+        "promoted_by": row.promoted_by,
+        "drift_status": row.drift_status or None,
+        "drift_detail": _loads(row.drift_detail, None),
+        "has_manifest": bool(row.manifest_json),
     }
     if with_definition:
         out["definition"] = _loads(row.definition_json, None)
@@ -234,9 +240,14 @@ def record_version(workflow_name: str, definition: Any, *, source: str, label: s
 
 
 def _prune(db, workflow_name: str) -> None:
+    """Drop the oldest drafts past WORKFLOW_MAX_VERSIONS. A version that was verified,
+    shadowed, live or retired is kept: runs and manifests point at it (design §12.5)."""
+    from sqlalchemy import or_
+
     rows = (
         db.query(WorkflowVersionRecord.id)
-        .filter(WorkflowVersionRecord.workflow_name == workflow_name)
+        .filter(WorkflowVersionRecord.workflow_name == workflow_name,
+                or_(WorkflowVersionRecord.stage.is_(None), WorkflowVersionRecord.stage == "draft"))
         .order_by(WorkflowVersionRecord.version_no.desc())
         .offset(max(1, settings.WORKFLOW_MAX_VERSIONS))
         .all()

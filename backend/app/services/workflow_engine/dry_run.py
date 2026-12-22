@@ -51,9 +51,13 @@ def stub_result(step, variables: dict):
     started = time.time()
     kind = getattr(step.type, "value", step.type)
     if kind == "human_review":
-        output: Any = {"review": {"decision": "approved", "comment": "dry run — approved automatically",
+        from app.verification import context as verification
+
+        # A verification scenario says what the reviewer decides (design §11.3).
+        decision = verification.review_decision(step.id)
+        output: Any = {"review": {"decision": decision, "comment": f"dry run — {decision} automatically",
                                   "decided_by": "dry-run", "dry_run": True}}
-        preview = "Dry run: approved automatically"
+        preview = f"Dry run: {decision} automatically"
     else:
         from app.services.workflow_engine.step_runners import resolve_connector_arguments
 

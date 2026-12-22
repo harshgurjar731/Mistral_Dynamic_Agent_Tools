@@ -16,7 +16,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, ragApi } from "@/api";
 import type { ExtractionDraft, LibraryCard, RagDocument } from "@/types";
 import { Button } from "@/components/ui/button";

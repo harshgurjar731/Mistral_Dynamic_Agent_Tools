@@ -12,7 +12,7 @@
 import { useEffect, useRef } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { executionsApi, QK, reviewsApi } from "@/api";
 import type { HumanReview } from "@/api/knowledge";
 import { summariseError } from "@/components/workflows/live/runModel";
@@ -136,6 +136,7 @@ export function ExecutionWatcher() {
           description: body.length > 220 ? `${body.slice(0, 217)}…` : body,
           duration: 20_000,
           action: { label: "Open run", onClick: () => open(target) },
+          record: false,
         });
         desktopNotify(title, body, () => open(target));
       } else {
@@ -153,6 +154,7 @@ export function ExecutionWatcher() {
           description: body,
           duration: 10_000,
           action: { label: "View result", onClick: () => open(target) },
+          record: false,
         });
         desktopNotify(title, body, () => open(target));
       }
@@ -199,6 +201,7 @@ export function ExecutionWatcher() {
     if (toToast.length > 3) {
       toast.warning(`${toToast.length} workflow steps are waiting for a review`, {
         duration: Infinity,
+        record: false,
         action: {
           label: "Open inbox",
           onClick: () => open({ workflow_name: null, execution_id: "" }),
@@ -212,6 +215,7 @@ export function ExecutionWatcher() {
           description: n.body,
           duration: Infinity,
           action: { label: "Review now", onClick: () => open(n) },
+          record: false,
         });
       }
     }

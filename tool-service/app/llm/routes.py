@@ -88,13 +88,16 @@ _ROUTES: dict[str, ModelRoute] = {
     # G7 — blind recomputation of an activity example's expected output.
     "arbiter": ModelRoute("arbiter", PRIMARY, "high", timeout_ms=180_000,
                           fallback_model=FALLBACK),
+    # V9 — a second reading of passing code. The other model than the one that
+    # wrote it, so the two do not share a blind spot.
+    "review": ModelRoute("review", FALLBACK, "high", timeout_ms=180_000, fallback_model=PRIMARY),
     # Runtime — optional, clearly-labelled degraded answer for a failed tool.
     "runtime_fallback": ModelRoute("runtime_fallback", LIGHT, "none",
                                    temperature=0.2, timeout_ms=60_000),
 }
 
 #: Routes that write, repair, test or arbitrate code.
-CODE_ROLES = frozenset({"codegen", "repair", "codegen_fresh", "testplan", "arbiter"})
+CODE_ROLES = frozenset({"codegen", "repair", "codegen_fresh", "testplan", "arbiter", "review"})
 
 #: Model families never used for writing or checking tool and activity code.
 EXCLUDED_CODE_MODELS: tuple[str, ...] = ("codestral",)

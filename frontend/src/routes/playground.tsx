@@ -3,7 +3,7 @@ import { FeatureTitle } from "@/components/layout/FeatureText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bot, MessageSquare, Settings2, Sparkles, X } from "lucide-react";
 import { z } from "zod";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { createSSEStream, parseEventData } from "@/api/sse";
 import { Composer } from "@/components/chat/Composer";
 import { MessageList } from "@/components/chat/MessageList";

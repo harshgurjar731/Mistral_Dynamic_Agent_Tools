@@ -193,6 +193,8 @@ class WorkflowRun(BaseModel):
     result: Any = None
     step_results: list[StepResult] = Field(default_factory=list)
     variables: dict = Field(default_factory=dict)
+    #: The promoted version this run executed (design §12.5); None for the working definition.
+    version: Optional[int] = None
 
 
 # ── Request / Response schemas ────────────────────────────────────────────
@@ -208,6 +210,8 @@ class ExecuteWorkflowRequest(BaseModel):
     wait_for_result: bool = False
     timeout_seconds: Optional[int] = None
     execution_id: Optional[str] = None
+    #: "draft" runs the working definition even when a version is live (a person's test run).
+    version: Optional[str] = None
 
 
 class WorkflowExecutionResponse(BaseModel):
@@ -357,6 +361,11 @@ class DeploymentDynamicTool(BaseModel):
     secrets: list[str] = Field(default_factory=list)
     #: Packages beyond the standard library the code imports (pip names).
     requirements: list[str] = Field(default_factory=list)
+    #: "v3": ``run(inputs, ports)``, run in the isolated runner (design §5.4);
+    #: "v2": the legacy ``run(**kwargs)``.
+    contract: str = "v2"
+    #: v3 only: the operations the code may call, ``[{"ref", "effect"}]``.
+    ports: list[dict] = Field(default_factory=list)
 
 
 class DeploymentConnectorRef(BaseModel):
@@ -435,6 +444,9 @@ class DeploymentManifest(BaseModel):
     uses_sql_tools: bool = False
     #: The user's database connections the workflow uses (app.db_connections).
     databases: list[DeploymentDatabaseRef] = Field(default_factory=list)
+    #: Gateway operations (API, connector, queue, directory …) the workflow's
+    #: api/action steps and its v3 code call; the package's seed/gateway.json.
+    api_operations: list[str] = Field(default_factory=list)
     #: What the operator is asked for before the package can run.
     setup: list[DeploymentSetupField] = Field(default_factory=list)
     generated_at: str

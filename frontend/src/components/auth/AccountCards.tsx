@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Laptop, Loader2, LogOut, Monitor, Smartphone } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import type { BrowserSession } from "@/api/auth";
 import { errorMessage } from "@/api/client";
 import { Button } from "@/components/ui/button";

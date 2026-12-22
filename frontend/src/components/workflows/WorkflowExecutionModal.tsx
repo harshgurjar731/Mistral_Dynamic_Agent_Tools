@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Bot, Play, Send, User } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { workflowsApi, executionsApi, QK, errorMessage } from "@/api";
 import type { DocumentRef, WorkflowDefinition } from "@/types";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -195,6 +195,7 @@ export function WorkflowExecutionModal({
                 renderActions={fixStepActions(workflow, {
                   executionId: executionData?.execution_id,
                 })}
+                executionId={executionData?.execution_id}
               />
             </div>
           )}

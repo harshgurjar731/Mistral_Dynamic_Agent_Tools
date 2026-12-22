@@ -20,6 +20,8 @@ register it here:
 
 from app.build_prereqs.layer import BuildPrerequisitesLayer
 from app.layers.workflow.database_layer import DatabaseQueryLayer
+from app.layers.workflow.expression_step_layer import ExpressionStepLayer
+from app.layers.workflow.api_step_layer import ApiStepLayer
 from app.layers.workflow.database_contract_layer import DatabaseContractLayer
 from app.core.layer import ParallelGroup
 from app.core.pipeline import Pipeline
@@ -52,6 +54,8 @@ from app.layers.workflow.handover_layer import AgentHandoverLayer
 from app.core.concurrent import Concurrent, Lane
 from app.layers.workflow.topology_layer import PlanTopologyLayer
 from app.layers.workflow.scenario_blueprint_layer import ScenarioBlueprintLayer
+from app.layers.workflow.ir_compile_layer import IRCompileLayer
+from app.layers.workflow.ir_final_check_layer import IRFinalCheckLayer
 from app.layers.workflow.chain_check_layer import ActivityChainCheckLayer
 from app.layers.workflow.readiness_layer import ReadinessGateLayer
 from app.plan_review.layer import PlanReviewLayer
@@ -228,6 +232,9 @@ workflow_pipeline.add(Stage("plan", "Plan the agents",
     # The example runs: every activity is built against its part of them, and
     # the dry run starts from them (SCENARIO_FIRST).
     ScenarioBlueprintLayer(),
+    # The plan as a typed graph (IR_COMPILER): records typed from the connected
+    # systems, and what would fail at run time reported before review.
+    IRCompileLayer(),
 ]))
 workflow_pipeline.add(Stage("review", "Review the plan",
                             "The planned workflow — graph, data, requirements, what will be built — "
@@ -245,6 +252,11 @@ workflow_pipeline.add(Stage("build", "Build activities and agents",
     # group is built). PIPELINE_PARALLEL off: activities first, then agents.
     Concurrent("build_lanes", [
         Lane("activities", "Activities", [
+            # Steps calling a business system's API: one gateway operation (API_STEPS).
+            ApiStepLayer(),
+            # Validations, decisions and calculations as decision tables and
+            # transforms, checked before anything runs (EXPRESSION_STEPS).
+            ExpressionStepLayer(),
             ActivityGapLayer(),
             # The built activities, run together on the approved example runs;
             # one that gives the wrong result with the others is rebuilt (CHAIN_CHECK).
@@ -269,6 +281,9 @@ workflow_pipeline.add(Stage("assemble", "Assemble the workflow",
     DataFlowLayer(),
     # Its own decision: the run form's inputs and a valid, coherent example.
     InputSchemaLayer(),
+    # The plan's checks on the built steps (IR_COMPILER); data wiring from the
+    # compiled plan (IR_LOWERING).
+    IRFinalCheckLayer(),
 ]))
 workflow_pipeline.add(Stage("govern", "Govern",
                             "Exposure and gates traced; the workflow rules chosen.", [

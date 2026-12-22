@@ -140,9 +140,15 @@ def version_hash(spec_hash: str, code: str) -> str:
     return sha256(f"{spec_hash}:{code}".encode()).hexdigest()
 
 
-def write_module(code: str, name: str, version_no: int, content_hash: str) -> str:
-    """Prove the module imports, then move it into place atomically."""
-    problem = check_imports(code)
+def write_module(code: str, name: str, version_no: int, content_hash: str, contract: str = "v2") -> str:
+    """Prove the module imports, then move it into place atomically. Contract
+    v3 code is proven in the runner, where it will run (it imports ``ports``)."""
+    if contract == "v3":
+        from app.synthesis import runner_client
+
+        problem = runner_client.check_imports(code)
+    else:
+        problem = check_imports(code)
     if problem:
         raise RegistrationError(f"module failed to import in the sandbox: {problem}")
 
@@ -191,7 +197,8 @@ def create_version(
     taken = {v.version_no for v in versions_of(db, spec.name)}
     if version_no is None or version_no in taken:
         version_no = next_version_no(db, spec.name)
-    module_path = write_module(code, spec.name, version_no, row_hash) if status == "approved" else None
+    module_path = (write_module(code, spec.name, version_no, row_hash, spec.contract)
+                   if status == "approved" else None)
 
     record = ToolRecord(
         name=spec.name,
@@ -225,7 +232,7 @@ def approve(db: Session, record: ToolRecord) -> ToolRecord:
     """Approve a pending version: install its module and make it active."""
     if not record.module_path or not os.path.exists(record.module_path):
         record.module_path = write_module(record.source_code, record.name,
-                                          record.version_no or 1, record.hash)
+                                          record.version_no or 1, record.hash, spec_of(record).contract)
     record.status = "approved"
     db.commit()
     activate(db, record)
@@ -261,7 +268,7 @@ def load(record: ToolRecord, *, force: bool = False) -> Callable:
         if not record.module_path or not os.path.exists(record.module_path):
             if record.status == "approved" and record.source_code:
                 record.module_path = write_module(record.source_code, record.name,
-                                                  key[1], record.hash)
+                                                  key[1], record.hash, spec_of(record).contract)
             else:
                 raise RegistrationError(f"'{record.name}' v{key[1]} has no module on disk")
         module_name = f"dyn_{record.name}_v{key[1]}"

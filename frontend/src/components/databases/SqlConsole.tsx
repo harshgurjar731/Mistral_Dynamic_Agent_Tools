@@ -7,12 +7,12 @@
  * undoes it. Statements that drop or empty tables are listed for confirmation
  * before anything runs. A read-only connection runs SELECT only.
  *
- * Backend: POST /api/databases/{name}/sql and /sql/files
+ * Backend: POST /api/gateway/databases/{name}/sql and /sql/files
  * (app/db_connections/console.py).
  */
 import { useState, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import {
   AlertTriangle,
   ArrowDown,

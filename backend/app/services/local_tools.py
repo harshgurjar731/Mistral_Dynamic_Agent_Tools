@@ -25,7 +25,9 @@ instead, which then runs it exactly as before:
 * it declares secrets the vault cannot supply, and the Tool Service's own
   environment may (``VAULT_ENV_FALLBACK``);
 * its module cannot be loaded here — usually a package the Tool Service has
-  and the backend does not. That version is remembered and not retried.
+  and the backend does not. That version is remembered and not retried;
+* it is a legacy (contract v2) activity (phase 7): activities never run in
+  this process, unless ``LEGACY_ACTIVITIES_IN_PROCESS`` is on while migrating.
 
 Lookups are cached for ``_TTL`` seconds and dropped whenever the platform
 approves, rejects, edits, activates or deletes a tool (``forget``).
@@ -171,12 +173,16 @@ def _compile(record: dict) -> Callable:
 
 
 def _entry(record: dict) -> dict:
+    spec = record.get("spec") if isinstance(record.get("spec"), dict) else {}
     return {
         "version_no": int(record.get("version_no") or 1),
         "purpose": record.get("purpose") or "tool",
         "schema": record.get("schema") or {},
         "output_schema": record.get("output_schema"),
         "secrets": [str(s) for s in (record.get("secrets") or []) if str(s).strip()],
+        # Contract v3 (design §5.4): run in the isolated runner with these ports.
+        "contract": str(spec.get("contract") or "v2"),
+        "ports": [p for p in (spec.get("ports") or []) if isinstance(p, dict)],
     }
 
 
@@ -216,6 +222,16 @@ async def execute(tool_name: str, arguments: dict, version: int | None = None) -
     if "_needs_file_write" in source:
         return None
     entry = _entry(record)
+    from app.services import bundled_tools
+
+    if bundled_tools.is_ported(entry):
+        # v3 code never runs in this process: the runner, with a run token.
+        logger.info("Executing tool in the runner: %s v%s", name, entry["version_no"])
+        return await asyncio.to_thread(bundled_tools.run_ported, name, entry, arguments, source)
+    if entry["purpose"] == "activity" and not settings.LEGACY_ACTIVITIES_IN_PROCESS:
+        # Phase 7: an activity never runs in this process. The Tool Service runs a
+        # legacy one in the runner, without a network (or says it must be rebuilt).
+        return None
     if entry["purpose"] != "activity" and await _tool_service_fallback_on():
         return None
 
@@ -230,8 +246,6 @@ async def execute(tool_name: str, arguments: dict, version: int | None = None) -
     except ImportError as e:
         logger.info("Tool '%s' v%s runs in the Tool Service: %s", name, entry["version_no"], e)
         return None
-
-    from app.services import bundled_tools
 
     logger.info("Executing tool in the backend: %s v%s", name, entry["version_no"])
     scrub = values if (values and settings.VAULT_REDACT_RESULTS) else None

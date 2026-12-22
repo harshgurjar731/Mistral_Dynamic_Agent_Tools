@@ -71,6 +71,12 @@ class ConnectionParts:
     options: dict = field(default_factory=dict)
 
 
+
+def _numbered(column: dict) -> bool:
+    """A sequence or identity column (as SQLAlchemy's inspector reports it)."""
+    default = str(column.get("default") or "").lower()
+    return bool(column.get("identity")) or "nextval(" in default or "identity" in default
+
 def engines_catalogue() -> list[dict]:
     """For the connection form: each engine, its default port, and whether its
     driver is installed here."""
@@ -274,7 +280,9 @@ def introspect(url: str, *, schema: str = "", tables: Optional[list[str]] = None
                     continue
                 out.append({"name": name, "columns": [
                     {"name": c["name"], "type": str(c.get("type")), "nullable": bool(c.get("nullable", True)),
-                     "primary_key": c["name"] in pk}
+                     "primary_key": c["name"] in pk,
+                     # The database gives it its value: an INSERT leaves it out.
+                     **({"generated": True} if _numbered(c) else {})}
                     for c in cols[:MAX_COLUMNS]]})
             return out
     except EngineError:

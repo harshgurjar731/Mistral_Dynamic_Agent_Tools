@@ -1,4 +1,4 @@
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Copy, Loader2, MoreHorizontal, Pencil, PlugZap, Trash2 } from "lucide-react";
 import type { CheckReport, RemoteServer } from "@/api/remoteServers";
 import { Button } from "@/components/ui/button";

@@ -80,9 +80,30 @@ class WorkflowVersionRecord(Base):
     step_count = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, server_default=func.now())
 
+    # Promotion (design §11.6, §12.5): draft → verified → shadow → live → retired.
+    #: A version that has never been promoted is a draft; drafts are pruned, the rest kept.
+    stage = Column(String, nullable=True, default="draft")
+    stage_changed_at = Column(DateTime, nullable=True)
+    promoted_by = Column(String, nullable=True)
+    #: What the version was verified and promoted with: operations, fingerprints of the
+    #: tables its statements name, the verification run (§12.5).
+    manifest_json = Column(Text, nullable=True)
+    #: The typed graph the version was compiled from (§8.5), when the build made one.
+    ir_json = Column(Text, nullable=True)
+    #: Drift (§13.2): ok | at_risk | blocked, with the changes that caused it.
+    drift_status = Column(String, nullable=True)
+    drift_detail = Column(Text, nullable=True)
+
     __table_args__ = (
         Index("ix_workflow_versions_name_no", "workflow_name", "version_no", unique=True),
     )
+
+
+#: Columns added to workflow_versions after it first shipped (create_all never alters a table).
+_VERSION_COLUMNS = {
+    "stage": "VARCHAR", "stage_changed_at": "TIMESTAMP", "promoted_by": "VARCHAR",
+    "manifest_json": "TEXT", "ir_json": "TEXT", "drift_status": "VARCHAR", "drift_detail": "TEXT",
+}
 
 
 def ensure_schema() -> None:
@@ -93,6 +114,7 @@ def ensure_schema() -> None:
 
     if SessionLocal is None:
         return
+    _add_version_columns()
     db = SessionLocal()
     try:
         existing = {row[1] for row in db.execute(text("PRAGMA table_info(workflow_revisions)"))}
@@ -105,3 +127,25 @@ def ensure_schema() -> None:
         logging.getLogger(__name__).warning("Could not migrate workflow_revisions: %s", e)
     finally:
         db.close()
+
+
+def _add_version_columns() -> None:
+    """The promotion and drift columns, on any database engine."""
+    import logging
+
+    from sqlalchemy import inspect, text
+
+    from app.database import engine
+
+    if engine is None:
+        return
+    try:
+        if "workflow_versions" not in inspect(engine).get_table_names():
+            return
+        with engine.begin() as conn:
+            have = {c["name"] for c in inspect(conn).get_columns("workflow_versions")}
+            for column, ddl in _VERSION_COLUMNS.items():
+                if column not in have:
+                    conn.execute(text(f'ALTER TABLE workflow_versions ADD COLUMN {column} {ddl}'))
+    except Exception as e:  # noqa: BLE001 — promotion is unavailable, nothing else is
+        logging.getLogger(__name__).warning("Could not add the promotion columns: %s", e)

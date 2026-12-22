@@ -99,15 +99,18 @@ class InputSchemaLayer(WorkflowDecisionLayer):
         return await super().process(ctx, next)
 
     async def apostconditions(self, ctx: PipelineContext) -> list[str]:
-        """The example's database lookups find a row (each tried, rolled back)."""
-        data = ctx.metadata.get(DATABASE_KEY)
-        if not data or not data.get("queries"):
-            return []
-        from app.db_connections import scenario_data
+        """The example holds only values the database allows, and its database
+        lookups find a row (each tried, rolled back)."""
         from app.workflow_inputs.designer import example_payload_of
 
         payload = example_payload_of((ctx.workflow_spec.dag or {}).get("input_schema") or [])
-        return await asyncio.to_thread(scenario_data.example_problems, payload, data)
+        problems = await asyncio.to_thread(_allowed_value_problems, ctx, payload)
+        data = ctx.metadata.get(DATABASE_KEY)
+        if not data or not data.get("queries"):
+            return problems
+        from app.db_connections import scenario_data
+
+        return problems + await asyncio.to_thread(scenario_data.example_problems, payload, data)
 
     def build_prompt(self, ctx: PipelineContext) -> tuple[str, str]:
         from app.prompts_decisions import INPUT_SCHEMA_SYSTEM_PROMPT
@@ -191,6 +194,16 @@ class InputSchemaLayer(WorkflowDecisionLayer):
             "example_payload": example_payload_of(fields),
             "reasoning": ctx.workflow_spec.rationale.get("input_schema", ""),
         }, default=str))
+
+
+def _allowed_value_problems(ctx: PipelineContext, payload: dict) -> list[str]:
+    """Example input values the database does not allow (each input is a record)."""
+    from app.layers.workflow.scenario_blueprint_layer import domain_problems
+
+    out: list[str] = []
+    for name, value in (payload or {}).items():
+        out += domain_problems(ctx, name, value)
+    return out
 
 
 def _approved_example_block(ctx: PipelineContext) -> str:

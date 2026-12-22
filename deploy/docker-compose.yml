@@ -1,5 +1,10 @@
 # Full production stack for a single VM (e.g. Azure).
 #
+# Besides the app: "runner" runs generated code, one gVisor container per call
+# (design §5), on the internal network "runner-net" whose only other member is
+# the backend (the gateway); "copydb" is the PostgreSQL server test copies of
+# PostgreSQL databases are made on (verification on copies, design §7.2).
+#
 #   cd deploy
 #   cp .env.example .env        # then fill in MISTRAL_API_KEY etc.
 #   docker compose up -d --build
@@ -44,6 +49,7 @@ services:
       args:
         WITH_MISTRAL_WORKFLOWS: ${WITH_MISTRAL_WORKFLOWS:-true}
         WITH_BREV_CLI: ${WITH_BREV_CLI:-true}
+        WITH_ADAPTERS: ${WITH_ADAPTERS:-true}
     restart: unless-stopped
     # Shutdown closes runs cleanly: cancelled plans remove the agents they made
     # and open workflow runs are recorded as interrupted. Docker's default 10 s
@@ -58,6 +64,16 @@ services:
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set NEO4J_PASSWORD in deploy/.env}
       DATABASE_URL: sqlite:////srv/data/sql_app.db
       MISTRAL_WORKFLOWS_DIR: ../mistral_workflows
+      # Generated code runs in the runner; it reaches systems only through the
+      # gateway, which step containers call on runner-net.
+      RUNNER_URL: http://runner:9100
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?set RUNNER_TOKEN in deploy/.env}
+      GATEWAY_RUNNER_URL: http://backend:8000/gateway
+      # Test copies of PostgreSQL databases (template clones on copydb).
+      SYSTEMS_COPY_SERVER_URL: postgresql+psycopg2://postgres:${COPY_DB_PASSWORD:?set COPY_DB_PASSWORD in deploy/.env}@copydb:5432/postgres
+    networks:
+      - default
+      - runner-net
     volumes:
       - backend-data:/srv/data
       - backend-uploads:/srv/backend/uploads
@@ -72,6 +88,12 @@ services:
         condition: service_healthy
       neo4j:
         condition: service_healthy
+      # Started, not healthy: an unusable runner shows in the build prerequisites
+      # instead of keeping the whole app down.
+      runner:
+        condition: service_started
+      copydb:
+        condition: service_healthy
 
   tool-service:
     build:
@@ -81,6 +103,9 @@ services:
     environment:
       DATABASE_URL: sqlite:////app/db/tool_service.db
       PUBLIC_DOCUMENTS_BASE_URL: ${PUBLIC_URL:-}/documents
+      # Contract v3 code is tested in the runner, not in this container.
+      RUNNER_URL: http://runner:9100
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?set RUNNER_TOKEN in deploy/.env}
     volumes:
       - tool-data:/app/dynamic_tools
       - tool-db:/app/db
@@ -91,6 +116,45 @@ services:
       timeout: 5s
       retries: 8
       start_period: 30s
+
+  # Runs generated code: one container per call from the runner-base image,
+  # through the host's Docker, under gVisor (runsc — deploy/azure/vm-setup.sh
+  # installs it). Step containers join runner-net only: no internet, and the
+  # backend's gateway as the one service they can reach.
+  runner:
+    build:
+      context: ../runner
+    restart: unless-stopped
+    environment:
+      RUNNER_ISOLATION: ${RUNNER_ISOLATION:-gvisor}
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?set RUNNER_TOKEN in deploy/.env}
+      RUNNER_NETWORK: runner-net
+      RUNNER_IMAGE: runner-base:latest
+      RUNNER_GATEWAY_URL: http://backend:8000/gateway
+      RUNNER_MAX_CONTAINERS: ${RUNNER_MAX_CONTAINERS:-16}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request,sys; sys.exit(0 if json.load(urllib.request.urlopen('http://127.0.0.1:9100/v1/health', timeout=4)).get('status') == 'ok' else 1)"]
+      interval: 15s
+      timeout: 6s
+      retries: 8
+      start_period: 20s
+
+  # Test copies of PostgreSQL databases: a snapshot database per source, and a
+  # template clone per verification scenario, dropped after the run.
+  copydb:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${COPY_DB_PASSWORD:?set COPY_DB_PASSWORD in deploy/.env}
+    volumes:
+      - copydb-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
 
   neo4j:
     image: neo4j:5-community
@@ -115,6 +179,14 @@ services:
       retries: 12
       start_period: 30s
 
+networks:
+  default:
+  # Fixed name: the runner starts step containers with --network runner-net.
+  # Internal: no route to the internet; the backend (gateway) is the only service on it.
+  runner-net:
+    name: runner-net
+    internal: true
+
 volumes:
   caddy-data:
   caddy-config:
@@ -127,3 +199,4 @@ volumes:
   tool-docs:
   neo4j-data:
   neo4j-logs:
+  copydb-data:

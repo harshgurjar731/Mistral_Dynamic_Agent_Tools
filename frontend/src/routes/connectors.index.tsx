@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { FeatureDescription, FeatureTitle } from "@/components/layout/FeatureText";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Plug, Plus, Search, Trash2, Loader2, Wrench, Shield, Eye, FolderOpen } from "lucide-react";
 import { connectorsApi, QK, errorMessage } from "@/api";
 import type { Connector } from "@/types";

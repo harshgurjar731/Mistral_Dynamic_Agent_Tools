@@ -20,6 +20,7 @@ there.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -373,10 +374,13 @@ class SpecAuthoringLayer:
         ctx.emit("author", ("re-authoring after: " + "; ".join(ctx.issues)[:300]) if ctx.issues
                  else f"writing the {ctx.profile.noun} specification")
         try:
+            from app.layers.codegen import v3 as contract_v3
+            from app.prompts_codegen import for_contract
             from app.safety import apply as safety
 
+            system = for_contract(ctx.profile.author_system, contract_v3.enabled())
             raw = await decide(ctx.client, route="spec_author",
-                               system=safety.apply(ctx.profile.author_system, "spec_authoring"),
+                               system=safety.apply(system, "spec_authoring"),
                                user=user, phase="spec authoring")
             data = parse_json(raw, None)
         except Exception as e:  # noqa: BLE001
@@ -386,6 +390,9 @@ class SpecAuthoringLayer:
             ctx.finish("failed", "The specification author returned no usable JSON.")
             return
         ctx.requirement = requirement_from_answer(data, ctx.need, ctx.normalised)
+        from app.layers.codegen import v3
+
+        v3.apply(ctx.requirement, ctx.need)
         ctx.issues = []
 
 
@@ -739,7 +746,18 @@ class SubmitAndTrackLayer:
             ctx.emit("build", str(event.get("message", ""))[:300],
                      build_stage=event.get("stage"), data=event.get("data"))
 
-        ctx.build = await tool_resolver.run_synthesis(req.as_request(), on_event=relay)
+        from app.layers.codegen import v3
+
+        copy_set = None
+        if req.contract == "v3" and req.ports:
+            req.test_gateway, copy_set = await asyncio.to_thread(v3.test_gateway, req)
+            if req.test_gateway:
+                ctx.emit("submit", f"testing through the gateway in {req.test_gateway['mode']} mode")
+        try:
+            ctx.build = await tool_resolver.run_synthesis(req.as_request(with_gateway=True), on_event=relay)
+        finally:
+            req.test_gateway = {}
+            await asyncio.to_thread(v3.release, copy_set)
         kept = keep_corrections(ctx.need, req.examples or [], ctx.build)
         if kept:
             ctx.emit("corrected", f"{kept} fixed worked example(s) take the tool service's "

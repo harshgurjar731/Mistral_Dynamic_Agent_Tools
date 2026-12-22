@@ -1,0 +1,126 @@
+{
+ "SH-700093": {
+  "shipment": {
+   "shipment_no": "SH-700093",
+   "transport_arrangement": "ship_to_customer",
+   "carrier_code": "WGRD",
+   "promise_date": "2026-12-16",
+   "shipment_status": "in_transit",
+   "asn_sent_at": "2026-12-08T10:54:59",
+   "departed_at": "2026-12-08T08:41:04",
+   "delivered_at": null
+  },
+  "receipt_count": 0,
+  "shipment_lines": [
+   {
+    "order_no": "SO-100253",
+    "line_no": 1,
+    "shipped_qty": 2,
+    "unit_price": "780.00",
+    "item_no": "CMP-CTRL-7",
+    "line_status": "shipped"
+   }
+  ]
+ },
+ "SH-700019": {
+  "shipment": {
+   "shipment_no": "SH-700019",
+   "transport_arrangement": "inter_unit_facility",
+   "carrier_code": "BLUW",
+   "promise_date": "2026-12-22",
+   "shipment_status": "in_transit",
+   "asn_sent_at": "2026-11-23T22:15:16",
+   "departed_at": "2026-11-23T19:43:01",
+   "delivered_at": null
+  },
+  "receipt_count": 0,
+  "shipment_lines": [
+   {
+    "order_no": "RP-500018",
+    "line_no": 1,
+    "shipped_qty": 19,
+    "unit_price": "465.00",
+    "item_no": "KIT-SVC-100",
+    "line_status": "shipped"
+   },
+   {
+    "order_no": "RP-500018",
+    "line_no": 2,
+    "shipped_qty": 38,
+    "unit_price": "7400.00",
+    "item_no": "CMP-ENG-4C",
+    "line_status": "shipped"
+   }
+  ]
+ },
+ "SH-700206": {
+  "shipment": {
+   "shipment_no": "SH-700206",
+   "transport_arrangement": "ship_to_customer",
+   "carrier_code": "MERD",
+   "promise_date": "2026-12-20",
+   "shipment_status": "picking",
+   "asn_sent_at": null,
+   "departed_at": null,
+   "delivered_at": null
+  },
+  "receipt_count": 0,
+  "shipment_lines": [
+   {
+    "order_no": "SO-100255",
+    "line_no": 1,
+    "shipped_qty": 24,
+    "unit_price": "3350.00",
+    "item_no": "KIT-PARALLEL",
+    "line_status": "reserved"
+   },
+   {
+    "order_no": "SO-100255",
+    "line_no": 2,
+    "shipped_qty": 5,
+    "unit_price": "3200.00",
+    "item_no": "CMP-ALT-45",
+    "line_status": "reserved"
+   },
+   {
+    "order_no": "SO-100255",
+    "line_no": 3,
+    "shipped_qty": 4,
+    "unit_price": "1850.00",
+    "item_no": "GEN-7KVA-P",
+    "line_status": "reserved"
+   },
+   {
+    "order_no": "SO-100255",
+    "line_no": 4,
+    "shipped_qty": 9,
+    "unit_price": "5900.00",
+    "item_no": "CMP-ALT-100",
+    "line_status": "reserved"
+   }
+  ]
+ },
+ "SH-700151": {
+  "shipment": {
+   "shipment_no": "SH-700151",
+   "transport_arrangement": "ship_to_customer",
+   "carrier_code": "MERD",
+   "promise_date": "2026-12-07",
+   "shipment_status": "delivered",
+   "asn_sent_at": "2026-12-06T23:35:37",
+   "departed_at": "2026-12-06T22:34:32",
+   "delivered_at": "2026-12-08T04:10:34"
+  },
+  "receipt_count": 1,
+  "shipment_lines": [
+   {
+    "order_no": "SO-100252",
+    "line_no": 1,
+    "shipped_qty": 2,
+    "unit_price": "1450.00",
+    "item_no": "CMP-RAD-L",
+    "line_status": "invoiced"
+   }
+  ]
+ }
+}

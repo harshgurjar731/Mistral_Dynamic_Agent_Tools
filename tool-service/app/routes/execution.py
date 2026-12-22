@@ -34,7 +34,8 @@ def execute(tool_name: str, request: ExecuteRequest, db: Session = Depends(get_d
     """
     result = execute_tool(db=db, tool_name=tool_name, arguments=request.arguments,
                           version=request.version, secrets=request.secrets,
-                          secret_names=request.secret_names, vault=request.vault)
+                          secret_names=request.secret_names, vault=request.vault,
+                          gateway=request.gateway)
 
     if result.get("reason") == "secrets_required":
         # Not an error: the caller resolves these from its vault and calls again.

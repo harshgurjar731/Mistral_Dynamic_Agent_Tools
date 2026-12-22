@@ -1,0 +1,11 @@
+# The image every code step runs in (design §5.6): Python, the ports SDK and the
+# entrypoint, nothing else. A step that declares packages gets an image built
+# FROM this one with its lockfile (`pip install --require-hashes`).
+FROM python:3.11-slim
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin step \
+ && pip install --no-cache-dir "python-dateutil>=2.8" "jsonschema>=4.20" "pydantic>=2"
+COPY entrypoint.py /opt/runner/entrypoint.py
+COPY ports /opt/runner/ports
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0
+USER 10001:10001
+WORKDIR /tmp

@@ -147,6 +147,30 @@ const ITEMS: NavItem[] = [
     },
   },
   {
+    label: "API connections",
+    to: "/connections",
+    group: "integrations",
+    icon: Plug,
+    page: {
+      title: "API connections",
+      description:
+        "Services, MCP servers, queues and directories that workflow steps reach through the gateway.",
+      tab: "API connections",
+    },
+  },
+  {
+    label: "Systems",
+    to: "/systems",
+    group: "integrations",
+    icon: Network,
+    page: {
+      title: "Systems",
+      description:
+        "What each connected system holds: its tables, fields, allowed values and personal data.",
+      tab: "Systems",
+    },
+  },
+  {
     label: "Rules",
     to: "/rules",
     group: "operate",

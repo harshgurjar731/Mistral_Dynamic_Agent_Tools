@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { AlertTriangle, ExternalLink, Loader2, Play } from "lucide-react";
 import { QK, errorMessage, workflowsApi } from "@/api";
 import { remoteServersApi, type RemoteRunResponse, type RemoteServer } from "@/api/remoteServers";

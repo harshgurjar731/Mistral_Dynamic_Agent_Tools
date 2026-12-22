@@ -155,6 +155,8 @@ _KEYED = ("def run(**kwargs):\n"
 def test_vault_callers_are_asked_for_secrets_and_win_over_the_environment(clean_db, monkeypatch):
     from app.config import settings
 
+    # The legacy in-process path, kept while activities are migrated (phase 7).
+    monkeypatch.setattr(settings, "LEGACY_ACTIVITIES_IN_PROCESS", True)
     _install(clean_db, gst_spec(secrets=["GST_API_KEY"], output_schema=None), _KEYED)
 
     # A caller with a vault, which has not looked the names up yet, is told them.
@@ -184,3 +186,36 @@ def test_listings_carry_the_secret_names_but_not_the_spec(clean_db):
     listed = _record_to_response(record, full=False)
     assert listed.secrets == ["GST_API_KEY"] and listed.spec is None
     assert _record_to_response(record).spec["secrets"] == ["GST_API_KEY"]
+
+
+# ── Phase 7: activities never run in this process ─────────────────────────
+
+
+def test_a_legacy_activity_runs_in_the_runner_without_a_network(clean_db):
+    _install(clean_db, gst_spec(), GOOD_GST)
+    out = execute_tool(clean_db, "apply_gst", {"subtotal": 100})
+    assert out["result"]["status"] == "success" and out["result"]["data"]["grand_total"] == 118.0
+    assert out["isolation"] == "process"    # the runner's core, here as a child process
+
+
+def test_a_legacy_activity_that_reaches_a_system_must_be_rebuilt(clean_db, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "LEGACY_ACTIVITIES_IN_PROCESS", False)
+    _install(clean_db, gst_spec(secrets=["GST_API_KEY"], output_schema=None), _KEYED)
+    out = execute_tool(clean_db, "apply_gst", {"subtotal": 100})
+    assert out["result"]["error_type"] == "legacy_activity"
+    assert "GST_API_KEY" in out["result"]["message"] and "rebuild" in out["result"]["message"]
+
+
+def test_legacy_activities_are_reported(clean_db):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    _install(clean_db, gst_spec(), GOOD_GST)
+    _install(clean_db, gst_spec(name="keyed_gst", secrets=["GST_API_KEY"], output_schema=None), _KEYED)
+    report = TestClient(app).get("/tools/legacy-activities").json()
+    by_name = {a["name"]: a for a in report["activities"]}
+    assert by_name["apply_gst"]["reaches"] is None
+    assert "GST_API_KEY" in by_name["keyed_gst"]["reaches"] and report["must_rebuild"] >= 1

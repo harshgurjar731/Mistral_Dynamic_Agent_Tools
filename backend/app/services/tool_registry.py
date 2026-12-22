@@ -553,7 +553,12 @@ async def _route_tool(tool_name: str, arguments: dict, version: int | None = Non
 
     if database_queries.is_query_tool(tool_name):
         logger.info("Executing database query activity: %s", tool_name)
-        return await asyncio.to_thread(database_queries.execute, tool_name, arguments)
+        from app import gateway
+
+        # The call context is taken here, on the step's own task: the run,
+        # the step, the workspace and whether this is a dry run.
+        ctx = gateway.current() if gateway.enabled() else None
+        return await asyncio.to_thread(database_queries.execute, tool_name, arguments, ctx)
 
     # Tier 2a: a deployment package's own tool and activity code, in-process.
     from app.services import bundled_tools

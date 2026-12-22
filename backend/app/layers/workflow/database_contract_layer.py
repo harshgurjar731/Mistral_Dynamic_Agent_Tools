@@ -54,6 +54,73 @@ SOURCES_KEY = "database_contract_sources"
 _ORIGINAL_KEY = "_database_contract_original"
 _CONTEXT_KEY = "_database_contract_context"
 _ANSWER_KEY = "_database_contract_answer"
+#: The last applied answer's per-record parts, so a repair that answers only for
+#: the records with problems keeps the others as they were.
+_LAST_KEY = "_database_contract_last"
+#: Fields the settle step put back (they had disappeared without a word).
+RESTORED_KEY = "database_contract_restored"
+
+_ARROW = re.compile(r"^\s*([A-Za-z_][\w]*)\s*(?:->|→|=>|from|in)\s*([A-Za-z_][\w]*)\s*$", re.I)
+
+
+def normalise_source(src: str) -> str:
+    """A source as ``table.column``, ``computed: …``, ``input: …`` or ``agent: …``.
+    Models also write ``column -> table``, ``table(column)`` and
+    ``table.column (joined on …)``; those are put in the one form the check reads."""
+    text = str(src or "").strip()
+    if text.lower().startswith(("computed", "input", "agent")):
+        return text
+    m = _ARROW.match(text)
+    if m:
+        return f"{m.group(2)}.{m.group(1)}"
+    m = re.match(r"^\s*([A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*)\s*\)\s*$", text)
+    if m:
+        return f"{m.group(1)}.{m.group(2)}"
+    # A leading (schema.)table.column followed by words, not by an expression.
+    m = re.match(r"^\s*((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*\.[A-Za-z_]\w*)\b(.*)$", text, re.S)
+    if m and not re.search(r"[+\-*/|]|\b(case|sum|count|coalesce|concat|max|min|avg)\b", m.group(2).lower()):
+        return m.group(1)
+    return text
+
+
+def _set_leaf(schema: dict, path: str, leaf: dict) -> bool:
+    """Put ``leaf`` at ``path`` (``a.b[].c``) in ``schema``, optional; False when
+    a container on the way is gone or is not an object."""
+    parts = path.replace("[]", ".[]").split(".")
+    node = schema
+    for i, part in enumerate(parts):
+        last = i == len(parts) - 1
+        if part == "[]":
+            node = node.get("items") if isinstance(node, dict) else None
+            if not isinstance(node, dict):
+                return False
+            continue
+        if not isinstance(node, dict) or not (node.get("type") in ("object", ["object", "null"]) or
+                                              "properties" in node):
+            return False
+        props = node.setdefault("properties", {})
+        if last:
+            props[part] = copy.deepcopy(leaf)
+            return True
+        nxt = props.get(part)
+        if not isinstance(nxt, dict):
+            return False
+        node = nxt
+    return False
+
+
+def restore_lost(original: dict, revised: dict, accounted: list[str]) -> list[str]:
+    """Put back, as optional, every field of ``original`` that ``revised`` lost
+    without listing it as renamed or dropped. Returns the paths put back."""
+    have = {p for p, _, _ in leaves(revised)}
+    put_back = []
+    for path, leaf, _ in leaves(original):
+        if path in have or any(path == k or path.startswith(k + ".") or path.startswith(k + "[]")
+                               for k in accounted):
+            continue
+        if _set_leaf(revised, path, leaf):
+            put_back.append(path)
+    return put_back
 
 SYSTEM_PROMPT = """\
 You align a workflow's data contract with the user's real database, before any
@@ -101,7 +168,11 @@ Return ONLY JSON:
  "sources": {"<record>.<field path>": "<table>.<column>" | "computed: <how>" | "input: <record.field>" | "agent: <what it decides>"},
  "renamed": {"<record>.<old field path>": "<new field path>"},
  "dropped": [{"field": "<record>.<old field path>", "why": "<reason>"}],
- "reasoning": "<what changed and why>"}"""
+ "reasoning": "<what changed and why>"}
+When repairing, you may return only the records with problems (with their
+sources, renamed and dropped): the records you leave out stay as you last gave
+them. A field you lose without listing it under renamed or dropped is put back
+as optional."""
 
 USER_PROMPT = """\
 GOAL: {goal}
@@ -377,32 +448,56 @@ class DatabaseContractLayer(WorkflowDecisionLayer):
 
         spec = ctx.workflow_spec
         aligned = targets(ctx)
-        # From the original every time: a repair replaces the last answer.
+        # From the original every time; a record the answer does not revise
+        # keeps the last answer's version (a repair may answer for the records
+        # with problems only).
         contract = copy.deepcopy(ctx.metadata[_ORIGINAL_KEY])
-        revised = data.get("records") if isinstance(data.get("records"), dict) else {}
-        for rec, schema in revised.items():
-            if rec in aligned and isinstance(schema, dict):
-                contract["records"][rec]["schema"] = _clean_schema(schema) or schema
-        spec.data_contract = contract
-
+        last = ctx.metadata.get(_LAST_KEY) or {"records": {}, "sources": {}, "renamed": {}, "dropped": {}}
+        revised = {r: sc for r, sc in (data.get("records") if isinstance(data.get("records"), dict)
+                                       else {}).items() if r in aligned and isinstance(sc, dict)}
         sources: dict[str, dict[str, str]] = {}
         for key, src in (data.get("sources") or {}).items() if isinstance(data.get("sources"), dict) else []:
             rec, path = split_key(key)
             if rec in aligned and path and str(src or "").strip():
-                sources.setdefault(rec, {})[path] = str(src).strip()
-        ctx.metadata[SOURCES_KEY] = sources
-        renamed = {}
+                sources.setdefault(rec, {})[path] = normalise_source(str(src))
+        renamed: dict = {}
         for key, new in (data.get("renamed") or {}).items() if isinstance(data.get("renamed"), dict) else []:
             rec, path = split_key(key)
             if rec in aligned and path:
                 renamed.setdefault(rec, {})[path] = str(new or "")
-        dropped = {}
+        dropped: dict = {}
         for item in data.get("dropped") or [] if isinstance(data.get("dropped"), list) else []:
             rec, path = split_key((item or {}).get("field") if isinstance(item, dict) else item)
             if rec in aligned and path:
                 dropped.setdefault(rec, {})[path] = str((item or {}).get("why") or "") \
                     if isinstance(item, dict) else ""
+        for rec in aligned:
+            if rec in revised:
+                continue
+            if rec in last["records"]:
+                revised[rec] = copy.deepcopy(last["records"][rec])
+                for part, into in (("sources", sources), ("renamed", renamed), ("dropped", dropped)):
+                    if last[part].get(rec) and rec not in into:
+                        into[rec] = dict(last[part][rec])
+        restored: dict[str, list[str]] = {}
+        for rec, schema in revised.items():
+            clean = _clean_schema(schema) or schema
+            accounted = [*renamed.get(rec, {}), *dropped.get(rec, {})]
+            back = restore_lost(contract["records"][rec].get("schema") or {}, clean, accounted)
+            if back:
+                restored[rec] = back
+            contract["records"][rec]["schema"] = clean
+            # A source for something that is not a field (a list, a removed field)
+            # names nothing to fill: dropped, not argued over.
+            fields = {p for p, _, _ in leaves(clean)}
+            if rec in sources:
+                sources[rec] = {p: v for p, v in sources[rec].items() if p in fields}
+        spec.data_contract = contract
+        ctx.metadata[SOURCES_KEY] = sources
+        ctx.metadata[RESTORED_KEY] = restored
         ctx.metadata[_ANSWER_KEY] = {"renamed": renamed, "dropped": dropped}
+        ctx.metadata[_LAST_KEY] = {"records": copy.deepcopy(revised), "sources": copy.deepcopy(sources),
+                                   "renamed": copy.deepcopy(renamed), "dropped": copy.deepcopy(dropped)}
 
         ctx.emit("database_contract", json.dumps({
             "records": [{"name": rec,
@@ -411,7 +506,8 @@ class DatabaseContractLayer(WorkflowDecisionLayer):
                          "fields": [p for p, _, _ in leaves((contract["records"][rec].get("schema")))],
                          "sources": sources.get(rec, {}),
                          "renamed": renamed.get(rec, {}),
-                         "dropped": dropped.get(rec, {})} for rec in aligned],
+                         "dropped": dropped.get(rec, {}),
+                         "restored": restored.get(rec, [])} for rec in aligned],
             "reasoning": str(data.get("reasoning") or ""),
         }, default=str))
 

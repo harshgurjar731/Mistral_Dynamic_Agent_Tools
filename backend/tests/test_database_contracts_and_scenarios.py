@@ -23,6 +23,7 @@ from app.core.specs import CapabilitySpec, WorkflowSpec
 from app.db_connections import engines, queries, scenario_data, store
 
 from tests.test_build_prereqs import vault  # noqa: F401 — fixture
+from tests.test_gateway import gw  # noqa: F401 — fixture
 from tests.test_integrations_and_databases import dbs  # noqa: F401 — fixture
 
 LINE = {"type": "object", "properties": {
@@ -314,3 +315,45 @@ def test_list_items_are_compared_at_plan_time():
         "type": "object", "properties": {"order_data": old_only_in_lines}, "required": ["order_data"]}}}
     issues = check_argument_shapes(definition, catalog)
     assert any("order_data.lines[]" in i["field"] and "line_id" in i["message"] for i in issues)
+
+
+# ── Probes for writes that cannot simply be repeated (E2) ─────────────────
+
+
+INSERT_SQL = "INSERT INTO customer_orders (order_no, order_status) VALUES (:order_no, 'received')"
+PROBE = "SELECT 1 FROM customer_orders WHERE order_no = :order_no"
+
+
+def test_a_write_that_cannot_be_repeated_gets_a_checked_probe(o2c):
+    from app.layers.workflow.database_layer import _probe_for
+
+    info = {"engine_key": "sqlite", "schema_name": ""}
+    tables = store.table_columns("O2C_DB")
+    pm = {"order_no": "order_request.order_no"}
+    assert _probe_for("O2C_DB", INSERT_SQL, PROBE, pm, _url(), info, tables) == (PROBE, [])
+    # Needed, missing, wrong.
+    assert "needs a probe" in _probe_for("O2C_DB", INSERT_SQL, None, pm, _url(), info, tables)[1][0]
+    assert "one SELECT" in _probe_for("O2C_DB", INSERT_SQL, "DELETE FROM customer_orders", pm, _url(), info,
+                                      tables)[1][0]
+    assert ":shipment_no" in _probe_for("O2C_DB", INSERT_SQL, PROBE.replace("order_no =", "x =").replace(
+        ":order_no", ":shipment_no"), pm, _url(), info, tables)[1][0]
+    assert "does not run" in _probe_for("O2C_DB", INSERT_SQL, PROBE.replace("order_no =", "statuz ="), pm, _url(),
+                                        info, tables)[1][0]
+    # A write that changes nothing when repeated needs none.
+    natural = "UPDATE customer_orders SET order_status = 'shipped' WHERE order_no = :order_no"
+    assert _probe_for("O2C_DB", natural, None, pm, _url(), info, tables) == ("", [])
+
+
+def test_the_probe_is_stored_on_the_gateway_operation(gw):
+    from app.gateway import operations
+    from app.layers.workflow.database_layer import _save_probe
+    from tests.test_gateway import _connect
+
+    _connect(gw["path"])
+    sql = "INSERT INTO receipts (shipment_no, received_by) VALUES (:shipment_no, :by)"
+    probe = "SELECT 1 FROM receipts WHERE shipment_no = :shipment_no"
+    q = queries.save(name_hint="record receipt", connection_name="orders db", sql=sql)
+    _save_probe("orders db", q["name"], probe)
+    op = operations.resolve(q["name"])
+    assert op is not None, q["name"]
+    assert op.probe == probe and op.idempotency == "ledger"

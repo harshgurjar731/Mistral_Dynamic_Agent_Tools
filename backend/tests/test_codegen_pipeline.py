@@ -342,7 +342,9 @@ def test_tool_service_outage_keeps_the_checked_requirement(stub):
          builds=[{"status": "error", "message": "Tool Service unreachable"}])
     resolution = _run(_activity_need())
     assert resolution.status == "failed" and not resolution.rolled_back
-    assert resolution.retry_requirement["examples"] == GST_REQ["examples"]
+    # Under contract v3 each example also says where it came from (spec v3 provenance).
+    assert [{k: v for k, v in e.items() if k != "provenance"}
+            for e in resolution.retry_requirement["examples"]] == GST_REQ["examples"]
 
 
 def test_unsound_spec_has_nothing_to_retry_from(stub):

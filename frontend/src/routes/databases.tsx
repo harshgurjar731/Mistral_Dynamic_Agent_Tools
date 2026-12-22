@@ -11,7 +11,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -61,7 +61,7 @@ const STATUS = {
 
 function DatabasesPage() {
   const qc = useQueryClient();
-  const canManage = useCanCall("POST", "/api/databases");
+  const canManage = useCanCall("POST", "/api/gateway/databases");
   const overview = useQuery({ queryKey: QK.databases(), queryFn: databasesApi.overview });
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -172,7 +172,7 @@ function ConnectionDetail({
   onDeleted: () => void;
 }) {
   const qc = useQueryClient();
-  const canRunSql = useCanCall("POST", `/api/databases/${encodeURIComponent(name)}/sql`);
+  const canRunSql = useCanCall("POST", `/api/gateway/databases/${encodeURIComponent(name)}/sql`);
   const detail = useQuery({ queryKey: QK.database(name), queryFn: () => databasesApi.get(name) });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: QK.database(name) });

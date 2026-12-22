@@ -6,7 +6,7 @@
  * one click away, and the raw payload is always available.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import {
   AlertTriangle,
   Check,

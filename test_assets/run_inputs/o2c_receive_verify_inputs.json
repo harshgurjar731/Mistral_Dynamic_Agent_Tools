@@ -1,0 +1,72 @@
+{
+  "about": "Run inputs for the Receive and verify product by customer workflow (test_assets/process_templates/enterprise_ontology_instance/RECEIVE_VERIFY_EXAMPLE.md). Four delivery confirmations that arrived by 2026-12-11 08:00 (the demo database's 'now'), each about a real shipment in the o2c_manufacturing database: a clean customer delivery, an inter-unit delivery with transit damage, a proof of delivery for a shipment still being picked, and a repeat of a confirmation already recorded. Times are local, like the database's TIMESTAMP columns.",
+  "confirmations": [
+    {
+      "shipment_no": "SH-700093",
+      "delivered_at": "2026-12-10T14:20:00",
+      "received_at": "2026-12-10T15:05:00",
+      "acknowledged_by": "Deccan Infra Projects - Bengaluru stores",
+      "source": "order_portal",
+      "note": null,
+      "lines": [
+        {"order_no": "SO-100253", "line_no": "1", "accepted_qty": 2, "rejected_qty": 0, "reject_reason": null}
+      ]
+    },
+    {
+      "shipment_no": "SH-700019",
+      "delivered_at": "2026-12-10T09:30:00",
+      "received_at": "2026-12-10T13:10:00",
+      "acknowledged_by": "Rotterdam DC goods-in",
+      "source": "receiving_site",
+      "note": "3 engines with cracked housings; container floor damaged in transit",
+      "lines": [
+        {"order_no": "RP-500018", "line_no": "1", "accepted_qty": 19, "rejected_qty": 0, "reject_reason": null},
+        {"order_no": "RP-500018", "line_no": "2", "accepted_qty": 35, "rejected_qty": 3, "reject_reason": "damaged"}
+      ]
+    },
+    {
+      "shipment_no": "SH-700206",
+      "delivered_at": "2026-12-10T16:00:00",
+      "received_at": "2026-12-10T16:30:00",
+      "acknowledged_by": "Customer receiving dock",
+      "source": "carrier_pod",
+      "note": "Proof of delivery sent by Meridian Logistics Partners",
+      "lines": [
+        {"order_no": "SO-100255", "line_no": "1", "accepted_qty": 24, "rejected_qty": 0, "reject_reason": null},
+        {"order_no": "SO-100255", "line_no": "2", "accepted_qty": 5, "rejected_qty": 0, "reject_reason": null},
+        {"order_no": "SO-100255", "line_no": "3", "accepted_qty": 4, "rejected_qty": 0, "reject_reason": null},
+        {"order_no": "SO-100255", "line_no": "4", "accepted_qty": 9, "rejected_qty": 0, "reject_reason": null}
+      ]
+    },
+    {
+      "shipment_no": "SH-700151",
+      "delivered_at": "2026-12-08T04:10:00",
+      "received_at": "2026-12-08T08:57:00",
+      "acknowledged_by": "Customer receiving dock",
+      "source": "edi_861",
+      "note": "Resent receiving advice",
+      "lines": [
+        {"order_no": "SO-100252", "line_no": "1", "accepted_qty": 2, "rejected_qty": 0, "reject_reason": null}
+      ]
+    }
+  ],
+  "expected": {
+    "SH-700093": {
+      "decision": "recorded", "reason_codes": [], "inspection_result": "accepted", "on_time": true,
+      "needs_review": false, "returns": [], "carrier_claim": null,
+      "line_status_after": {"SO-100253/1": "delivered"}, "orders_delivered": ["SO-100253"]
+    },
+    "SH-700019": {
+      "decision": "recorded", "reason_codes": ["ITEMS_REJECTED", "CARRIER_CLAIM"], "inspection_result": "partial",
+      "on_time": true, "needs_review": true,
+      "returns": [{"order_no": "RP-500018", "line_no": 2, "item_no": "CMP-ENG-4C", "return_qty": 3,
+                   "return_reason": "damaged"}],
+      "carrier_claim": {"carrier_code": "BLUW", "error_type": "damaged", "claim_amount": 22200.0,
+                        "claim_status": "open"},
+      "line_status_after": {"RP-500018/1": "delivered", "RP-500018/2": "delivered"},
+      "orders_delivered": ["RP-500018"]
+    },
+    "SH-700206": {"decision": "rejected", "reason_codes": ["NOT_SHIPPED"]},
+    "SH-700151": {"decision": "rejected", "reason_codes": ["DUPLICATE_RECEIPT"]}
+  }
+}

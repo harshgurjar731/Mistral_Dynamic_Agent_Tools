@@ -20,7 +20,14 @@ from hashlib import sha256
 from typing import Any, Literal, Optional
 
 Purpose = Literal["tool", "activity"]
-Kind = Literal["pure", "http"]
+#: ``ported``: contract v3 code that reaches systems through ports (design §5.4).
+Kind = Literal["pure", "http", "ported"]
+Contract = Literal["v2", "v3"]
+
+#: Where an example's expected output came from (design §10.3.1). Only these
+#: may be held as exact expected values under contract v3: a model may propose
+#: inputs, never the outputs code is judged against (I4).
+TRUSTED_PROVENANCE = ("computed", "replayed", "approved")
 Fault = Literal["code", "spec", "harness", "transport"]
 
 PURE_API_DETAILS = "No external API. This is a pure computation using the standard library."
@@ -91,6 +98,8 @@ class Example:
     input: dict
     output: Optional[Any] = None
     note: str = ""
+    #: computed | replayed | approved | model | "" (not stated). See TRUSTED_PROVENANCE.
+    provenance: str = ""
 
     @classmethod
     def parse(cls, raw: Any) -> Optional["Example"]:
@@ -100,7 +109,11 @@ class Example:
         if not isinstance(inp, dict):
             return None
         out = raw.get("output", raw.get("expected_output", raw.get("expected")))
-        return cls(input=inp, output=out, note=str(raw.get("note") or raw.get("explanation") or ""))
+        return cls(input=inp, output=out, note=str(raw.get("note") or raw.get("explanation") or ""),
+                   provenance=str(raw.get("provenance") or "").strip().lower())
+
+    def trusted(self) -> bool:
+        return self.provenance in TRUSTED_PROVENANCE
 
 
 @dataclass
@@ -152,6 +165,32 @@ class SynthesisSpec:
     #: the generator, the reference implementation and the test planner, so a
     #: number or boundary the user stated is not lost in the author's paraphrase.
     requirements: list[dict] = field(default_factory=list)
+    #: "v2": ``run(**kwargs)``; "v3": ``run(inputs, ports)`` — no I/O but through
+    #: ports, run in the isolated runner, no embedded data (design §5.4, §10.1).
+    contract: Contract = "v2"
+    #: v3: the operations the code may call, each
+    #: ``{"ref", "effect", "port", "description", "input_schema", "output_schema"}``.
+    #: Rendered as typed stubs in the prompt; the grant at run time.
+    ports: list[dict] = field(default_factory=list)
+    #: v3: fixed code tables from the process document the module may embed
+    #: (``[{"name", "reason"}]``) — exempt from the data-literal check (V1b).
+    constants: list[dict] = field(default_factory=list)
+    #: v3: where the tests reach the gateway — ``{"url", "token", "mode", "as_of"}``
+    #: for a copy or a simulate-mode connection. Never stored or hashed: the token expires.
+    test_gateway: dict = field(default_factory=dict)
+
+    @property
+    def v3(self) -> bool:
+        return self.contract == "v3"
+
+    @property
+    def grant(self) -> dict:
+        """``{ref: effect}`` for the runner."""
+        return {str(p["ref"]): str(p.get("effect") or "read") for p in self.ports if p.get("ref")}
+
+    @property
+    def writes(self) -> bool:
+        return any(str(p.get("effect") or "") in ("write", "external") for p in self.ports)
 
     # ── Construction ────────────────────────────────────────────────────
 
@@ -165,9 +204,17 @@ class SynthesisSpec:
         output_schema = fix_schema_types(output_schema) if isinstance(output_schema, dict) and output_schema else None
 
         purpose = kw.get("purpose") if kw.get("purpose") in ("tool", "activity") else "tool"
+        contract = "v3" if str(kw.get("contract") or "").lower() == "v3" else "v2"
+        ports = _ports(kw.get("ports")) if contract == "v3" else []
         api_details = str(kw.get("api_details") or "").strip() or PURE_API_DETAILS
         kind = kw.get("kind")
-        if kind not in ("pure", "http"):
+        if contract == "v3":
+            # I/O goes through ports only: no HTTP code, no credentials, no canned
+            # replies (design §10.1: secrets, http_fixtures, api_details retired).
+            kind = "ported" if ports else "pure"
+            api_details = ("Systems are reached only through the ports listed below."
+                           if ports else PURE_API_DETAILS)
+        elif kind not in ("pure", "http"):
             kind = "pure" if _looks_pure(api_details) else "http"
 
         examples = [e for e in (Example.parse(x) for x in (kw.get("examples") or [])) if e]
@@ -185,15 +232,21 @@ class SynthesisSpec:
             examples=examples,
             api_details=api_details,
             expected_output_shape=str(kw.get("expected_output_shape") or "").strip(),
-            secrets=[str(s) for s in (kw.get("secrets") or []) if str(s).strip()],
+            secrets=[] if contract == "v3" else [str(s) for s in (kw.get("secrets") or []) if str(s).strip()],
             side_effects=side_effects,
-            http_fixtures=[f for f in (kw.get("http_fixtures") or []) if isinstance(f, dict)],
+            http_fixtures=[] if contract == "v3" else [f for f in (kw.get("http_fixtures") or [])
+                                                       if isinstance(f, dict)],
             origin=str(kw.get("origin") or "explicit"),
             feedback=_feedback(kw.get("feedback")),
             regression_inputs=_regressions(kw.get("regression_inputs")),
             industry_knowledge=_industry(kw.get("industry_knowledge")),
             process_stage=str(kw.get("process_stage") or "").strip()[:PROCESS_STAGE_CHARS],
             requirements=_requirements(kw.get("requirements")),
+            contract=contract,
+            ports=ports,
+            constants=[c for c in (kw.get("constants") or []) if isinstance(c, dict) and c.get("name")]
+            if contract == "v3" else [],
+            test_gateway=dict(kw.get("test_gateway") or {}) if contract == "v3" else {},
         )
 
     @classmethod
@@ -203,6 +256,7 @@ class SynthesisSpec:
     def to_dict(self) -> dict:
         data = asdict(self)
         data["examples"] = [asdict(e) for e in self.examples]
+        data.pop("test_gateway", None)     # a token: never stored
         return data
 
     # ── Views ───────────────────────────────────────────────────────────
@@ -234,6 +288,7 @@ class SynthesisSpec:
                 **({"industry_knowledge": self.industry_knowledge} if self.industry_knowledge else {}),
                 **({"process_stage": self.process_stage} if self.process_stage else {}),
                 **({"requirements": self.requirements} if self.requirements else {}),
+                **({"contract": "v3", "ports": self.ports, "constants": self.constants} if self.v3 else {}),
             },
             sort_keys=True,
             default=str,
@@ -254,6 +309,28 @@ class SynthesisSpec:
                 },
             },
         }
+
+
+_PORT_KEYS = ("ref", "effect", "port", "description", "input_schema", "output_schema")
+
+
+def _ports(raw) -> list[dict]:
+    """Granted operations with only the known keys; at most 20, refs unique."""
+    out: list[dict] = []
+    seen: set = set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or not str(item.get("ref") or "").strip():
+            continue
+        ref = str(item["ref"]).strip()
+        if ref in seen:
+            continue
+        seen.add(ref)
+        clean = {k: item[k] for k in _PORT_KEYS if k in item}
+        clean["ref"] = ref
+        clean["effect"] = str(item.get("effect") or "read")
+        clean["port"] = str(item.get("port") or "db")
+        out.append(clean)
+    return out[:20]
 
 
 def _looks_pure(api_details: str) -> bool:

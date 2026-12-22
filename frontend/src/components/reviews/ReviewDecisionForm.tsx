@@ -9,7 +9,7 @@
  */
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Check, Clock, Loader2, Pencil, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { errorMessage, reviewsApi } from "@/api";
 import type { HumanReview } from "@/api/knowledge";

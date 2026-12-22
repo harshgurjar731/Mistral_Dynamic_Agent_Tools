@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { FeatureDescription, FeatureTitle } from "@/components/layout/FeatureText";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Zap, Inbox, Search, Sparkles, Loader2 } from "lucide-react";
 import { toolsApi, QK } from "@/api";
 import { RunProgressCard } from "@/components/runs/RunProgress";

@@ -9,6 +9,36 @@ services:
       - tool-data:/app/dynamic_tools
       - tool-db:/app/db
       - tool-docs:/app/documents
+    environment:
+      # Contract v3 code is tested in the runner, not in this container.
+      - RUNNER_URL=http://runner:9100
+    networks:
+      - tool-net
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────────
+  # The runner (docs/GROUNDED_WORKFLOW_PLATFORM_DESIGN.md §5): runs generated
+  # code (contract v3) in one container per invocation, whose only network
+  # route is the backend's gateway. Set RUNNER_TOKEN in ./.env for both this
+  # service and the tool-service (and the backend's RUNNER_URL/RUNNER_TOKEN).
+  # Isolation "gvisor" by default (phase 7): install runsc on the host and
+  # register it as a Docker runtime. Docker Desktop (Windows, macOS) cannot
+  # run gVisor: set RUNNER_ISOLATION=docker in ./.env there. "firecracker"
+  # needs Kata Containers' Firecracker runtime (RUNNER_FIRECRACKER_RUNTIME).
+  # "process" is refused unless RUNNER_ALLOW_PROCESS_ISOLATION is set.
+  # ──────────────────────────────────────────────
+  runner:
+    build: ../runner
+    ports:
+      - "9100:9100"
+    env_file: ./.env
+    environment:
+      - RUNNER_ISOLATION=${RUNNER_ISOLATION:-gvisor}
+      - RUNNER_GATEWAY_URL=http://host.docker.internal:8000/gateway
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - tool-net
     restart: unless-stopped

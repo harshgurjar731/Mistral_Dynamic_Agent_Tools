@@ -9,6 +9,12 @@ The ladder, cheapest first, stopping at the first failing rung:
     V4 output     successful ``data`` validates against ``output_schema``
     V5 negative   missing required input → an error envelope, not a raise
     V6 profile    activity determinism; HTTP code under the requests stub
+    V2b types     a static type check (pyright, else mypy) when one is installed
+    V7 property   random valid inputs: an envelope every time (testplan.property_cases)
+    V8 rerun      the passing cases again in a new process with another hash seed:
+                  the same answers (dict/set order, ids, clocks show up here)
+    V9 review     a second model reads passing code for invented data, hard-coded
+                  answers and ignored inputs (VERIFY_REVIEW)
 
 V2–V6 come out of one sandbox run: the runner executes every case and the
 results are judged here, in order of how fundamental the failure is.
@@ -70,17 +76,21 @@ def _ruff(args: list[str], code: str, timeout: int = 15) -> tuple[int, str, str]
         return -1, "", "ruff timed out"
 
 
-def _policy_violation(tree: ast.AST, extra_forbidden: frozenset[str]) -> Optional[str]:
+def _policy_violation(tree: ast.AST, extra_forbidden: frozenset[str], contract: str = "v2") -> Optional[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                problem = _module_problem(alias.name, extra_forbidden)
+                problem = _module_problem(alias.name, extra_forbidden, contract)
                 if problem:
                     return problem
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 return "Relative imports are not allowed; the module stands alone."
-            problem = _module_problem(node.module or "", extra_forbidden)
+            problem = _module_problem(node.module or "", extra_forbidden, contract)
+            if not problem and contract == "v3" and (node.module or "") == "urllib" \
+                    and any(a.name == "request" for a in node.names):
+                problem = ("`urllib.request` is not allowed: this step reaches systems only through "
+                           "ports.")
             if problem:
                 return problem
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
@@ -96,8 +106,13 @@ def _policy_violation(tree: ast.AST, extra_forbidden: frozenset[str]) -> Optiona
     return None
 
 
-def _module_problem(name: str, extra_forbidden: frozenset[str]) -> Optional[str]:
+def _module_problem(name: str, extra_forbidden: frozenset[str], contract: str = "v2") -> Optional[str]:
     root = policy.module_root(name)
+    if contract == "v3" and root == policy.PORTS_MODULE:
+        return None
+    if contract == "v3" and (root in policy.V3_FORBIDDEN_MODULES or name.startswith("urllib.request")):
+        return (f"`{name}` is not allowed: this step reaches systems only through ports "
+                f"(`ports.db.call`, `ports.api.call` …), never with its own client.")
     if root in policy.FORBIDDEN_MODULES:
         return (f"Forbidden import `{root}`. This code runs sandboxed; see the "
                 f"allowed-imports list.")
@@ -105,7 +120,7 @@ def _module_problem(name: str, extra_forbidden: frozenset[str]) -> Optional[str]
         return (f"`{root}` is not allowed here: an activity must be deterministic and "
                 f"self-contained, and `{root}` makes its output vary between runs or "
                 f"depend on the network.")
-    if not policy.is_allowed_module(name):
+    if not policy.is_allowed_module(name, contract):
         return f"Import `{root}` is not on the allowed list, and is not installed in the sandbox."
     return None
 
@@ -127,8 +142,11 @@ def _module_level_problem(tree: ast.Module) -> Optional[str]:
     return None
 
 
-def verify_static(code: str, extra_forbidden: frozenset[str] = frozenset()) -> Verdict:
-    """V1. Format, auto-fix trivial lint, then enforce the policy."""
+def verify_static(code: str, extra_forbidden: frozenset[str] = frozenset(), *,
+                  spec: Optional[SynthesisSpec] = None, plan: Optional[TestPlan] = None) -> Verdict:
+    """V1. Format, auto-fix trivial lint, then enforce the policy. With a v3
+    ``spec``, also the v3 rules and V1b, the data-literal check (v3_checks)."""
+    contract = spec.contract if spec is not None else "v2"
     # Formatting and fixable lint never cost a repair attempt.
     rc, formatted, _ = _ruff(["format", "-"], code, timeout=10)
     if rc == 0 and formatted.strip():
@@ -151,9 +169,20 @@ def verify_static(code: str, extra_forbidden: frozenset[str] = frozenset()) -> V
         except SyntaxError:
             pass
 
-    problem = _module_level_problem(tree) or _policy_violation(tree, extra_forbidden)
+    problem = _module_level_problem(tree) or _policy_violation(tree, extra_forbidden, contract)
     if problem:
         return Verdict(False, "static", problem, fault="code", repaired_code=code)
+
+    if contract == "v3":
+        from app.synthesis import v3_checks
+
+        problem = v3_checks.signature_problem(tree) or v3_checks.call_problem(tree)
+        if problem:
+            return Verdict(False, "static", problem, fault="code", repaired_code=code)
+        problem = v3_checks.data_literal_problem(tree, spec, v3_checks.test_values(spec, plan))
+        if problem:
+            return Verdict(False, "data_literal", problem, fault="code", repaired_code=code)
+        return _lint(code)
 
     entry = next((n for n in tree.body
                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "run"), None)
@@ -169,6 +198,10 @@ def verify_static(code: str, extra_forbidden: frozenset[str] = frozenset()) -> V
                        "arguments, and a fixed signature raises TypeError on them.",
                        fault="code", repaired_code=code)
 
+    return _lint(code)
+
+
+def _lint(code: str) -> Verdict:
     # Undefined names, syntax-level and comparison errors — real defects only.
     rc, out, err = _ruff(["check", "--select", "E9,F63,F7,F82", "--no-cache",
                           "--output-format", "concise", "--stdin-filename", "candidate.py", "-"], code)
@@ -402,24 +435,181 @@ def judge_run(spec: SynthesisSpec, plan: TestPlan, run: SandboxRun,
                    cases=reports, mismatches=mismatches)
 
 
+# ── V2b: types ─────────────────────────────────────────────────────────────
+
+#: Type errors that are defects in any reading (an unknown attribute, a wrong
+#: call), not style; anything else a checker reports is ignored.
+_TYPE_RULES = ("reportAttributeAccessIssue", "reportCallIssue", "reportArgumentType",
+               "reportIndexIssue", "reportOperatorIssue", "reportUndefinedVariable",
+               "reportOptionalSubscript", "reportOptionalMemberAccess")
+_MYPY_CODES = ("attr-defined", "call-arg", "arg-type", "index", "operator", "name-defined", "union-attr")
+
+
+def _type_checker() -> Optional[str]:
+    from app.config import settings
+
+    if str(getattr(settings, "VERIFY_TYPES", "auto") or "auto").lower() == "off":
+        return None
+    for tool in ("pyright", "mypy"):
+        if shutil.which(tool):
+            return tool
+    return None
+
+
+def type_problems(code: str, tool: Optional[str] = None) -> list[str]:
+    """V2b: the type errors that are defects; [] without a checker."""
+    import os
+    import tempfile
+
+    tool = tool or _type_checker()
+    if not tool:
+        return []
+    workdir = tempfile.mkdtemp(prefix="types_")
+    path = os.path.join(workdir, "candidate.py")
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(code)
+        if tool == "pyright":
+            proc = subprocess.run(["pyright", "--outputjson", path], capture_output=True, timeout=60, cwd=workdir)
+            try:
+                data = json.loads(proc.stdout.decode("utf-8", errors="replace") or "{}")
+            except json.JSONDecodeError:
+                return []
+            out = []
+            for d in data.get("generalDiagnostics") or []:
+                if d.get("severity") == "error" and d.get("rule") in _TYPE_RULES:
+                    line = ((d.get("range") or {}).get("start") or {}).get("line", 0) + 1
+                    out.append(f"line {line}: {d.get('message', '').splitlines()[0]}")
+            return out[:10]
+        proc = subprocess.run(["mypy", "--ignore-missing-imports", "--no-error-summary", "--show-error-codes",
+                               "--follow-imports=skip", path], capture_output=True, timeout=60, cwd=workdir)
+        out = []
+        for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
+            if ": error:" in line and any(f"[{c}]" in line for c in _MYPY_CODES):
+                out.append("line " + line.split(":", 2)[1] + ":" + line.split(": error:", 1)[1])
+        return out[:10]
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.info("Type check skipped: %s", e)
+        return []
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+# ── V8: the same answers in another process ─────────────────────────────────
+
+
+def rerun_problems(first: SandboxRun, second: SandboxRun, plan: TestPlan) -> list[str]:
+    """Cases that succeeded the first time and answer differently the second."""
+    a, b = first.by_id, second.by_id
+    out = []
+    for case in plan.cases:
+        if case.expect == EXPECT_ERROR or case.case_id not in a:
+            continue
+        r1 = (a.get(case.case_id) or {}).get("result")
+        r2 = (b.get(case.case_id) or {}).get("result")
+        if not isinstance(r1, dict) or r1.get("status") != "success":
+            continue
+        if json.dumps(r1, sort_keys=True, default=str) != json.dumps(r2, sort_keys=True, default=str):
+            out.append(f"case '{case.case_id}': first run gave {json.dumps(r1, default=str)[:400]}; "
+                       f"a second run gave {json.dumps(r2, default=str)[:400]}")
+    return out
+
+
+# ── V9: a second model reads the code ──────────────────────────────────────
+
+_REVIEW_SYSTEM = """You review a Python function another model wrote and that already passed its
+tests. Look only for these defects, which tests miss:
+- invented data: records, prices, ids or answers written into the code instead of
+  read from its inputs or its ports (a lookup table of the test examples);
+- hard-coded answers: output that does not depend on the inputs it should;
+- ignored inputs: a required input the code never reads;
+- silent defaults that hide a failure (an empty list returned when a call failed).
+Constants the specification states (a threshold, a list of allowed values) are fine.
+
+Return ONLY JSON: {"defects": [{"kind": "invented_data" | "hard_coded" | "ignored_input" | "silent_default",
+"line": <int or null>, "detail": "<what and why>"}]} — an empty list when there are none."""
+
+
+def review_problems(spec: SynthesisSpec, code: str, complete=None) -> list[str]:
+    """V9: the defects a second model finds in passing code ([] when it finds none or
+    cannot be asked)."""
+    if complete is None:
+        from app.llm.client import complete_json as complete
+    user = (f"SPECIFICATION:\nname: {spec.name}\npurpose: {spec.description}\n"
+            f"inputs: {json.dumps(spec.input_schema, default=str)[:4000]}\n"
+            f"output: {json.dumps(spec.output_schema, default=str)[:3000]}\n\nCODE:\n{code[:16000]}")
+    try:
+        data = complete("review", [{"role": "system", "content": _REVIEW_SYSTEM},
+                                   {"role": "user", "content": user}])
+    except Exception as e:  # noqa: BLE001 — a review that cannot run does not fail the code
+        logger.info("Code review skipped: %s", e)
+        return []
+    if isinstance(data, tuple):
+        data = data[0]
+    defects = (data or {}).get("defects") if isinstance(data, dict) else None
+    out = []
+    for d in defects or []:
+        if not isinstance(d, dict) or d.get("kind") not in ("invented_data", "hard_coded", "ignored_input",
+                                                             "silent_default"):
+            continue
+        where = f" (line {d['line']})" if isinstance(d.get("line"), int) else ""
+        out.append(f"{d['kind']}{where}: {str(d.get('detail') or '')[:400]}")
+    return out
+
+
 def verify_candidate(spec: SynthesisSpec, profile: "CodeProfile", plan: TestPlan,
                      code: str) -> Verdict:
     """The whole ladder. The returned verdict's ``repaired_code`` is the code
     that was actually tested (formatted and lint-fixed)."""
-    static = verify_static(code, profile.extra_forbidden_modules(spec))
+    from app.config import settings
+
+    static = verify_static(code, profile.extra_forbidden_modules(spec), spec=spec, plan=plan)
     tested = static.repaired_code or code
     if not static.ok:
         return static
+    types = type_problems(tested)
+    if types:
+        return Verdict(False, "types", "The type checker found defects:\n" + "\n".join(types),
+                       fault="code", repaired_code=tested)
 
-    options = profile.sandbox_options(spec)
-    cases = [{"id": c.case_id, "kwargs": c.kwargs, "repeat": c.check_repeat} for c in plan.cases]
-    run = run_in_sandbox(tested, cases, options)
+    if spec.v3:
+        # The isolated runner, with the test gateway's copy or simulate mode (design §5.3.1).
+        from app.synthesis import runner_client
+
+        cases = [{"id": c.case_id, "inputs": c.kwargs,
+                  "repeat": c.check_repeat and not spec.writes} for c in plan.cases]
+        run = runner_client.test_candidate(spec, tested, cases)
+    else:
+        options = profile.sandbox_options(spec)
+        cases = [{"id": c.case_id, "kwargs": c.kwargs, "repeat": c.check_repeat} for c in plan.cases]
+        run = run_in_sandbox(tested, cases, options)
     verdict = judge_run(spec, plan, run, allow_transport_errors=profile.allow_transport_errors(spec))
     verdict.repaired_code = tested
+    if not verdict.ok:
+        return verdict
+    if (not spec.v3 and not spec.writes and profile.check_determinism(spec)
+            and getattr(settings, "VERIFY_DETERMINISM_RERUN", True)):
+        from dataclasses import replace as _replace
+
+        second = run_in_sandbox(tested, cases, _replace(options, hash_seed="4242"))
+        if not (second.harness_error or second.timed_out or second.import_error):
+            diffs = rerun_problems(run, second, plan)
+            if diffs:
+                return Verdict(False, "determinism",
+                               "The same input gave a different answer in a second process (hash "
+                               "seed changed) — do not depend on set or dict order, ids, or the clock:\n"
+                               + "\n".join(diffs[:5]), fault="code", repaired_code=tested, cases=verdict.cases)
+    if getattr(settings, "VERIFY_REVIEW", False):
+        defects = review_problems(spec, tested)
+        if defects:
+            return Verdict(False, "review", "A second reading found defects the tests miss:\n"
+                           + "\n".join(f"- {d}" for d in defects[:6]), fault="code", repaired_code=tested,
+                           cases=verdict.cases)
     return verdict
 
 
 __all__ = [
+    "type_problems", "rerun_problems", "review_problems",
     "verify_static", "verify_candidate", "judge_run", "evaluate_case", "values_match",
     "validate_against", "SandboxOptions", "TRANSPORT_ERROR_TYPES",
 ]

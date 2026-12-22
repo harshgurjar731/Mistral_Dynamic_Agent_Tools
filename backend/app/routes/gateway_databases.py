@@ -1,20 +1,22 @@
 """
-Database connection routes — the Databases page, and the build dialog's
-"Connect a database" form.
+SQL connection routes of the gateway — the Databases page, and the build
+dialog's "Connect a database" form. Phase 7 moved them here from the legacy
+``/databases`` facade: every connection is a gateway connection, and these are
+its SQL-specific routes (engine, host, credentials, schema, the SQL console).
 
-    GET    /databases                       connections, engines, query activities
-    POST   /databases/test                  test an unsaved form (stores nothing)
-    POST   /databases                       connect (tested first; URL → vault)   (admin)
-    GET    /databases/{ref}                 one connection, with its schema snapshot
-    PATCH  /databases/{ref}                 change it (blank password keeps it)    (admin)
-    DELETE /databases/{ref}                 remove it and its vault entry          (admin)
-    POST   /databases/{ref}/test            test again, refresh the schema
-    POST   /databases/{ref}/preview         run one read-only SELECT (≤ 50 rows)
-    POST   /databases/{ref}/sql             run typed SQL: a whole script          (execute)
-    POST   /databases/{ref}/sql/files       run uploaded .sql files, in order      (execute)
-    GET    /databases/queries               saved query activities (``?connection=``)
-    PATCH  /databases/queries/{name}        edit a query activity's SQL           (admin)
-    DELETE /databases/queries/{name}        remove one                            (admin)
+    GET    /gateway/databases                       connections, engines, query activities
+    POST   /gateway/databases/test                  test an unsaved form (stores nothing)
+    POST   /gateway/databases                       connect (tested first; URL → vault)   (admin)
+    GET    /gateway/databases/{ref}                 one connection, with its schema snapshot
+    PATCH  /gateway/databases/{ref}                 change it (blank password keeps it)    (admin)
+    DELETE /gateway/databases/{ref}                 remove it and its vault entry          (admin)
+    POST   /gateway/databases/{ref}/test            test again, refresh the schema
+    POST   /gateway/databases/{ref}/preview         run one read-only SELECT (≤ 50 rows)
+    POST   /gateway/databases/{ref}/sql             run typed SQL: a whole script          (execute)
+    POST   /gateway/databases/{ref}/sql/files       run uploaded .sql files, in order      (execute)
+    GET    /gateway/databases/queries               saved query activities (``?connection=``)
+    PATCH  /gateway/databases/queries/{name}        edit a query activity's SQL           (admin)
+    DELETE /gateway/databases/queries/{name}        remove one                            (admin)
 
 "(admin)" routes need ``X-Vault-Token`` when ``VAULT_ADMIN_TOKEN`` is set, as
 vault writes do: they write the vault. "(execute)" routes need the
@@ -34,7 +36,7 @@ from app.db_connections import console, engines, queries, scripts, store
 from app.vault import guard
 from app.vault import store as vault
 
-router = APIRouter(prefix="/databases", tags=["Databases"])
+router = APIRouter(prefix="/gateway/databases", tags=["Gateway: SQL connections"])
 _admin = [Depends(guard.require_admin)]
 
 

@@ -85,10 +85,32 @@ class Settings(BaseSettings):
 
     # ── Sandbox ─────────────────────────────────────────────────────────
     SANDBOX_TIMEOUT_SECONDS: int = 20
+    # ── Verification ladder extras (design §10.5) ───────────────────────
+    # V2: a static type check (pyright, else mypy, when installed). auto | off.
+    VERIFY_TYPES: str = "auto"
+    # V7: random inputs the input schema allows, each held to "returns an envelope".
+    VERIFY_PROPERTY_CASES: int = 8
+    # V8: run the successful cases again in a new process with another hash seed.
+    VERIFY_DETERMINISM_RERUN: bool = True
+    # V9: a second model reviews passing code for invented data and ignored inputs.
+    VERIFY_REVIEW: bool = False
     SANDBOX_MEMORY_MB: int = 512
     # Unprivileged user the sandbox runs as when the service runs as root
     # (the Dockerfile creates it). Ignored where not applicable.
     SANDBOX_USER: str = "sandboxuser"
+
+    # The isolated step runner (../runner, design §5) — contract v3 code is
+    # tested there, never in this service's sandbox. RUNNER_URL empty: the
+    # runner's files at RUNNER_HOME run in a child process (process isolation,
+    # development only).
+    RUNNER_URL: str = ""
+    # Phase 7: an activity never runs in this process. A legacy (contract v2)
+    # activity runs in the runner with no gateway and no network; one that
+    # reaches a system itself (secrets, an HTTP client) must be rebuilt as v3.
+    # True keeps the old in-process execution while activities are migrated.
+    LEGACY_ACTIVITIES_IN_PROCESS: bool = False
+    RUNNER_TOKEN: str = ""
+    RUNNER_HOME: str = ""
     DYNAMIC_TOOLS_DIR: str = "dynamic_tools"
 
     # Database

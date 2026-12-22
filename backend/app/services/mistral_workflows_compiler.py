@@ -148,6 +148,7 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
         lines += [
             "from app.services.workflow_engine.step_runners import resolve_connector_arguments",
             "from app.services.connector_service import flatten_tool_result",
+            "from app.gateway.observe import connector_call as observed_connector_call",
             "",
             "# ── Connector slots (credentials resolved by the platform) ──────────",
         ]
@@ -216,10 +217,11 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
                 f"    \"\"\"Activity for step: {_doc(step.id)} (connector)\"\"\"",
                 f"    step_def = WorkflowStep.model_validate(json.loads({step_json_repr}))",
                 "    arguments = resolve_connector_arguments(step_def, variables)",
-                "    result = await _client.call_tool(",
+                "    # Checked before and audited after by the gateway (observe mode).",
+                "    result = await observed_connector_call(step_def, arguments, lambda: _client.call_tool(",
                 f"        tool_name={_lit(tool_name)},",
                 "        arguments=arguments,",
-                "    )",
+                "    ))",
                 "    return flatten_tool_result(result)",
                 "",
             ]

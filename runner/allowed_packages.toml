@@ -1,0 +1,31 @@
+# Packages a code step may declare in its `requirements` (design §5.6).
+# Each needs a version range, a reason and a reviewer. A package that opens
+# sockets itself is allowed only when its I/O is irrelevant (the network blocks
+# it anyway); a package with native code must have wheels on the index.
+# I/O libraries (requests, httpx, urllib3, database drivers, cloud SDKs) are
+# never allowed: a step reaches systems through ports only.
+
+[packages.pandas]
+version = ">=2,<3"
+reason = "Tabular reshaping, CSV/XLSX parsing of file contents read through ports.files"
+reviewer = "platform"
+
+[packages.numpy]
+version = ">=1.26,<3"
+reason = "Numerical arrays (pandas dependency, statistics)"
+reviewer = "platform"
+
+[packages.lxml]
+version = ">=5,<7"
+reason = "XML and HTML parsing of content read through ports"
+reviewer = "platform"
+
+[packages.beautifulsoup4]
+version = ">=4.12,<5"
+reason = "HTML parsing of pages read through ports.web"
+reviewer = "platform"
+
+[packages.openpyxl]
+version = ">=3.1,<4"
+reason = "XLSX reading for pandas"
+reviewer = "platform"

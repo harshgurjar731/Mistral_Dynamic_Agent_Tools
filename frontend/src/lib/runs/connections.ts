@@ -9,7 +9,7 @@
  * Every event carries a sequence number. A dropped connection reconnects with
  * the last one it saw and receives only what it missed.
  */
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage } from "@/api/client";
 import { createSSEStream, type SSEEvent } from "@/api/sse";
 import { eventsUrl, runsApi, type BackgroundRun, type RunStatus } from "@/api/runs";

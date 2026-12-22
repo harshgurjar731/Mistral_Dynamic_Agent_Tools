@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import {
   Activity,
   ArrowLeft,
@@ -38,6 +38,7 @@ import { WorkflowClassificationModal } from "@/components/workflows/WorkflowClas
 import { StepDetailsDialog } from "@/components/workflows/StepDetailsDialog";
 import { WorkflowPrerequisites } from "@/components/workflows/WorkflowPrerequisites";
 import { WorkflowTriggersPanel } from "@/components/workflows/WorkflowTriggersPanel";
+import { VersionsPanel } from "@/components/workflows/VersionsPanel";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -351,6 +352,9 @@ function WorkflowDetailPage() {
             <TabsTrigger value="triggers" className={tabTrigger}>
               Triggers
             </TabsTrigger>
+            <TabsTrigger value="versions" className={tabTrigger}>
+              Versions
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="graph" className="mt-4">
@@ -533,6 +537,16 @@ function WorkflowDetailPage() {
               description="Start this workflow on a schedule, from a webhook or from Le Chat."
             >
               <WorkflowTriggersPanel workflowName={workflowName} />
+            </Section>
+          </TabsContent>
+
+          <TabsContent value="versions" className="mt-4">
+            <Section
+              icon={Tag}
+              title="Versions and promotion"
+              description="Verify a version on copies of its databases, then promote it to run."
+            >
+              <VersionsPanel workflowName={workflowName} />
             </Section>
           </TabsContent>
         </Tabs>

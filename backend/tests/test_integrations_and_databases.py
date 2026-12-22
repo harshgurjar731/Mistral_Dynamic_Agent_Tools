@@ -100,13 +100,13 @@ def test_a_connection_keeps_its_url_only_in_the_vault(dbs):
 
 def test_agent_tools_are_read_only_unless_the_connection_allows_writes(dbs):
     _connect(dbs)
-    out = json.loads(tools.query_database({"connection": "CLAIMS_DB",
+    out = json.loads(asyncio.run(tools.query_database({"connection": "CLAIMS_DB",
                                            "sql": "SELECT id FROM claims WHERE policy_id = :p",
-                                           "params": {"p": "P1"}}))
+                                           "params": {"p": "P1"}})))
     assert out["status"] == "success" and out["data"]["row_count"] == 2
-    refused = json.loads(tools.query_database({"connection": "CLAIMS_DB", "sql": "DELETE FROM claims"}))
+    refused = json.loads(asyncio.run(tools.query_database({"connection": "CLAIMS_DB", "sql": "DELETE FROM claims"})))
     assert refused["status"] == "error" and "read-only" in refused["message"]
-    unknown = json.loads(tools.query_database({"connection": "NOPE_DB", "sql": "SELECT 1"}))
+    unknown = json.loads(asyncio.run(tools.query_database({"connection": "NOPE_DB", "sql": "SELECT 1"})))
     assert "CLAIMS_DB" in unknown["message"]
     described = json.loads(tools.describe_database({"connection": "claims_db"}))
     assert "TABLE claims" in described["data"]["schema"]

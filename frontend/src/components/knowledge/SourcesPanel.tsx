@@ -6,7 +6,7 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileUp, Globe, Loader2, RefreshCw, ScrollText, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, knowledgeApi, QK } from "@/api";
 import type { KnowledgeSource } from "@/api/knowledge";
 import { Button } from "@/components/ui/button";

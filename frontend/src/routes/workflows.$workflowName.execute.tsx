@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { ArrowLeft, ChevronDown, Inbox, ListTree, Play } from "lucide-react";
 import { errorMessage, QK, reviewsApi, workflowsApi } from "@/api";
 import type { HumanReview } from "@/api/knowledge";

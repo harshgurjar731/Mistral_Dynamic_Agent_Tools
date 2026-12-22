@@ -64,6 +64,14 @@ A record is one named JSON object passed between steps, e.g. `application`,
   GBP, 2 decimals", "Risk score 0-100, higher is riskier — NOT the credit
   score"), "enum" for fixed sets, nested objects and arrays fully specified,
   and "required" listing the fields always present.
+- A field that has no value in some cases — a reason code when nothing failed,
+  a claim amount when nothing was damaged, a note nobody wrote — is either left
+  out of "required" or typed with null allowed ("type": ["string", "null"]).
+  Never required with a single type: every step built to it must then invent a
+  value for the empty case.
+- Keep one type for one fact across records: an identifier that arrives as text
+  in the run input (e.g. a line number "1") stays text in every record, unless a
+  step's job is to convert it.
 - Use ONE name for one fact everywhere: a field means the same thing, with the
   same name and unit, in every record that carries it.
 

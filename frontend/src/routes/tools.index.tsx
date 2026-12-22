@@ -3,7 +3,7 @@ import { FeatureDescription, FeatureTitle } from "@/components/layout/FeatureTex
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Wrench, Inbox, Sparkles, Plus, Search, Loader2 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { toolsApi, QK } from "@/api";
 import { RunProgressCard } from "@/components/runs/RunProgress";
 import { stopRun } from "@/lib/runs/connections";

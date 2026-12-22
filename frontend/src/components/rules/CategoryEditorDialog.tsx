@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Check, GitBranch, Layers, Loader2, Lock, Save } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { errorMessage, QK, rulesApi } from "@/api";
 import {
   Dialog,

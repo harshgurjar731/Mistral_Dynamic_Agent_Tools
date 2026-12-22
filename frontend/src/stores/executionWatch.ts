@@ -18,7 +18,7 @@ export interface WatchedExecution {
   finished_at?: number;
 }
 
-export type NotificationKind = "review" | "completed" | "failed";
+export type NotificationKind = "review" | "completed" | "failed" | "alert";
 
 export interface AppNotification {
   id: string;
@@ -30,6 +30,10 @@ export interface AppNotification {
   review_id?: number;
   /** The step a failure happened at, or the step waiting for review. */
   step_id?: string | null;
+  /** An app notification (``lib/notify``): how serious, the page it happened on, its button. */
+  level?: "success" | "error" | "warning" | "info";
+  route?: string;
+  action_label?: string | undefined;
   created_at: number;
   read: boolean;
 }

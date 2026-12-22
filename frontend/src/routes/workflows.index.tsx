@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { FeatureDescription, FeatureTitle } from "@/components/layout/FeatureText";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { Archive, GitBranch, Plus, RefreshCw, Search, X } from "lucide-react";
 import { errorMessage, QK, workflowsApi, ontologyApi } from "@/api";
 import type { AnnotationMap, Concept, WorkflowDefinition } from "@/types";

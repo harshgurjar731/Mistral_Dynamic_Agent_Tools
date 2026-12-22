@@ -1104,6 +1104,16 @@ async def execute_workflow_endpoint(workflow_name: str, request: ExecuteWorkflow
         _check_required_inputs(workflow, request.input or {})
         await _require_prerequisites(workflow)
 
+    # A live version blocked by a breaking change in a system it uses starts no
+    # runs, here or on Mistral (design §13.2). A person's draft run is allowed.
+    use_draft = str(request.version or "").lower() == "draft"
+    if not use_draft:
+        from app.verification import promotion
+
+        pinned = await asyncio.to_thread(promotion.pinned, workflow_name)
+        if pinned is not None and pinned["blocked"]:
+            raise HTTPException(status_code=409, detail=pinned["blocked"])
+
     # ── Always try Mistral server first via direct HTTP ──────────────────
     # httpx directly, so the request carries deployment_name exactly as the
     # API documents it (see mistral_execute).
@@ -1170,6 +1180,7 @@ async def execute_workflow_endpoint(workflow_name: str, request: ExecuteWorkflow
                     workflow_name=workflow_name,
                     input_vars=request.input or {},
                     execution_id=exec_id,
+                    use_draft=use_draft,
                 )
             except Exception as bg_err:
                 logger.error("Background workflow execution failed: %s", bg_err)

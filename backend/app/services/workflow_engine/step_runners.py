@@ -1857,6 +1857,28 @@ async def run_agent_or_goal_step(step: WorkflowStep, variables: dict) -> StepRes
     return await run_agent_step(step, variables)
 
 
+async def _run_api_step(step: WorkflowStep, variables: dict, start: float) -> StepResult:
+    """An api or action step (design §9.3–9.4): one gateway operation, mapped."""
+    from app.step_makers import api as api_steps
+
+    config = step.config or {}
+    schemas = config.get("input_schemas") or {}
+    inputs, missing = _resolve_arguments(config.get("arguments") or {}, variables,
+                                         {k: (v or {}).get("type") for k, v in schemas.items()})
+    if missing:
+        return StepResult(step_id=step.id, status="failed",
+                          error="Missing input(s): " + ", ".join(sorted({str(m) for m in missing})),
+                          duration_ms=(time.time() - start) * 1000)
+    try:
+        output = await api_steps.run(config, inputs)
+    except api_steps.ApiStepError as e:
+        env = e.envelope
+        return StepResult(step_id=step.id, status="failed",
+                          error=f"{config.get('operation')}: {env.get('error_type')}: {env.get('message')}",
+                          duration_ms=(time.time() - start) * 1000)
+    return StepResult(step_id=step.id, status="completed", output=output, duration_ms=(time.time() - start) * 1000)
+
+
 async def run_tool_step(step: WorkflowStep, variables: dict) -> StepResult:
     """Execute a tool step — calls tool_registry.execute() (native/dynamic/MCP)."""
     start = time.time()
@@ -1866,6 +1888,11 @@ async def run_tool_step(step: WorkflowStep, variables: dict) -> StepResult:
 
         config = step.config
         tool_name = config.get("tool_name", "")
+
+        from app.step_makers import api as api_steps
+
+        if api_steps.is_api_step(config) and not tool_name:
+            return await _run_api_step(step, variables, start)
 
         # Resolve arguments against the tool's own declared parameter types.
         #
@@ -2123,6 +2150,27 @@ async def run_transform_step(step: WorkflowStep, variables: dict) -> StepResult:
     try:
         config = step.config
 
+        # A decision table or expression program (design §9.5–9.6): typed,
+        # checked when it was made, and deterministic.
+        from app.step_makers import expression as expression_steps
+
+        if expression_steps.is_expression_step(config):
+            schemas = config.get("input_schemas") or {}
+            inputs, missing = _resolve_arguments(
+                config.get("arguments") or {}, variables,
+                {k: (v or {}).get("type") for k, v in schemas.items()})
+            if missing:
+                raise ValueError("Missing input(s): " + ", ".join(sorted({str(m) for m in missing})))
+            # An earlier step's output can arrive as JSON text, or with "1" where the
+            # record says 1: shaped to each input's schema, as activity arguments are.
+            from app.services.workflow_engine.conform import conform
+
+            inputs = {k: conform(v, schemas.get(k)) if isinstance(schemas.get(k), dict) else v
+                      for k, v in inputs.items()}
+            output = await asyncio.to_thread(expression_steps.run, config, inputs)
+            duration = (time.time() - start) * 1000
+            return StepResult(step_id=step.id, status="completed", output=output, duration_ms=duration)
+
         # Support simple key mappings
         mappings = config.get("mappings", {})
         output = {}
@@ -2228,12 +2276,15 @@ async def run_connector_step(step: WorkflowStep, variables: dict) -> StepResult:
         logger.info(
             "Step '%s' — calling connector '%s' tool '%s'", step.id, connector_id, tool_name
         )
-        raw = await connector_service.call_connector_tool(
+        from app.gateway.observe import connector_call as observed
+
+        # Checked and audited by the gateway (observe mode), as a compiled run is.
+        raw = await observed(step, arguments, lambda: connector_service.call_connector_tool(
             connector_id,
             tool_name,
             arguments,
             credentials_name=config.get("credentials_name"),
-        )
+        ))
         output = connector_service.flatten_tool_result(raw)
 
         duration = (time.time() - start) * 1000

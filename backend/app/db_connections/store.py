@@ -404,6 +404,7 @@ def schema_text(name: str, *, tables: Optional[list[str]] = None, limit: int = 6
         if allowed and tname.lower() not in allowed:
             continue
         cols = ", ".join(f"{c['name']} {c['type']}{' PK' if c.get('primary_key') else ''}"
+                         f"{' GENERATED' if c.get('generated') else ''}"
                          f"{'' if c.get('nullable', True) else ' NOT NULL'}"
                          for c in table.get("columns") or [])
         line = f"TABLE {tname} ({cols})"

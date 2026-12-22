@@ -13,7 +13,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { agentsApi } from "@/api/agents";
 import { errorMessage, librariesApi, QK, rulesApi } from "@/api";
 import { RunProgressCard } from "@/components/runs/RunProgress";

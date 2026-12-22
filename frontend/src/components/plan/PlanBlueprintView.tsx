@@ -19,6 +19,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
+  AlertTriangle,
   Bot,
   Code2,
   Database,
@@ -33,7 +34,7 @@ import {
   UserCheck,
   type LucideIcon,
 } from "lucide-react";
-import type { PlanBlueprint, PlanPerformer, PlanStep } from "@/types";
+import type { PlanBlueprint, PlanCheck, PlanPerformer, PlanStep } from "@/types";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -156,9 +157,25 @@ export function PlanBlueprintView({
   const selected = blueprint.steps.find((s) => s.id === selectedId) ?? null;
   const summary = blueprint.build_summary;
   const req = blueprint.requirements;
+  const checks = blueprint.checks ?? [];
+  const stopping = checks.filter((c) => c.severity === "blocker" || c.severity === "error");
+  const [tab, setTab] = useState<string>(stopping.length ? "checks" : "requirements");
 
   return (
     <div className={cn("flex min-h-0 flex-col gap-3", className)}>
+      {stopping.length ? (
+        <button
+          type="button"
+          onClick={() => setTab("checks")}
+          className="flex items-start gap-2 rounded-xl border border-red/30 bg-red/10 p-2.5 text-left text-[11px] text-red"
+        >
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            {stopping.length} check{stopping.length === 1 ? "" : "s"} say this plan would fail when
+            built — see Checks. Ask for a change, or fix what it needs, before approving.
+          </span>
+        </button>
+      ) : null}
       <div className="flex flex-wrap gap-1.5 text-[11px]">
         <Stat label="steps" value={blueprint.steps.length} />
         <Stat label="activities to build" value={summary.activities_to_build} />
@@ -167,6 +184,9 @@ export function PlanBlueprintView({
           <Stat label="agents reused" value={summary.agents_reused} />
         ) : null}
         {summary.approvals ? <Stat label="approvals" value={summary.approvals} /> : null}
+        {checks.length ? (
+          <Stat label="checks to look at" value={checks.length} warn={stopping.length > 0} />
+        ) : null}
         {req.total ? (
           <Stat
             label="requirements carried out"
@@ -203,8 +223,14 @@ export function PlanBlueprintView({
         <StepDetail step={selected} blueprint={blueprint} />
       </div>
 
-      <Tabs defaultValue="requirements" className="min-h-0">
+      <Tabs value={tab} onValueChange={setTab} className="min-h-0">
         <TabsList>
+          {checks.length ? (
+            <TabsTrigger value="checks">
+              Checks
+              {stopping.length ? ` (${stopping.length} stop the build)` : ` (${checks.length})`}
+            </TabsTrigger>
+          ) : null}
           <TabsTrigger value="requirements">
             Requirements{req.uncovered.length ? ` (${req.uncovered.length} open)` : ""}
           </TabsTrigger>
@@ -213,6 +239,11 @@ export function PlanBlueprintView({
           <TabsTrigger value="needs">Needs</TabsTrigger>
           <TabsTrigger value="build">Build</TabsTrigger>
         </TabsList>
+        {checks.length ? (
+          <TabsContent value="checks">
+            <ChecksTab checks={checks} onSelect={setSelectedId} />
+          </TabsContent>
+        ) : null}
         <TabsContent value="requirements">
           <RequirementsTab blueprint={blueprint} onSelect={setSelectedId} />
         </TabsContent>
@@ -449,6 +480,90 @@ function BuildTab({ blueprint }: { blueprint: PlanBlueprint }) {
       </p>
       {blueprint.oversight.length ? <p>Human review: {blueprint.oversight.join("; ")}.</p> : null}
       {blueprint.reasoning ? <p>Why this shape: {blueprint.reasoning}</p> : null}
+    </div>
+  );
+}
+
+/** What approving the plan with these warnings accepts (plan_review.record_approvals). */
+const ACCEPTED: Record<string, string> = {
+  E2: "Approving accepts that these writes run without a person reviewing them, and could repeat if a run is retried.",
+  E3: "Approving accepts that these steps send or publish to the outside world automatically.",
+  E5: "Approving accepts that a run can stop part-way, with earlier systems already changed.",
+};
+
+const CHECK_TITLE: Record<string, string> = {
+  C1: "Inputs wired",
+  C2: "Field types",
+  C3: "Linked systems",
+  C4: "Allowed values",
+  C5: "Reachable steps",
+  C6: "Row limits",
+  C7: "Type conversions",
+  C8: "Decision tables",
+  C10: "Run input",
+  C11: "Code access",
+  C12: "Agent text",
+  E1: "Write access",
+  E2: "Repeated writes",
+  E3: "Outside actions",
+  E5: "Partial runs",
+  E6: "Items in loops",
+  E7: "Untested writes",
+};
+
+function ChecksTab({ checks, onSelect }: { checks: PlanCheck[]; onSelect: (id: string) => void }) {
+  const order = { blocker: 0, error: 1, warning: 2, info: 3 } as const;
+  const sorted = [...checks].sort(
+    (a, b) => order[a.severity] - order[b.severity] || a.code.localeCompare(b.code),
+  );
+  const accepted = [
+    ...new Set(
+      sorted.filter((c) => c.severity === "warning" && ACCEPTED[c.code]).map((c) => c.code),
+    ),
+  ];
+  return (
+    <div className="max-h-64 space-y-1.5 overflow-y-auto text-[11px]">
+      {sorted.map((c, i) => {
+        const stops = c.severity === "blocker" || c.severity === "error";
+        return (
+          <div
+            key={`${c.code}-${c.node ?? ""}-${i}`}
+            className={cn(
+              "rounded-lg border px-2.5 py-1.5",
+              stops ? "border-red/30 bg-red/5" : "border-amber/30",
+            )}
+          >
+            <p className="flex flex-wrap items-center gap-1.5">
+              <span className={cn("font-mono font-semibold", stops ? "text-red" : "text-amber")}>
+                {c.code}
+              </span>
+              <span className="text-muted-foreground">{CHECK_TITLE[c.code] ?? ""}</span>
+              {c.node ? (
+                <button
+                  type="button"
+                  className="font-mono text-primary underline-offset-2 hover:underline"
+                  onClick={() => onSelect(c.node as string)}
+                >
+                  {c.node}
+                </button>
+              ) : null}
+              {c.port ? <span className="font-mono text-muted-foreground">· {c.port}</span> : null}
+              <span className={cn("ml-auto", stops ? "text-red" : "text-amber")}>
+                {stops ? "stops the build" : "warning"}
+              </span>
+            </p>
+            <p className="mt-0.5 text-foreground">{c.message}</p>
+            {c.fix ? <p className="mt-0.5 text-muted-foreground">Fix: {c.fix}</p> : null}
+          </div>
+        );
+      })}
+      {accepted.length ? (
+        <div className="rounded-lg border border-border p-2 text-muted-foreground">
+          {accepted.map((code) => (
+            <p key={code}>{ACCEPTED[code]}</p>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

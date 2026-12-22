@@ -85,9 +85,19 @@ def output_schema_for(columns: list[dict], *, returns: str, mode: str) -> dict:
         "required": ["rows", "row_count"]}
 
 
+#: ``:s1.receipt_id`` — a write set's reference to statement 1's RETURNING
+#: column, filled by the gateway, not by the step's input.
+_RETURNING_REF = re.compile(r"(?<![:\w]):s\d+\.[A-Za-z_][A-Za-z0-9_]*")
+
+
+def statement_parameters(sql: str) -> list[str]:
+    """The ``:name`` parameters the step's input must supply, in order of first use."""
+    return engines.bound_parameters(_RETURNING_REF.sub(" NULL ", str(sql or "")))
+
+
 def _input_schema(sql: str, given: Optional[dict]) -> dict:
     """``given``'s properties for the statement's parameters, each one present."""
-    params = engines.bound_parameters(sql)
+    params = statement_parameters(sql)
     given = given if isinstance(given, dict) else {}
     props_in = given.get("properties") if isinstance(given.get("properties"), dict) else {}
     props = {}
@@ -111,6 +121,13 @@ def to_dict(row: DatabaseQuery) -> dict:
 
 def _dig(data: Any, path: str) -> Any:
     for part in [p for p in str(path or "").split(".") if p]:
+        # The engine keeps a step's output as JSON text ({{step_x_output}} passes
+        # that text), so a path into it must read through the text.
+        if isinstance(data, str) and data.lstrip()[:1] in ("{", "["):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                return None
         if isinstance(data, dict):
             data = data.get(part)
         elif isinstance(data, list) and part.isdigit() and int(part) < len(data):
@@ -133,13 +150,39 @@ def check_param_map(sql: str, param_map: dict, input_schema: Optional[dict]) -> 
     """Problems with where each statement parameter's value comes from."""
     problems = []
     props = (input_schema or {}).get("properties") or {}
-    for p in engines.bound_parameters(sql):
+    for p in statement_parameters(sql):
         path = str((param_map or {}).get(p) or p)
         root = path.split(".", 1)[0]
         if props and root not in props:
             problems.append(f":{p} reads '{path}', but the step's input has no '{root}' "
                             f"(it has: {', '.join(props) or 'nothing'}).")
     return problems
+
+
+def statement_kind(sql: str, connection_name: str, *, allow_write_set: bool = False) -> str:
+    """``read`` or ``write`` for a query activity's SQL, checked on its parse
+    tree (``gateway.adapters.sql_guard``): no DDL, no file or server access, one
+    statement — or, with ``allow_write_set``, several writes run in one
+    transaction (design §9.2.4). Raises :class:`QueryError` with the reason."""
+    from app.config import settings
+    from app.db_connections import store
+    from app.gateway.adapters import sql_guard
+
+    engine = (store.find(connection_name) or {}).get("engine") or "postgresql"
+    try:
+        infos = sql_guard.inspect(sql, engine, allow_write_set=allow_write_set,
+                                  max_statements=int(getattr(settings, "DATA_WRITE_SET_MAX_STATEMENTS", 12) or 12))
+    except sql_guard.GuardError as e:
+        what = "one SELECT, INSERT, UPDATE or DELETE statement" + (
+            " (or a write set: several writes run together)" if allow_write_set else "")
+        raise QueryError(f"A query activity is {what}. {e}")
+    return sql_guard.kind_of(infos)
+
+
+def _write_sets_allowed(conn: dict) -> bool:
+    from app import gateway
+
+    return gateway.enabled() and conn.get("access") == "read_write"
 
 
 def save(*, name_hint: str, connection_name: str, sql: str, description: str = "",
@@ -158,12 +201,7 @@ def save(*, name_hint: str, connection_name: str, sql: str, description: str = "
     conn = store.find(connection_name)
     if conn is None:
         raise QueryError(f"No database connection '{connection_name}'.")
-    try:
-        kind = engines.classify(sql)
-    except EngineError as e:
-        raise QueryError(str(e))
-    if kind in ("multiple", "destructive"):
-        raise QueryError("A query activity is one SELECT, INSERT, UPDATE or DELETE statement.")
+    kind = statement_kind(sql, conn["name"], allow_write_set=_write_sets_allowed(conn))
     mode = "read" if kind == "read" else "write"
     if mode == "write" and conn["access"] != "read_write":
         raise QueryError(f"{conn['name']} is read-only; this step would change data.")
@@ -237,10 +275,11 @@ def update(name: str, *, sql: Optional[str] = None, description: Optional[str] =
         if row is None:
             raise LookupError(f"No query activity '{name}'.")
         if sql is not None and sql.strip() != row.sql:
-            kind = engines.classify(sql)
-            if kind in ("multiple", "destructive"):
-                raise QueryError("A query activity is one SELECT, INSERT, UPDATE or DELETE statement.")
-            if ("read" if kind == "read" else "write") != row.mode:
+            from app.db_connections import store
+
+            kind = statement_kind(sql, row.connection_name,
+                                  allow_write_set=_write_sets_allowed(store.find(row.connection_name) or {}))
+            if kind != row.mode:
                 raise QueryError("The new statement must stay a "
                                  + ("read (SELECT)." if row.mode == "read" else "write."))
             mapping = _loads(row.param_map)
@@ -301,7 +340,19 @@ def catalogue_entry(q: dict) -> dict:
 def parameters_from(q: dict, arguments: dict) -> dict:
     """The statement's parameter values, read from the step's ``arguments``."""
     mapping = q.get("param_map") or {}
-    return {p: _dig(arguments or {}, mapping.get(p, p)) for p in engines.bound_parameters(q["sql"])}
+    return {p: _bindable(_dig(arguments or {}, mapping.get(p, p)))
+            for p in statement_parameters(q["sql"])}
+
+
+def _bindable(value: Any) -> Any:
+    """A value the database driver can bind. A driver cannot bind an object, or
+    a list of objects: those go as JSON text, which the statement reads with
+    CAST(:param AS jsonb) (PostgreSQL) or the dialect's JSON functions. A list of
+    scalars stays a list (``= ANY(:ids)``)."""
+    if isinstance(value, dict) or (
+            isinstance(value, (list, tuple)) and any(isinstance(v, (dict, list, tuple)) for v in value)):
+        return json.dumps(value, default=str)
+    return value
 
 
 def shape(q: dict, result: dict, params: Optional[dict] = None) -> tuple[Optional[dict], Optional[str]]:
@@ -532,8 +583,26 @@ def sample_inputs(q: dict, url: str, *, schema_name: str = "", tables: Optional[
     return found
 
 
-def execute(name: str, arguments: dict) -> str:
-    """Run a saved query; the standard activity envelope, as JSON."""
+def execute(name: str, arguments: dict, ctx=None) -> str:
+    """Run a saved query; the standard activity envelope, as JSON.
+
+    With ``GATEWAY_ENABLED`` on, the connection gateway runs it (policy,
+    idempotent writes, simulated writes in a dry run, an audit record);
+    ``ctx`` is the gateway call context, built from the running step when
+    not given. Off, it runs directly, as before the gateway."""
+    from app import gateway
+
+    if gateway.enabled():
+        from app.verification import promotion
+
+        # A live version's run calls the query at the version it was verified with.
+        envelope = gateway.invoke_sync(name, arguments or {}, ctx or gateway.current(),
+                                       op_version=promotion.pinned_op_version(name))
+        return json.dumps(envelope, default=str)
+    return _execute_direct(name, arguments)
+
+
+def _execute_direct(name: str, arguments: dict) -> str:
     from app.db_connections import store
     from app.services.workflow_engine import dry_run
 

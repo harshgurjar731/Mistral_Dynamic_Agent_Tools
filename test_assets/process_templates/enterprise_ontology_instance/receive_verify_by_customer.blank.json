@@ -1,0 +1,1599 @@
+{
+ "_template_info": {
+  "template_name": "Enterprise ontology instance",
+  "template_version": "1.1",
+  "metamodel_version": "0.2 + proposed v0.3 additions",
+  "notes": [
+   "Fill-in template for the sub-process Receive and verify product by customer (SCOR sD1.13). Replace every <placeholder>; the filled example is test_assets/process_documents/o2c_receive_verify_by_customer_v0_1.json.",
+   "The process tree (level 2 parent, level 3 root, SCOR reference, level 4 activities) is set: describe each node. In every other bucket, each placeholder entry shows one form an entry takes (for example an attribute with or without a value set); add one entry per real record in the form that fits. Empty buckets are not used by this sub-process.",
+   "A field that appears in every placeholder entry of a bucket is required; one that appears in only some is optional.",
+   "Every entity: uri = onto:<entityType with a lower-case first letter>/<slug>; meta.evidence lists Evidence slugs (package H) and each Evidence lists the records it supports.",
+   "Relationships: one placeholder per form, each with a type that uses it; a known type carries its metamodel id (child_of R19, flows_to R20, performed_by R27 …); a new type is snake_case with an id like R101 and assertion = proposed.",
+   "Before uploading: manifest.contents.entity_counts and relationship_count must match the data."
+  ]
+ },
+ "manifest": {
+  "slice_id": "o2c_deliver_receive_verify_by_customer_v0_1",
+  "slice_name": "Order to Cash: Receive and verify product by customer",
+  "description": "The sub-process in which the customer, or the receiving company site, confirms a shipment arrived and what it accepted; the confirmation is matched to the shipment, rejections are returned, transit damage is claimed from the carrier, and the delivery is closed for invoicing.",
+  "layer": "industry_pack",
+  "pack_id": "manufacturing_o2c_pack_0.1",
+  "industry": "industrial_manufacturing",
+  "reference_frameworks": ["scor"],
+  "scope": {
+   "root_entity": {"entity_type": "Process", "slug": "receive_and_verify_by_customer"},
+   "root_level": 3,
+   "max_level": 4,
+   "views_included": ["documented", "reference"],
+   "packages_included": ["A", "B", "C", "D", "E", "F", "G", "H"]
+  },
+  "submitted_as": "proposal",
+  "prepared_by": "<who prepared the slice>",
+  "prepared_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+  "contents": {
+   "entity_counts": {
+    "BusinessCapability": 0,
+    "BusinessConcept": 0,
+    "BusinessDomain": 0,
+    "BusinessRule": 0,
+    "ConceptAttribute": 0,
+    "Control": 0,
+    "DataElement": 0,
+    "DataStore": 0,
+    "Dataset": 0,
+    "Decision": 0,
+    "DecisionOutcome": 0,
+    "DocumentType": 0,
+    "EnterpriseSystem": 0,
+    "Evidence": 0,
+    "Exception": 0,
+    "ExternalParty": 0,
+    "ExtractionRun": 0,
+    "Industry": 0,
+    "KPI": 0,
+    "Process": 0,
+    "ProposedType": 0,
+    "ReferenceFramework": 0,
+    "ReferenceValue": 0,
+    "ReferenceValueSet": 0,
+    "Regulation": 0,
+    "RegulatoryRequirement": 0,
+    "Risk": 0,
+    "Role": 0,
+    "SourceArtifact": 0,
+    "SubjectArea": 0,
+    "Trigger": 0,
+    "ValueChain": 0,
+    "ValueChainStage": 0
+   },
+   "relationship_count": 0
+  }
+ },
+ "entities": {
+  "A_strategy_value_capability": {
+   "industries": [
+    {
+     "entity_type": "Industry",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:industry/<slug>",
+     "name": "<Display name>",
+     "alt_names": ["<alt names>"],
+     "description": "<description>",
+     "attributes": {"industry_code": "<Classification code>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "reference_frameworks": [
+    {
+     "entity_type": "ReferenceFramework",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:referenceFramework/<slug>",
+     "name": "<Display name>",
+     "alt_names": ["<alt names>"],
+     "description": "<description>",
+     "attributes": {
+      "publisher": "<publisher>",
+      "framework_version": "<framework version>",
+      "industries": ["<lower_snake_case identifier; dots allowed for qualified names (concept.attribute)>"],
+      "level_scheme": "<How framework levels map to process levels L0–L5>",
+      "licence_terms": "<licence terms>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "business_domains": [
+    {
+     "entity_type": "BusinessDomain",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:businessDomain/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"domain_level": "<domain level>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "strategic_objectives": [],
+   "value_chains": [
+    {
+     "entity_type": "ValueChain",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:valueChain/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"value_proposition": "<value proposition>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "value_chain_stages": [
+    {
+     "entity_type": "ValueChainStage",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:valueChainStage/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"sequence": 1},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "business_capabilities": [
+    {
+     "entity_type": "BusinessCapability",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:businessCapability/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"capability_level": 1, "capability_type": "<capability type>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "kpis": [
+    {
+     "entity_type": "KPI",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:kPI/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "kpi_scope": "business",
+      "kpi_category": "<kpi category>",
+      "formula": "<Calculation, or 'to be defined'>",
+      "unit": "<unit>",
+      "direction": "higher_is_better",
+      "frequency": "<frequency>",
+      "baseline_value": 0,
+      "baseline_period": "<baseline period>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    },
+    {
+     "entity_type": "KPI",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:kPI/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "kpi_scope": "business",
+      "kpi_category": "<kpi category>",
+      "formula": "<Calculation, or 'to be defined'>",
+      "unit": "<unit>",
+      "direction": "higher_is_better",
+      "frequency": "<frequency>",
+      "baseline_value": "<baseline value>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "kpi_observations": []
+  },
+  "B_business_semantics": {
+   "business_concepts": [
+    {
+     "entity_type": "BusinessConcept",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:businessConcept/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "concept_kind": "transaction",
+      "owning_domain": "<BusinessDomain slug>",
+      "definition_source": "<Where the definition comes from>",
+      "is_master_data": true
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "concept_attributes": [
+    {
+     "entity_type": "ConceptAttribute",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:conceptAttribute/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "concept": "<BusinessConcept slug the attribute belongs to>",
+      "data_type": "<Logical type>",
+      "technical_data_type": "<Physical type in the source>",
+      "key_role": "none",
+      "is_identifier": true
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    },
+    {
+     "entity_type": "ConceptAttribute",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:conceptAttribute/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "concept": "<BusinessConcept slug the attribute belongs to>",
+      "data_type": "<Logical type>",
+      "technical_data_type": "<Physical type in the source>",
+      "key_role": "none",
+      "value_set": "<ReferenceValueSet slug, for coded attributes>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    },
+    {
+     "entity_type": "ConceptAttribute",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:conceptAttribute/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "concept": "<BusinessConcept slug the attribute belongs to>",
+      "data_type": "<Logical type>",
+      "technical_data_type": "<Physical type in the source>",
+      "key_role": "none"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    },
+    {
+     "entity_type": "ConceptAttribute",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:conceptAttribute/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "concept": "<BusinessConcept slug the attribute belongs to>",
+      "data_type": "<Logical type>",
+      "technical_data_type": "<Physical type in the source>",
+      "key_role": "none",
+      "classification": "public"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    },
+    {
+     "entity_type": "ConceptAttribute",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:conceptAttribute/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "concept": "<BusinessConcept slug the attribute belongs to>",
+      "data_type": "<Logical type>",
+      "technical_data_type": "<Physical type in the source>",
+      "key_role": "none",
+      "value_set": "<ReferenceValueSet slug, for coded attributes>",
+      "derivation": "<How a derived value is computed>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    },
+    {
+     "entity_type": "ConceptAttribute",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:conceptAttribute/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "concept": "<BusinessConcept slug the attribute belongs to>",
+      "data_type": "<Logical type>",
+      "technical_data_type": "<Physical type in the source>",
+      "key_role": "none",
+      "classification": "public",
+      "derivation": "<How a derived value is computed>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "reference_value_sets": [
+    {
+     "entity_type": "ReferenceValueSet",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:referenceValueSet/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"is_extensible": true},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "reference_values": [
+    {
+     "entity_type": "ReferenceValue",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:referenceValue/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"code": "<code>", "label": "<label>", "sequence": 1},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ]
+  },
+  "C_process": {
+   "processes": [
+    {
+     "entity_type": "Process",
+     "slug": "deliver_and_outbound_logistics",
+     "uri": "onto:process/deliver_and_outbound_logistics",
+     "name": "Deliver and outbound logistics",
+     "description": "<description>",
+     "attributes": {"process_level": 2, "level_label": "Process", "reference_code": "sD1", "process_type": "<process type>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "tags": ["<tags>"],
+      "view": "documented"
+     }
+    },
+    {
+     "entity_type": "Process",
+     "slug": "receive_and_verify_by_customer",
+     "uri": "onto:process/receive_and_verify_by_customer",
+     "name": "Receive and verify product by customer",
+     "alt_names": ["<alt names>"],
+     "description": "<description>",
+     "attributes": {
+      "process_level": 3,
+      "level_label": "Sub-process",
+      "reference_code": "sD1.13",
+      "objective": "<objective>",
+      "process_type": "<process type>",
+      "is_approval_point": true,
+      "automation_level": "manual"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "view": "documented"
+     }
+    },
+    {
+     "entity_type": "Process",
+     "slug": "scor_sd1_13",
+     "uri": "onto:process/scor_sd1_13",
+     "name": "Receive and Verify Product by Customer",
+     "description": "<description>",
+     "attributes": {
+      "process_level": 3,
+      "level_label": "Sub-process",
+      "reference_code": "SCOR sD1.13",
+      "process_type": "<process type>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "view": "reference"
+     }
+    },
+    {
+     "entity_type": "Process",
+     "slug": "capture_delivery_confirmation",
+     "uri": "onto:process/capture_delivery_confirmation",
+     "name": "Capture delivery confirmation",
+     "description": "<description>",
+     "attributes": {
+      "process_level": 4,
+      "level_label": "Activity",
+      "process_type": "<process type>",
+      "is_approval_point": true,
+      "automation_level": "manual"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "view": "documented"
+     }
+    },
+    {
+     "entity_type": "Process",
+     "slug": "validate_delivery_confirmation",
+     "uri": "onto:process/validate_delivery_confirmation",
+     "name": "Validate confirmation against the shipment",
+     "description": "<description>",
+     "attributes": {
+      "process_level": 4,
+      "level_label": "Activity",
+      "process_type": "<process type>",
+      "is_approval_point": true,
+      "automation_level": "manual"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "view": "documented"
+     }
+    },
+    {
+     "entity_type": "Process",
+     "slug": "record_inspection_result",
+     "uri": "onto:process/record_inspection_result",
+     "name": "Record inspection result",
+     "description": "<description>",
+     "attributes": {
+      "process_level": 4,
+      "level_label": "Activity",
+      "process_type": "<process type>",
+      "is_approval_point": true,
+      "automation_level": "manual"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "view": "documented"
+     }
+    },
+    {
+     "entity_type": "Process",
+     "slug": "review_rejected_items",
+     "uri": "onto:process/review_rejected_items",
+     "name": "Review rejected items",
+     "description": "<description>",
+     "attributes": {
+      "process_level": 4,
+      "level_label": "Activity",
+      "process_type": "<process type>",
+      "is_approval_point": true,
+      "automation_level": "manual"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "view": "documented"
+     }
+    },
+    {
+     "entity_type": "Process",
+     "slug": "raise_customer_return",
+     "uri": "onto:process/raise_customer_return",
+     "name": "Raise customer return",
+     "description": "<description>",
+     "attributes": {
+      "process_level": 4,
+      "level_label": "Activity",
+      "process_type": "<process type>",
+      "is_approval_point": true,
+      "automation_level": "manual"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "view": "documented"
+     }
+    },
+    {
+     "entity_type": "Process",
+     "slug": "raise_carrier_damage_claim",
+     "uri": "onto:process/raise_carrier_damage_claim",
+     "name": "Raise carrier damage claim",
+     "description": "<description>",
+     "attributes": {
+      "process_level": 4,
+      "level_label": "Activity",
+      "process_type": "<process type>",
+      "is_approval_point": true,
+      "automation_level": "manual"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "view": "documented"
+     }
+    },
+    {
+     "entity_type": "Process",
+     "slug": "close_delivery",
+     "uri": "onto:process/close_delivery",
+     "name": "Close delivery and update the order",
+     "description": "<description>",
+     "attributes": {
+      "process_level": 4,
+      "level_label": "Activity",
+      "process_type": "<process type>",
+      "is_approval_point": true,
+      "automation_level": "manual"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"],
+      "view": "documented"
+     }
+    }
+   ],
+   "execution_profiles": [],
+   "process_variants": [],
+   "process_flows": [],
+   "decisions": [
+    {
+     "entity_type": "Decision",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:decision/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"question": "<question>", "decision_type": "<decision type>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "decision_outcomes": [
+    {
+     "entity_type": "DecisionOutcome",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:decisionOutcome/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"label": "<label>", "condition": "<condition>", "sequence": 1, "is_default": true},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "triggers": [
+    {
+     "entity_type": "Trigger",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:trigger/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"trigger_type": "<trigger type>", "source": "<source>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "exceptions": [
+    {
+     "entity_type": "Exception",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:exception/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"condition": "<condition>", "handling": "<handling>", "frequency": "<frequency>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ]
+  },
+  "D_governance_risk_compliance": {
+   "regulations": [
+    {
+     "entity_type": "Regulation",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:regulation/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"jurisdiction": ["<jurisdiction>"]},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "regulatory_requirements": [
+    {
+     "entity_type": "RegulatoryRequirement",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:regulatoryRequirement/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"requirement_text": "<requirement text>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "policies": [],
+   "controls": [
+    {
+     "entity_type": "Control",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:control/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "control_scope": "business",
+      "control_type": "preventive",
+      "control_nature": "<control nature>",
+      "frequency": "<frequency>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "risks": [
+    {
+     "entity_type": "Risk",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:risk/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"risk_category": "<risk category>", "severity": "low"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "business_rules": [
+    {
+     "entity_type": "BusinessRule",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:businessRule/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "rule_type": "<rule type>",
+      "expression": "<The rule, stated precisely>",
+      "enforcement": "<enforcement>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ]
+  },
+  "E_organisation_operating_model": {
+   "operating_models": [],
+   "capability_deliveries": [],
+   "governance_bodies": [],
+   "legal_entities": [],
+   "organisation_units": [],
+   "cost_profit_centres": [],
+   "locations": [],
+   "roles": [
+    {
+     "entity_type": "Role",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:role/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"role_category": "<role category>", "responsibilities": ["<responsibilities>"]},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "positions": [],
+   "persons": [],
+   "personas": [],
+   "external_parties": [
+    {
+     "entity_type": "ExternalParty",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:externalParty/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"party_type": "<party type>", "relationship_status": "<relationship status>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ]
+  },
+  "F_systems_integration": {
+   "enterprise_systems": [
+    {
+     "entity_type": "EnterpriseSystem",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:enterpriseSystem/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "system_class": "<system class>",
+      "system_category": "<system category>",
+      "ownership_status": "<ownership status>",
+      "lifecycle_stage": "<lifecycle stage>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "system_operations": [],
+   "interfaces": [],
+   "external_services": [],
+   "digital_agents": []
+  },
+  "G_data_content": {
+   "subject_areas": [
+    {
+     "entity_type": "SubjectArea",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:subjectArea/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"domain": "<BusinessDomain slug>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "data_stores": [
+    {
+     "entity_type": "DataStore",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:dataStore/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"store_type": "<store type>", "modality": "<modality>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "datasets": [
+    {
+     "entity_type": "Dataset",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:dataset/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"dataset_kind": "<dataset kind>", "physical_name": "<physical name>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "data_elements": [
+    {
+     "entity_type": "DataElement",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:dataElement/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"physical_name": "<physical name>", "physical_data_type": "<physical data type>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "document_types": [
+    {
+     "entity_type": "DocumentType",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:documentType/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"content_role": "<content role>", "medium": "<medium>", "is_standardised": true},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "documents": [],
+   "document_sections": [],
+   "data_quality_assessments": []
+  },
+  "H_provenance_validation_versions": {
+   "source_artifacts": [
+    {
+     "entity_type": "SourceArtifact",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:sourceArtifact/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "artifact_type": "<artifact type>",
+      "origin": "<origin>",
+      "reference": "<reference>",
+      "source_version": "<source version>",
+      "captured_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>"
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>"
+     }
+    }
+   ],
+   "extraction_runs": [
+    {
+     "entity_type": "ExtractionRun",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:extractionRun/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "accelerator": "<accelerator>",
+      "method": "<method>",
+      "started_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "finished_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "items_created": 0
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>"
+     }
+    }
+   ],
+   "evidence": [
+    {
+     "entity_type": "Evidence",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:evidence/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {
+      "subjects": [{"kind": "entity", "id": "<Entity slug or relationship_id>"}],
+      "source_artifact": "<SourceArtifact slug>",
+      "extraction_run": "<ExtractionRun slug>",
+      "evidence_type": "explicit",
+      "locator": "<Where in the source, e.g. 'Entity Details row 55'>",
+      "confidence_score": 0
+     },
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>"
+     }
+    }
+   ],
+   "validation_records": [],
+   "proposed_types": [
+    {
+     "entity_type": "ProposedType",
+     "slug": "<lower_snake_case slug, unique in the slice>",
+     "uri": "onto:proposedType/<slug>",
+     "name": "<Display name>",
+     "description": "<description>",
+     "attributes": {"proposal_kind": "<proposal kind>", "proposed_name": "<proposed name>"},
+     "meta": {
+      "layer": "industry_pack",
+      "pack_id": "manufacturing_o2c_pack_0.1",
+      "industry": "industrial_manufacturing",
+      "lifecycle_status": "draft",
+      "version_id": "v1",
+      "version": "0.1.0",
+      "change_type": "created",
+      "change_reason": "<change reason>",
+      "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "confidence": "low",
+      "created_at": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+      "created_by": "<created by>",
+      "evidence": ["<Evidence slug>"]
+     }
+    }
+   ],
+   "baselines": []
+  }
+ },
+ "relationships": [
+  {
+   "relationship_id": "rel_00001",
+   "relationship_type": "concept_in_domain",
+   "type_id": "R12",
+   "source": {"entity_type": "BusinessConcept", "slug": "<source slug>"},
+   "target": {"entity_type": "BusinessDomain", "slug": "<target slug>"},
+   "meta": {
+    "layer": "industry_pack",
+    "lifecycle_status": "draft",
+    "confidence": "low",
+    "assertion": "confirmed",
+    "version_id": "v1",
+    "change_type": "created",
+    "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+    "evidence": ["<Evidence slug>"]
+   }
+  },
+  {
+   "relationship_id": "rel_00002",
+   "relationship_type": "associated_with",
+   "type_id": "R15",
+   "source": {"entity_type": "BusinessConcept", "slug": "<source slug>"},
+   "target": {"entity_type": "BusinessConcept", "slug": "<target slug>"},
+   "meta": {
+    "layer": "industry_pack",
+    "lifecycle_status": "draft",
+    "confidence": "low",
+    "assertion": "confirmed",
+    "version_id": "v1",
+    "change_type": "created",
+    "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+    "evidence": ["<Evidence slug>"]
+   },
+   "qualifiers": {
+    "role_name": "<role name>",
+    "source_cardinality": "<source cardinality>",
+    "target_cardinality": "<target cardinality>",
+    "via": "<Join path, table.column>"
+   }
+  },
+  {
+   "relationship_id": "rel_00003",
+   "relationship_type": "associated_with",
+   "type_id": "R15",
+   "source": {"entity_type": "Process", "slug": "<source slug>"},
+   "target": {"entity_type": "Process", "slug": "<target slug>"},
+   "meta": {
+    "layer": "industry_pack",
+    "lifecycle_status": "draft",
+    "confidence": "low",
+    "assertion": "confirmed",
+    "version_id": "v1",
+    "change_type": "created",
+    "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+    "evidence": ["<Evidence slug>"]
+   },
+   "qualifiers": {"role_name": "<role name>", "coverage": "<coverage>"}
+  },
+  {
+   "relationship_id": "rel_00004",
+   "relationship_type": "flows_to",
+   "type_id": "R20",
+   "source": {"entity_type": "Process", "slug": "<source slug>"},
+   "target": {"entity_type": "Process", "slug": "<target slug>"},
+   "meta": {
+    "layer": "industry_pack",
+    "lifecycle_status": "draft",
+    "confidence": "low",
+    "assertion": "confirmed",
+    "version_id": "v1",
+    "change_type": "created",
+    "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+    "evidence": ["<Evidence slug>"]
+   },
+   "qualifiers": {"flow_type": "<flow type>"}
+  },
+  {
+   "relationship_id": "rel_00005",
+   "relationship_type": "performed_by",
+   "type_id": "R27",
+   "source": {"entity_type": "Process", "slug": "<source slug>"},
+   "target": {"entity_type": "Role", "slug": "<target slug>"},
+   "meta": {
+    "layer": "industry_pack",
+    "lifecycle_status": "draft",
+    "confidence": "low",
+    "assertion": "confirmed",
+    "version_id": "v1",
+    "change_type": "created",
+    "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+    "evidence": ["<Evidence slug>"]
+   },
+   "qualifiers": {"raci": "responsible"}
+  },
+  {
+   "relationship_id": "rel_00006",
+   "relationship_type": "supported_by",
+   "type_id": "R30",
+   "source": {"entity_type": "Process", "slug": "<source slug>"},
+   "target": {"entity_type": "EnterpriseSystem", "slug": "<target slug>"},
+   "meta": {
+    "layer": "industry_pack",
+    "lifecycle_status": "draft",
+    "confidence": "low",
+    "assertion": "confirmed",
+    "version_id": "v1",
+    "change_type": "created",
+    "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+    "evidence": ["<Evidence slug>"]
+   },
+   "qualifiers": {"access_mode": "<access mode>"}
+  },
+  {
+   "relationship_id": "rel_00007",
+   "relationship_type": "represents_concept",
+   "type_id": "R70",
+   "source": {"entity_type": "Dataset", "slug": "<source slug>"},
+   "target": {"entity_type": "BusinessConcept", "slug": "<target slug>"},
+   "meta": {
+    "layer": "industry_pack",
+    "lifecycle_status": "draft",
+    "confidence": "low",
+    "assertion": "confirmed",
+    "version_id": "v1",
+    "change_type": "created",
+    "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+    "evidence": ["<Evidence slug>"]
+   },
+   "qualifiers": {"role_name": "<role name>"}
+  },
+  {
+   "relationship_id": "rel_00008",
+   "relationship_type": "analysed_by",
+   "type_id": "R100",
+   "source": {"entity_type": "KPI", "slug": "<source slug>"},
+   "target": {"entity_type": "ConceptAttribute", "slug": "<target slug>"},
+   "meta": {
+    "layer": "industry_pack",
+    "lifecycle_status": "draft",
+    "confidence": "low",
+    "assertion": "confirmed",
+    "version_id": "v1",
+    "change_type": "created",
+    "recorded_from": "<ISO-8601 timestamp, e.g. 2026-12-11T12:00:00Z>",
+    "evidence": ["<Evidence slug>"]
+   },
+   "qualifiers": {"dimension_role": "<KPI dimension (analysed_by)>"}
+  }
+ ]
+}

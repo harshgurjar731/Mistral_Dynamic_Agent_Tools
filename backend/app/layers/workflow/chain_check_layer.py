@@ -126,8 +126,18 @@ def record_problem(spec: Any, record: str, expected: Any, actual: Any, given: An
                    by_value: bool = True) -> Optional[str]:
     """Why ``actual`` is not the run's ``record``, or None."""
     from app.layers.codegen.smoke import values_match
+    from app.layers.workflow.data_contract_layer import record_schema
     from app.layers.workflow.scenario_blueprint_layer import record_problems
+    from app.services.workflow_engine.conform import conform
 
+    # Every consumer shapes what it is given to its schema at run time (activity
+    # arguments, gateway parameters, expression inputs): "1" where the record says
+    # 1, or a record sent as JSON text, reaches the next step as the record says.
+    # Judge the record as the next step receives it.
+    schema = record_schema(spec, record)
+    if isinstance(schema, dict):
+        actual = conform(copy.deepcopy(actual), schema)
+        expected = conform(copy.deepcopy(expected), schema)
     schema_problems = record_problems(spec, record, actual)
     if schema_problems:
         return "does not match the data contract — " + "; ".join(schema_problems)
@@ -210,7 +220,15 @@ class ChainRunner:
                     skipped.append({"step": cap_id, "scenario": sc.get("name"),
                                     "reason": "calls a live service or writes data"})
                     continue
-                arguments = {r: fill_text(copy.deepcopy(have[r]), record_schema(spec, r)) for r in consumed}
+                # Shaped as the step runner shapes them before the call ("1" where
+                # the record says 1), so the check runs what a real run would send.
+                from app.services.workflow_engine.conform import conform
+
+                arguments = {}
+                for r in consumed:
+                    schema = record_schema(spec, r)
+                    value = fill_text(copy.deepcopy(have[r]), schema)
+                    arguments[r] = conform(value, schema) if isinstance(schema, dict) else value
                 response = await self._execute(activity, arguments)
                 entry = {"step": cap_id, "activity": activity["name"], "version": activity["version"],
                          "scenario": sc.get("name"), "record": produced}

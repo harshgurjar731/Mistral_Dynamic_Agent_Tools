@@ -188,6 +188,10 @@ async def revise_for_feedback(ctx, *, expected_output: Any = None) -> bool:
         return False
 
     revised = {k: revised[k] for k in _REVISABLE if k in revised}
+    if getattr(req, "contract", "") == "v3":
+        # v3 code reaches systems through ports only: a revision cannot add credentials or fixtures.
+        revised.pop("secrets", None)
+        revised.pop("http_fixtures", None)
     for key in ("description", "api_details", "kind"):
         if key in revised and not str(revised[key] or "").strip():
             revised.pop(key)

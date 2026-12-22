@@ -310,22 +310,51 @@ def list_executions_for_workflow(workflow_name: str) -> list[WorkflowRun]:
 
 # ── DAG Execution (hybrid sequential + parallel) ─────────────────────────
 
+class VersionBlocked(RuntimeError):
+    """The workflow's live version may not start runs (design §13.2, BLOCK_ON_BREAKING_DRIFT)."""
+
+
 async def execute_workflow(
     workflow_name: str,
     input_vars: dict,
     execution_id: Optional[str] = None,
     wait_for_result: bool = False,
+    *,
+    definition: Optional[WorkflowDefinition] = None,
+    version: Optional[int] = None,
+    use_draft: bool = False,
 ) -> WorkflowRun:
     """Execute a workflow, traced on Mistral as one trace per execution.
 
     The trace id is derived from the execution id (see
     ``app.observability.tracing``), and every step, rule verdict, tool call and
     model call of the run nests under this root span.
+
+    Which definition runs (design §12.5): ``definition`` when given (a
+    verification of one version); else the workflow's **live** version when it
+    has one — a promoted workflow always runs the version that passed its gate —
+    unless ``use_draft`` (a person's test run) or a dry run; else the working
+    definition, as for a workflow never promoted. A live version blocked by
+    drift raises :class:`VersionBlocked` before anything runs.
     """
     from app.observability import GEN_AI_WORKFLOW_NAME, tracing
+    from app.services.workflow_engine import dry_run
 
     exec_id = execution_id or str(uuid.uuid4())
-    workflow = get_workflow(workflow_name)
+    shadow_version = None
+    pins: dict = {}
+    if definition is None and not use_draft and not dry_run.active():
+        from app.verification import promotion
+
+        pinned = await asyncio.to_thread(promotion.pinned, workflow_name)
+        if pinned is not None:
+            if pinned["blocked"]:
+                raise VersionBlocked(pinned["blocked"])
+            definition, version = pinned["definition"], pinned["version"]
+            # Each operation at the version the promotion verified (§12.5).
+            pins = promotion.pins_for(pinned["manifest"])
+        shadow_version = await asyncio.to_thread(promotion.shadow_version, workflow_name)
+    workflow = definition or get_workflow(workflow_name)
     attrs = {
         GEN_AI_WORKFLOW_NAME: workflow_name,
         "app.workflow.name": workflow_name,
@@ -343,15 +372,26 @@ async def execute_workflow(
     # start-up finds it open and closes it as interrupted (run_history).
     started = _execution_store.get(exec_id) or WorkflowRun(
         execution_id=exec_id, workflow_name=workflow_name, status=WorkflowStatus.RUNNING,
-        start_time=datetime.now(timezone.utc), variables=dict(input_vars or {}),
+        start_time=datetime.now(timezone.utc), variables=dict(input_vars or {}), version=version,
     )
     await run_history.record(started)
     with tracing.span(
         f"workflow {workflow_name}", kind="workflow", attrs=attrs, root=True,
         link_current=True, forced_ids=tracing.workflow_root_ids(exec_id),
     ) as wf_span, tracing.rule_tally() as tally:
+        if shadow_version is not None:
+            # The shadow version runs beside this one on the same input, every write
+            # and outside effect simulated (design §11.7). Never awaited here.
+            from app.verification import shadow
+
+            shadow.start(workflow_name, shadow_version, dict(input_vars or {}), exec_id)
+        from app.verification import promotion as _promotion
+
+        pins_token = _promotion.PINS.set(pins)
         try:
-            run = await _execute_workflow(workflow_name, input_vars, exec_id, wait_for_result)
+            run = await _execute_workflow(workflow_name, input_vars, exec_id, wait_for_result,
+                                          definition=workflow if definition is not None else None,
+                                          version=version)
         except BaseException as e:
             # Cancelled (the server shutting down) or crashed: close the record
             # rather than leave it open, then let the exception go on.
@@ -366,6 +406,8 @@ async def execute_workflow(
             except BaseException:  # noqa: BLE001 — never mask the original error
                 run_history.save(failed)
             raise
+        finally:
+            _promotion.PINS.reset(pins_token)
         await run_history.record(run)
 
         status = run.status.value if hasattr(run.status, "value") else str(run.status)
@@ -380,6 +422,13 @@ async def execute_workflow(
         })
         if run.status == WorkflowStatus.FAILED:
             tracing.mark_error(wf_span, result.get("error") or "Workflow failed", error_type="workflow_failed")
+            if version is not None:
+                # A promoted version failing on a table or column the database no
+                # longer has: read the systems again now (design §13.1).
+                from app.systems import drift
+
+                errors = " ".join(str(r.error or "") for r in run.step_results if r.status == "failed")
+                drift.after_failure(workflow_name, version, errors or str(result.get("error") or ""))
     # A finished run is what someone opens the Logs page to look at: send it now
     # rather than on the exporter's next batch. Off the loop: a flush is HTTP.
     await asyncio.to_thread(tracing.flush)
@@ -391,6 +440,9 @@ async def _execute_workflow(
     input_vars: dict,
     execution_id: Optional[str] = None,
     wait_for_result: bool = False,
+    *,
+    definition: Optional[WorkflowDefinition] = None,
+    version: Optional[int] = None,
 ) -> WorkflowRun:
     """
     Execute a workflow by processing its DAG.
@@ -401,7 +453,7 @@ async def _execute_workflow(
     of variables to prevent race conditions. After all branches complete,
     their outputs are merged back into the shared variable store.
     """
-    workflow = get_workflow(workflow_name)
+    workflow = definition or get_workflow(workflow_name)
     if not workflow:
         raise ValueError(f"Workflow '{workflow_name}' not found")
 
@@ -413,7 +465,17 @@ async def _execute_workflow(
         status=WorkflowStatus.RUNNING,
         start_time=datetime.now(timezone.utc),
         variables={**workflow.variables, **input_vars},
+        version=version,
     )
+    # The run's "now" (design §11.2 step 4): frozen at the scenario's as_of in a
+    # verification, else the start time — UTC, without a zone, like the
+    # databases' TIMESTAMP columns. Steps read it as {{_as_of}}.
+    if "_as_of" not in run.variables:
+        from app.verification import context as verification
+
+        check = verification.current()
+        run.variables["_as_of"] = (check.as_of if check is not None and check.as_of else
+                                   datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat())
     _execution_store[exec_id] = run
     # Clear any stop request left over from a previous run under this id, so a
     # replay is never killed by a stale flag.
@@ -424,6 +486,7 @@ async def _execute_workflow(
     # tailed by the UI. The token is reset in the finally block below.
     execution_logs.install()
     exec_token = execution_logs.CURRENT_EXECUTION.set(exec_id)
+    workflow_token = execution_logs.CURRENT_WORKFLOW.set(workflow_name)
 
     logger.info("Starting workflow '%s' (execution_id=%s)", workflow_name, exec_id)
 
@@ -571,11 +634,9 @@ async def _execute_workflow(
 
                     # Store step output
                     if result.output is not None:
-                        run.variables[f"step_{s.id}_output"] = (
-                            json.dumps(result.output)
-                            if isinstance(result.output, dict)
-                            else result.output
-                        )
+                        # The object itself (design §8.9): a whole-value
+                        # reference passes a dict, not JSON text to re-parse.
+                        run.variables[f"step_{s.id}_output"] = result.output
                         if isinstance(result.output, dict):
                             run.variables.update(result.output)
 
@@ -620,9 +681,9 @@ async def _execute_workflow(
 
                 if result.output is not None:
                     # Always store under the canonical step output key
-                    run.variables[f"step_{step.id}_output"] = (
-                        json.dumps(result.output) if isinstance(result.output, dict) else result.output
-                    )
+                    # The object itself (design §8.9); string interpolation
+                    # still writes JSON text (substitute_double_brackets).
+                    run.variables[f"step_{step.id}_output"] = result.output
                     # Also spread dict keys for direct variable access
                     if isinstance(result.output, dict):
                         run.variables.update(result.output)
@@ -673,6 +734,7 @@ async def _execute_workflow(
     finally:
         # Stop attributing this task's logging to the run. Without the reset a
         # long-lived task could keep writing into a finished execution's buffer.
+        execution_logs.CURRENT_WORKFLOW.reset(workflow_token)
         execution_logs.CURRENT_EXECUTION.reset(exec_token)
         rules_runtime.reset_workflow(wf_token)
 

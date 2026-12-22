@@ -21,7 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useRef } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import { inputSupportApi, uploadAttachment } from "@/api";
 import { errorMessage } from "@/api/client";
 import { cn } from "@/lib/utils";

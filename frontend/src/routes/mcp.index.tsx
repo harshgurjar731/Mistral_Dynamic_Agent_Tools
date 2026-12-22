@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { FeatureDescription, FeatureTitle } from "@/components/layout/FeatureText";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notify";
 import {
   Activity,
   Loader2,
