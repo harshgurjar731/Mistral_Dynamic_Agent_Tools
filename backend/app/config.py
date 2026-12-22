@@ -116,7 +116,7 @@ class Settings(BaseSettings):
     DECISION_MAX_RETRIES: int = 4
     DECISION_RETRY_BASE_SECONDS: float = 2.0
     # Seconds a build waits for an unreachable model server before it stops (no defaults saved).
-    MODEL_SERVER_WAIT_SECONDS: float = 90.0
+    MODEL_SERVER_WAIT_SECONDS: float = 180.0
     #: After a model times out, decisions that have a fallback model use the
     #: fallback for this long instead of waiting on it again (0: never skip).
     MODEL_SLOW_COOLDOWN_SECONDS: float = 600.0
@@ -311,7 +311,7 @@ class Settings(BaseSettings):
     # Connection gateway (app/gateway, design §4): saved query activities and
     # agents' database tools go through one component that checks policy,
     # resolves credentials, dedupes writes and audits every call.
-    GATEWAY_ENABLED: bool = False
+    GATEWAY_ENABLED: bool = True
     GATEWAY_SECRET_CACHE_SECONDS: int = 60
     #: Rate-limit buckets in the backend database, shared by every gateway process
     #: (design §4.9.2). Off: each process keeps its own.
@@ -373,16 +373,16 @@ class Settings(BaseSettings):
 
     #: Check the planned workflow as a typed graph against the catalog before
     #: plan review (app/workflow_ir, design §8): links, access, types, value domains.
-    IR_COMPILER: bool = False
+    IR_COMPILER: bool = True
     #: Wire the built saved-query steps' arguments from the compiled plan's data
     #: edges (design §8.8; layers/workflow/ir_final_check_layer.py).
-    IR_LOWERING: bool = False
+    IR_LOWERING: bool = True
     # Phase 5 (design §9.5–9.6): deterministic steps are made as transforms and
     # decision tables in the expression language before falling back to code.
-    EXPRESSION_STEPS: bool = False
+    EXPRESSION_STEPS: bool = True
     # Phase 4 (design §9.3–9.4): steps that call a business system's API become
     # api/action steps on a gateway operation instead of generated code.
-    API_STEPS: bool = False
+    API_STEPS: bool = True
 
     # Phase 6 (design §11, §12.5, §13): verification on copies, promotion, shadow, drift.
     #: The build's dry run runs its scenarios on copies of the linked databases
@@ -394,7 +394,7 @@ class Settings(BaseSettings):
     #: (process isolation; API code limited to public addresses). True runs it
     #: in the worker's process as before, while a package is being migrated.
     PACKAGE_V2_IN_PROCESS: bool = False
-    VERIFY_ON_COPIES: bool = False
+    VERIFY_ON_COPIES: bool = True
     #: Scenarios verified at once (each on its own copy when the workflow writes).
     VERIFY_PARALLEL: int = 4
     #: Allow simulate-mode reads of a production connection that cannot be copied.
@@ -404,7 +404,7 @@ class Settings(BaseSettings):
     #: Promote a verified version with no write or external effects to live without a person.
     AUTO_PROMOTE: bool = False
     #: A version runs in shadow (writes simulated) before it may go live.
-    SHADOW_BEFORE_LIVE: bool = False
+    SHADOW_BEFORE_LIVE: bool = True
     SHADOW_RUNS: int = 20
     SHADOW_DAYS: float = 3.0
     #: A breaking change to a system a live version writes, or a removed field or

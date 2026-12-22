@@ -20,7 +20,9 @@ A failed gate lists every unmet item with its cause.
 
 **Live** needs a person's promotion — or ``AUTO_PROMOTE`` for a version with
 no write or outside effect — and, with ``SHADOW_BEFORE_LIVE``, a passed shadow
-period. The previous live version is retired; runs already started finish on
+period when the version writes or acts on an outside system and replaces a live
+version (a first version has nothing to run beside, so it goes live on its
+verification and a person's promotion). The previous live version is retired; runs already started finish on
 the version they started on.
 
 **The manifest** stored with a verified version pins what it was proved
@@ -313,6 +315,19 @@ def _writes(definition) -> bool:
                for e in effects.of_definition(definition).values())
 
 
+def shadow_required(workflow: str, version: int, definition) -> bool:
+    """Whether ``version`` must pass a shadow period before it goes live: with
+    ``SHADOW_BEFORE_LIVE``, a version that writes or acts outside and replaces
+    another live version. A first version, or one with no effects, has nothing a
+    shadow period would prove, and would otherwise wait for runs that never come."""
+    from app.config import settings
+
+    if not getattr(settings, "SHADOW_BEFORE_LIVE", False) or not _writes(definition):
+        return False
+    live = pinned(workflow)
+    return bool(live) and live.get("version") != version
+
+
 def _set_stage(workflow: str, version: int, stage: str, actor: Optional[str], *, manifest: Optional[dict] = None,
                retire_live: bool = False) -> dict:
     from app.workflow_revisions import store
@@ -412,7 +427,7 @@ async def promote(workflow: str, version: int, target: str, *, actor: Optional[s
         stage = "verified"
         if target == "verified":
             if getattr(settings, "AUTO_PROMOTE", False) and not _writes(definition) \
-                    and not getattr(settings, "SHADOW_BEFORE_LIVE", False):
+                    and not shadow_required(workflow, version, definition):
                 return await promote(workflow, version, "live", actor="auto-promote", client=client)
             return _version(workflow, version)
 
@@ -428,7 +443,7 @@ async def promote(workflow: str, version: int, target: str, *, actor: Optional[s
     if not person and not (getattr(settings, "AUTO_PROMOTE", False) and not _writes(definition)):
         raise PromotionError("A version that writes or acts on outside systems goes live only when a person "
                              "promotes it.")
-    if getattr(settings, "SHADOW_BEFORE_LIVE", False):
+    if shadow_required(workflow, version, definition):
         from app.verification import shadow
 
         shadow_report = await asyncio.to_thread(shadow.report, workflow, version)

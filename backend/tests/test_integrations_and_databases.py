@@ -28,12 +28,15 @@ def dbs(vault, monkeypatch, tmp_path):  # noqa: F811
     from app.config import settings
     from app.database import Base
 
+    from tests._platform_db import create_tables, use_platform_db
+
     engine = create_engine(f"sqlite:///{tmp_path / 'platform.db'}",
                            connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
+    create_tables(engine)
     maker = sessionmaker(bind=engine)
-    monkeypatch.setattr(store, "SessionLocal", maker)
-    monkeypatch.setattr(queries, "SessionLocal", maker)
+    # The gateway (on by default) reads the same connections and saved queries.
+    use_platform_db(monkeypatch, maker)
     monkeypatch.setattr(settings, "PREREQ_ASK_INTEGRATIONS", True, raising=False)
     path = tmp_path / "claims.db"
     con = sqlite3.connect(path)
@@ -124,8 +127,10 @@ def test_a_query_activity_fits_the_data_contract(dbs):
                      output_path="policy_claims.claims", contract_input=True)
     assert q["name"] == "dbq_open_claims" and q["input_schema"] == contract_in
     out = json.loads(queries.execute(q["name"], {"claim_request": {"policy_id": "P1"}}))
-    assert out == {"status": "success", "source": "database:CLAIMS_DB",
-                   "data": {"policy_claims": {"claims": [{"id": 1, "amount": 120.5}]}}}
+    # Through the gateway (on by default) the result also carries its cost and effects.
+    assert out["status"] == "success" and out["source"] in ("database:CLAIMS_DB",
+                                                             "gateway:CLAIMS_DB.open_claims@1")
+    assert out["data"] == {"policy_claims": {"claims": [{"id": 1, "amount": 120.5}]}}
     missing = json.loads(queries.execute(q["name"], {"claim_request": {}}))
     assert missing["status"] == "error" and "claim_request.policy_id" in missing["message"]
     # The same statement again is the same activity; a parameter the input lacks is refused.
@@ -149,8 +154,18 @@ def test_a_write_never_runs_in_a_dry_run(dbs):
                      sql="UPDATE claims SET status = 'closed' WHERE id = :id")
     with dry_run.enabled():
         out = json.loads(queries.execute(q["name"], {"id": 1}))
-    assert out["data"] == {"rows_affected": 0, "dry_run": True}
-    assert json.loads(queries.execute(q["name"], {"id": 1}))["data"] == {"rows_affected": 1}
+    # Without the gateway the write is skipped; through it, it runs and is rolled back
+    # (simulate mode), so the result shows the rows it would change.
+    assert out["data"]["dry_run"] is True
+    assert out["data"] in ({"rows_affected": 0, "dry_run": True},
+                           {"rows_affected": 1, "dry_run": True, "simulated": True})
+    con = sqlite3.connect(dbs)
+    assert con.execute("SELECT status FROM claims WHERE id = 1").fetchone() == ("open",)
+    con.close()
+    assert json.loads(queries.execute(q["name"], {"id": 1}))["data"]["rows_affected"] == 1
+    con = sqlite3.connect(dbs)
+    assert con.execute("SELECT status FROM claims WHERE id = 1").fetchone() == ("closed",)
+    con.close()
 
 
 # ── The question ──────────────────────────────────────────────────────────

@@ -234,8 +234,13 @@ def test_scenarios_are_shown_values_that_exist_and_invented_keys_are_caught(o2c)
 
 
 def test_scenario_design_is_sent_back_and_the_example_follows(o2c, monkeypatch):
+    from app.config import settings
     from app.layers.workflow import verify_layers as vl
     from app.services.workflow_engine import engine
+
+    # The designer that writes inputs directly (plan checks off); with IR_COMPILER
+    # on, scenarios are conditions on real rows (tests/test_grounded_scenarios.py).
+    monkeypatch.setattr(settings, "IR_COMPILER", False, raising=False)
 
     definition = _workflow(_good_query()["name"])
     spec = WorkflowSpec(goal="Check orders", workflow_name="o2c")

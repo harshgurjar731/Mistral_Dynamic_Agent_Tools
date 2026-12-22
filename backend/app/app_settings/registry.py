@@ -1144,11 +1144,55 @@ DEFS: list[SettingDef] = [
                type="enum", options=("v2", "v3"),
                option_labels=(("v2", "v2 — run(**kwargs)"), ("v3", "v3 — run(inputs, ports)")),
                impact=("Activity building",), used_in=("layers/workflow/tool_gap_layer.py",)),
+    SettingDef("RUNNER_OUTPUT_BYTES", "runner", "Step output limit",
+               "The largest result one code step may return; a bigger one fails the step.",
+               type="int", minimum=10_000, maximum=50_000_000, unit="bytes",
+               impact=("Code steps (contract v3)",), used_in=("runner_client.py",)),
+    SettingDef("LEGACY_ACTIVITIES_IN_PROCESS", "runner", "Run old activities in this process",
+               "Old-style (contract v2) activities run in the backend's process, as before, instead "
+               "of in the runner with no network. Turn on while activities that call an API or use a "
+               "secret themselves are rebuilt as v3, and turn on the Tool Service's setting of the "
+               "same name too. Off: such an activity fails and says it must be rebuilt.",
+               type="bool", impact=("Workflow activities built before contract v3",),
+               used_in=("services/local_tools.py",)),
+    SettingDef("PACKAGE_V2_IN_PROCESS", "runner", "Old activities in packages run in process",
+               "In a deployment package, old-style (contract v2) activities run in the worker's own "
+               "process instead of the runner shipped with the package. Only while migrating.",
+               type="bool", impact=("Deployment packages",), used_in=("services/bundled_tools.py",)),
+    SettingDef("GATEWAY_SERVER_MOUNT", "runner", "Gateway endpoint for the runner",
+               "The backend serves the gateway at /gateway for code running in the runner. "
+               "Set in backend/.env.", type="bool", apply="restart", editable=False,
+               impact=("Code steps (contract v3)",), used_in=("main.py", "gateway/server.py")),
+    SettingDef("RUNNER_TOKEN", "runner", "Runner token",
+               "Kept in backend/.env only, never sent to the browser. Must match the runner's and the "
+               "Tool Service's.", type="secret", apply="restart", editable=False,
+               impact=("Code steps (contract v3)",), used_in=("runner_client.py",)),
+    SettingDef("GATEWAY_TOKEN_KEY", "runner", "Run token signing key",
+               "Signs the short-lived tokens code steps call the gateway with. Kept in backend/.env "
+               "only; must be the same in every backend process.", type="secret", apply="restart",
+               editable=False, impact=("Code steps (contract v3)",), used_in=("gateway/tokens.py",)),
+    SettingDef("GATEWAY_TOKEN_KEY_PREVIOUS", "runner", "Previous signing key",
+               "The key before the last rotation, still accepted so steps already running finish. "
+               "Kept in backend/.env only.", type="secret", apply="restart", editable=False,
+               impact=("Code steps (contract v3)",), used_in=("gateway/tokens.py",)),
+    SettingDef("RUNNER_HOME", "runner", "Runner files",
+               "Where the runner's files are, for process isolation and for deployment packages "
+               "(default: backend/runner, else ../runner). Set in backend/.env.",
+               type="string", apply="restart", editable=False,
+               impact=("Code steps (contract v3)", "Deployment packages"), used_in=("runner_client.py — home",)),
     SettingDef("SYSTEMS_LINK_AUTO", "systems", "Link a system without asking at",
                "A business system named in a request or process document is linked to a connection "
                "automatically when the match scores at least this (0–1) and clearly beats the next "
                "candidate; otherwise the build asks.", type="float", minimum=0.5, maximum=1.0,
                impact=("Build prerequisites",), used_in=("systems/linking.py",)),
+    SettingDef("SYSTEMS_LINK_MARGIN", "systems", "Lead needed to link without asking",
+               "How far (0–1) the best match must score above the next candidate to be linked "
+               "automatically; closer matches are asked about.", type="float", minimum=0.0, maximum=0.5,
+               impact=("Build prerequisites",), used_in=("systems/linking.py",)),
+    SettingDef("SYSTEMS_MAX_ENTITIES", "systems", "Tables read per connection",
+               "The most tables (or API resources) discovery records for one connection.",
+               type="int", minimum=10, maximum=10_000, unit="tables",
+               impact=("System catalog",), used_in=("systems/discovery.py",)),
     SettingDef("SYSTEMS_SAMPLE_ROWS", "systems", "Sample rows per table",
                "Rows kept per table as masked samples for planning.", type="int", minimum=0, maximum=200,
                unit="rows", impact=("System catalog",), used_in=("systems/sql_discovery.py",)),
@@ -1168,6 +1212,31 @@ DEFS: list[SettingDef] = [
                "A test copy is dropped this long after it was made, if nothing dropped it sooner.",
                type="int", minimum=5, maximum=1440, unit="minutes",
                impact=("Test copies",), used_in=("systems/copies.py — purge_expired",)),
+    SettingDef("SYSTEMS_COPY_DOCKER_START_SECONDS", "systems", "Copy server start-up wait",
+               "How long to wait for a copy server started in Docker to accept connections.",
+               type="int", minimum=10, maximum=600, unit="seconds",
+               impact=("Test copies",), used_in=("systems/copies.py — container_server",)),
+    SettingDef("SYSTEMS_COPY_SERVER_URL", "systems", "Copy server",
+               "The PostgreSQL server test copies of PostgreSQL databases are made on. It holds a "
+               "password, so it is kept in backend/.env only (on the VM, docker-compose sets it).",
+               type="secret", apply="restart", editable=False,
+               impact=("Test copies",), used_in=("systems/copies.py",)),
+    SettingDef("SYSTEMS_COPY_DIR", "systems", "Folder for SQLite copies",
+               "Where copies of SQLite databases are written (empty: beside the platform database). "
+               "Set in backend/.env.", type="string", apply="restart", editable=False,
+               impact=("Test copies",), used_in=("systems/copies.py",)),
+    SettingDef("SYSTEMS_COPY_IMAGE_POSTGRES", "systems", "PostgreSQL copy image",
+               "Image a copy server for PostgreSQL is started from in Docker. Set in backend/.env.",
+               type="string", editable=False, impact=("Test copies",), used_in=("systems/copies.py",)),
+    SettingDef("SYSTEMS_COPY_IMAGE_MYSQL", "systems", "MySQL copy image",
+               "Image a copy server for MySQL is started from in Docker. Set in backend/.env.",
+               type="string", editable=False, impact=("Test copies",), used_in=("systems/copies.py",)),
+    SettingDef("SYSTEMS_COPY_IMAGE_MARIADB", "systems", "MariaDB copy image",
+               "Image a copy server for MariaDB is started from in Docker. Set in backend/.env.",
+               type="string", editable=False, impact=("Test copies",), used_in=("systems/copies.py",)),
+    SettingDef("SYSTEMS_COPY_DOCKER_BIN", "systems", "Docker command",
+               "The docker command used to start copy servers. Set in backend/.env.",
+               type="string", editable=False, impact=("Test copies",), used_in=("systems/copies.py — _docker",)),
     SettingDef("IR_COMPILER", "systems", "Check plans against the catalog",
                "Before plan review, check the planned workflow as a typed graph: every business system "
                "linked to a connection, writes only on read-write connections, field types from the "
@@ -1221,8 +1290,10 @@ DEFS: list[SettingDef] = [
                "a person promoting it.", type="bool",
                impact=("Promotion",), used_in=("verification/promotion.py",)),
     SettingDef("SHADOW_BEFORE_LIVE", "verification", "Shadow before live",
-               "A verified version runs beside the live one on real runs, with every write and outside "
-               "action simulated, before it may be promoted to live.", type="bool",
+               "A verified version that writes or acts on an outside system runs beside the live one "
+               "on real runs, with every write and outside action simulated, before it may replace it. "
+               "A workflow's first version, and one with no effects, go live without a shadow period.",
+               type="bool",
                impact=("Promotion", "Workflow runs"), used_in=("verification/shadow.py",)),
     SettingDef("SHADOW_RUNS", "verification", "Shadow runs needed",
                "Runs a shadow version must complete before it may go live (or SHADOW_DAYS, whichever "
@@ -1476,6 +1547,18 @@ def _route_defs() -> list[SettingDef]:
 #: shown under the control with the default, minimum and maximum. Every int and
 #: float setting must have an entry (tests/test_app_settings.py).
 EFFECTS: dict[str, tuple[str, str]] = {
+    "RUNNER_OUTPUT_BYTES": (
+        "10 KB: a step that returns more than a few dozen records fails.",
+        "A step may return 50 MB, which is held in memory and passed to the next step."),
+    "SYSTEMS_LINK_MARGIN": (
+        "0: a system is linked to the best match even when a second one scores the same.",
+        "The best match must lead by half the scale; nearly every link is asked about."),
+    "SYSTEMS_MAX_ENTITIES": (
+        "Only the first 10 tables are recorded; steps on any other table are planned without its fields.",
+        "Up to 10,000 tables are read — slow discovery and long planning prompts on big databases."),
+    "SYSTEMS_COPY_DOCKER_START_SECONDS": (
+        "A copy server that starts slowly is given up on after 10 seconds and the verification fails.",
+        "A copy server that never starts holds the verification for up to 10 minutes."),
     "RUNNER_TIMEOUT_SECONDS": (
         "A code step is stopped after one second — only trivial computations finish.",
         "A hung code step holds its run for up to ten minutes before it is stopped."),

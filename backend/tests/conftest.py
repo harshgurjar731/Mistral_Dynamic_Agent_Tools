@@ -56,6 +56,41 @@ def _isolated_knowledge(monkeypatch, _empty_knowledge_db):
     monkeypatch.setattr(knowledge_store, "SessionLocal", _empty_knowledge_db)
 
 
+class _LazyPlatformDb:
+    """A sessionmaker for a throwaway platform database, made on first use, so
+    the many tests that never open one pay nothing."""
+
+    def __init__(self, path):
+        self.path, self._maker = path, None
+
+    def __call__(self, *args, **kwargs):
+        if self._maker is None:
+            from sqlalchemy import create_engine
+            from sqlalchemy.orm import sessionmaker
+
+            from tests._platform_db import create_tables
+
+            engine = create_engine(f"sqlite:///{self.path}", connect_args={"check_same_thread": False})
+            create_tables(engine)
+            self._maker = sessionmaker(bind=engine)
+        return self._maker(*args, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_platform_records(monkeypatch, tmp_path):
+    """Connections, saved queries, the gateway, the system catalog and verification
+    keep their records in a database of this test's own — never the developer's
+    sql_app.db — now that database steps go through the gateway by default.
+    Tests with their own database patch the same modules again
+    (tests._platform_db.use_platform_db)."""
+    from tests._platform_db import reset_gateway_caches, use_platform_db
+
+    use_platform_db(monkeypatch, _LazyPlatformDb(tmp_path / "platform_records.db"))
+    reset_gateway_caches()
+    yield
+    reset_gateway_caches()
+
+
 @pytest.fixture(autouse=True)
 def _tools_via_tool_service(monkeypatch):
     """Dynamic tool calls go to the (faked) Tool Service, as these tests were

@@ -124,6 +124,26 @@ DEFS: list[SettingDef] = [
                "waits for approval on the Tools page.", type="bool",
                impact=("Tools page — pending approvals", "Agents using new tools"),
                used_in=("app/synthesis/layers/finalize.py",)),
+    SettingDef("VERIFY_TYPES", "ts_synthesis", "Type-check generated code",
+               "Check each candidate with a static type checker (pyright, else mypy) and send type "
+               "errors back for repair. Skipped when neither is installed.",
+               type="enum", options=("auto", "off"),
+               option_labels=(("auto", "On — when a checker is installed"), ("off", "Off")),
+               impact=_BUILD, used_in=("app/synthesis/verifiers.py — type_problems",)),
+    SettingDef("VERIFY_PROPERTY_CASES", "ts_synthesis", "Random input checks",
+               "Random inputs the activity's input schema allows, each run against passing code; "
+               "every one must return a well-formed result rather than crash (0 = off).",
+               type="int", minimum=0, maximum=50, unit="cases", impact=_BUILD,
+               used_in=("app/synthesis/profiles/base.py", "app/synthesis/verifiers.py")),
+    SettingDef("VERIFY_DETERMINISM_RERUN", "ts_synthesis", "Check results repeat",
+               "Run the passing cases again in a new process and reject code whose results differ "
+               "(for example, code that depends on set order or the clock).",
+               type="bool", impact=_BUILD, used_in=("app/synthesis/verifiers.py",)),
+    SettingDef("VERIFY_REVIEW", "ts_synthesis", "Second-model code review",
+               "A second model reads code that passed its tests, looking for invented data, "
+               "hard-coded answers and inputs it ignores; what it finds is sent back for repair. "
+               "Costs one more model call per tool or activity.",
+               type="bool", impact=_BUILD, used_in=("app/synthesis/verifiers.py — review",)),
 
     # ── Runtime ────────────────────────────────────────────────────────
     SettingDef("TOOL_RUNTIME_FALLBACK", "ts_runtime", "LLM fallback for failed tools",
@@ -148,6 +168,26 @@ DEFS: list[SettingDef] = [
                "Unprivileged user code runs as. Created by the Dockerfile.",
                type="string", apply="restart", editable=False,
                impact=("Tool execution security",), used_in=("app/synthesis/sandbox.py",)),
+    SettingDef("RUNNER_URL", "ts_runtime", "Runner service",
+               "Where contract v3 code is tested (runner/service/main.py). Empty: the runner's files "
+               "run in a child process of this service (process isolation, for development only).",
+               type="string", impact=("Activity synthesis tests",),
+               used_in=("app/synthesis/runner_client.py",)),
+    SettingDef("LEGACY_ACTIVITIES_IN_PROCESS", "ts_runtime", "Run old activities in this service",
+               "Old-style (contract v2) activities run in this service's sandbox, as before, instead "
+               "of in the runner with no network. Turn on while activities that call an API or use a "
+               "secret themselves are rebuilt as v3, and turn on the backend's setting of the same "
+               "name too.", type="bool",
+               impact=("Workflow activities built before contract v3",),
+               used_in=("app/services/execution_service.py",)),
+    SettingDef("RUNNER_TOKEN", "ts_runtime", "Runner token",
+               "Kept in tool-service/.env only, never sent to the browser. Must match the runner's.",
+               type="secret", apply="restart", editable=False, impact=("Activity synthesis tests",),
+               used_in=("app/synthesis/runner_client.py",)),
+    SettingDef("RUNNER_HOME", "ts_runtime", "Runner files",
+               "Where the runner's files are when no runner service is set (default: ../runner).",
+               type="string", apply="restart", editable=False, impact=("Activity synthesis tests",),
+               used_in=("app/synthesis/runner_client.py — home",)),
     SettingDef("DYNAMIC_TOOLS_DIR", "ts_runtime", "Dynamic tools directory",
                "Where generated tool modules are stored.", type="string", apply="restart",
                editable=False, impact=("Tool storage",), used_in=("app/synthesis/registry.py",)),
@@ -188,6 +228,9 @@ _ROUTE_JOBS = {
 #: shown on the backend's Settings page with the default, minimum and maximum.
 #: Every int and float setting must have one (tests/test_rebuild_directives.py).
 EFFECTS: dict[str, tuple[str, str]] = {
+    "VERIFY_PROPERTY_CASES": (
+        "No random inputs: code is checked only on its examples and the cases written for it.",
+        "50 random inputs per tool or activity — more edge cases caught, slower verification."),
     "SYNTHESIS_AGENT_LOOP_TURNS": (
         "2 turns — one draft and one check; most sessions hand in untested code and the "
         "classic repair loop does the work.",

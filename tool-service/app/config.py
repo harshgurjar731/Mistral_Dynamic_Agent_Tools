@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     # V8: run the successful cases again in a new process with another hash seed.
     VERIFY_DETERMINISM_RERUN: bool = True
     # V9: a second model reviews passing code for invented data and ignored inputs.
-    VERIFY_REVIEW: bool = False
+    VERIFY_REVIEW: bool = True
     SANDBOX_MEMORY_MB: int = 512
     # Unprivileged user the sandbox runs as when the service runs as root
     # (the Dockerfile creates it). Ignored where not applicable.
