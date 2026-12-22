@@ -19,6 +19,7 @@ os.environ["DYNAMIC_TOOLS_DIR"] = os.path.join(_TMP, "dynamic_tools")
 os.environ["AUTO_APPROVE_DYNAMIC_TOOLS"] = "true"
 os.environ["MISTRAL_API_KEY"] = "test-key"
 os.environ["TOOL_MODEL_MAX_ATTEMPTS"] = "1"
+os.environ["TOOL_MODEL_RATE_LIMIT_ATTEMPTS"] = "1"   # no waiting out rate limits in tests
 os.environ["STRICT_ACTIVITY_SPEC"] = "true"
 os.environ["RUNTIME_SETTINGS_PATH"] = os.path.join(_TMP, "runtime_settings.json")
 

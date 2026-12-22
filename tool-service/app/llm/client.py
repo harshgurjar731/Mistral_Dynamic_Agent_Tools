@@ -61,6 +61,71 @@ def _is_retryable(exc: Exception) -> bool:
                                              "connection", "temporarily"))
 
 
+def _is_rate_limited(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "429" in text or "rate limit" in text or "rate_limited" in text
+
+
+def _retry_after(exc: Exception) -> Optional[float]:
+    """The server's ``Retry-After`` in seconds, when the error carries one."""
+    for name in ("raw_response", "response"):
+        headers = getattr(getattr(exc, name, None), "headers", None)
+        if headers is None:
+            continue
+        try:
+            value = headers.get("retry-after") or headers.get("Retry-After")
+            return max(0.0, float(value)) if value not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+#: Per model: until when (time.monotonic) every caller waits before asking it
+#: again. A rate limit is the workspace's, not one call's: the synthesis
+#: workers, hedges and checks that share the model pause together instead of
+#: retrying in step and keeping the limit exceeded.
+_COOLDOWN: dict[str, float] = {}
+_COOLDOWN_LOCK = threading.Lock()
+
+
+def _cool_down(model: str, seconds: float) -> None:
+    with _COOLDOWN_LOCK:
+        _COOLDOWN[model] = max(_COOLDOWN.get(model, 0.0), time.monotonic() + seconds)
+
+
+def _cooldown_left(model: str) -> float:
+    with _COOLDOWN_LOCK:
+        return max(0.0, _COOLDOWN.get(model, 0.0) - time.monotonic())
+
+
+class _Retries:
+    """How long to wait before the next attempt on one model, or None to give up.
+
+    A rate limit gets its own, longer budget (TOOL_MODEL_RATE_LIMIT_ATTEMPTS,
+    waits doubling from 4 s up to TOOL_MODEL_RATE_LIMIT_MAX_DELAY, or the
+    server's Retry-After), and pauses every caller of the model. Any other
+    transport error keeps the short budget (TOOL_MODEL_MAX_ATTEMPTS)."""
+
+    def __init__(self, model: str):
+        self.model, self.transport, self.limited = model, 0, 0
+
+    def delay(self, exc: Exception) -> Optional[float]:
+        if _is_rate_limited(exc):
+            self.limited += 1
+            if self.limited >= max(1, int(getattr(settings, "TOOL_MODEL_RATE_LIMIT_ATTEMPTS", 6))):
+                return None
+            cap = max(1.0, float(getattr(settings, "TOOL_MODEL_RATE_LIMIT_MAX_DELAY", 60)))
+            base = min(cap, _retry_after(exc) or 4.0 * 2 ** (self.limited - 1))
+            wait = base + random.uniform(0, max(1.0, base * 0.25))
+            _cool_down(self.model, wait)
+            metrics.incr("llm.rate_limited")
+            return wait
+        self.transport += 1
+        if self.transport >= max(1, int(settings.TOOL_MODEL_MAX_ATTEMPTS)):
+            return None
+        return (2 ** (self.transport - 1)) + random.uniform(0, 1)
+
+
 def _rejects_effort(exc: Exception) -> bool:
     """The model refused the ``reasoning_effort`` value (or reasoning altogether).
 
@@ -209,12 +274,14 @@ def _call(route: ModelRoute, model: str, messages: list[dict], *,
 def _attempt_model(route: ModelRoute, model: str, messages: list[dict],
                    json_mode: Any) -> tuple[str, Any]:
     """Call one model with transport retries. Raises the last error."""
-    attempts = max(1, int(settings.TOOL_MODEL_MAX_ATTEMPTS))
+    retries = _Retries(model)
     # The fallback reasons too when it can; a model that rejects the effort is
     # asked again without it (below).
     use_effort = True
-    last: Optional[Exception] = None
-    for attempt in range(attempts):
+    while True:
+        left = _cooldown_left(model)
+        if left > 0:
+            time.sleep(left)
         try:
             try:
                 return _call(route, model, messages, json_mode=json_mode, use_effort=use_effort)
@@ -236,16 +303,15 @@ def _attempt_model(route: ModelRoute, model: str, messages: list[dict],
         except Exception as e:  # noqa: BLE001 — classified below
             if not _is_retryable(e):
                 raise
-            last = e
-            if attempt < attempts - 1:
-                # Jittered: several jobs run at once, and synchronised retries
-                # rate-limit each other.
-                delay = (2 ** attempt) + random.uniform(0, 1)
-                logger.warning("%s/%s unavailable (%s) — retrying in %.1fs",
-                               route.role, model, type(e).__name__, delay)
-                time.sleep(delay)
-    assert last is not None
-    raise last
+            # Jittered: several jobs run at once, and synchronised retries
+            # rate-limit each other.
+            delay = retries.delay(e)
+            if delay is None:
+                raise
+            logger.warning("%s/%s %s — retrying in %.1fs", route.role, model,
+                           "rate-limited" if _is_rate_limited(e) else f"unavailable ({type(e).__name__})",
+                           delay)
+            time.sleep(delay)
 
 
 def complete(role: str, messages: list[dict], *, json_mode: Any = False) -> tuple[str, str]:
@@ -378,10 +444,12 @@ async def _attempt_model_async(route: ModelRoute, model: str, messages: list[dic
     """:func:`_attempt_model` on the event loop. Raises the last error."""
     import asyncio
 
-    attempts = max(1, int(settings.TOOL_MODEL_MAX_ATTEMPTS))
+    retries = _Retries(model)
     use_effort = True
-    last: Optional[Exception] = None
-    for attempt in range(attempts):
+    while True:
+        left = _cooldown_left(model)
+        if left > 0:
+            await asyncio.sleep(left)
         try:
             try:
                 return await _call_async(route, model, messages, json_mode=json_mode,
@@ -404,14 +472,13 @@ async def _attempt_model_async(route: ModelRoute, model: str, messages: list[dic
         except Exception as e:  # noqa: BLE001 — classified below
             if not _is_retryable(e):
                 raise
-            last = e
-            if attempt < attempts - 1:
-                delay = (2 ** attempt) + random.uniform(0, 1)
-                logger.warning("%s/%s unavailable (%s) — retrying in %.1fs",
-                               route.role, model, type(e).__name__, delay)
-                await asyncio.sleep(delay)
-    assert last is not None
-    raise last
+            delay = retries.delay(e)
+            if delay is None:
+                raise
+            logger.warning("%s/%s %s — retrying in %.1fs", route.role, model,
+                           "rate-limited" if _is_rate_limited(e) else f"unavailable ({type(e).__name__})",
+                           delay)
+            await asyncio.sleep(delay)
 
 
 async def acomplete(role: str, messages: list[dict], *, json_mode: Any = False) -> tuple[str, str]:

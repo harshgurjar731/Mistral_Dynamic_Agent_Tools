@@ -38,6 +38,15 @@ DEFS: list[SettingDef] = [
                "Retries of one model call on a transport error before the route's fallback "
                "model is tried.", type="int", minimum=1, maximum=10, unit="attempts",
                impact=_BUILD, used_in=("app/llm/client.py — complete",)),
+    SettingDef("TOOL_MODEL_RATE_LIMIT_ATTEMPTS", "ts_synthesis", "Attempts after a rate limit",
+               "Tries of one model call that Mistral answers with 'rate limit exceeded' (429) before "
+               "the fallback model is asked. Waits double from 4 seconds, and every build using "
+               "that model pauses together.", type="int", minimum=1, maximum=12, unit="attempts",
+               impact=_BUILD, used_in=("app/llm/client.py — _Retries",)),
+    SettingDef("TOOL_MODEL_RATE_LIMIT_MAX_DELAY", "ts_synthesis", "Longest wait after a rate limit",
+               "The longest pause between two tries of a rate-limited model call (Mistral's "
+               "Retry-After is used when it sends one, up to this).", type="float", minimum=1,
+               maximum=300, unit="seconds", impact=_BUILD, used_in=("app/llm/client.py — _Retries",)),
     SettingDef("TOOL_MODEL_HEDGE_SECONDS", "ts_synthesis", "Model call hedge",
                "When a model has not answered after this long, the route's fallback model is "
                "asked as well and the first good answer is used. A model that keeps losing is "
@@ -240,6 +249,12 @@ EFFECTS: dict[str, tuple[str, str]] = {
         "30 seconds — installing third-party packages often does not finish; many live checks "
         "report a timeout.",
         "30 minutes — a hanging tool holds a build open that long (the check is advisory)."),
+    "TOOL_MODEL_RATE_LIMIT_ATTEMPTS": (
+        "One try: a rate-limited call goes straight to the fallback model, or fails the build.",
+        "12 tries — a build waits out a long rate limit (minutes) instead of failing."),
+    "TOOL_MODEL_RATE_LIMIT_MAX_DELAY": (
+        "Retries a second apart — they hit the same per-minute limit again.",
+        "Up to 5 minutes between tries; a build can stall that long on a busy workspace."),
     "TOOL_MODEL_MAX_ATTEMPTS": (
         "One try per model call; a brief network error goes straight to the fallback model.",
         "Up to 10 tries per call — a model outage is waited out for a long time."),

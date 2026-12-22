@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     # ── Code synthesis ──────────────────────────────────────────────────
     # Transport retries per model call, before the route's fallback model.
     TOOL_MODEL_MAX_ATTEMPTS: int = 3
+    # A rate limit (429) has its own budget: attempts per model call, the waits
+    # doubling from 4 s up to this cap (or the server's Retry-After), and every
+    # caller of the model paused together.
+    TOOL_MODEL_RATE_LIMIT_ATTEMPTS: int = 6
+    TOOL_MODEL_RATE_LIMIT_MAX_DELAY: float = 60.0
     #: A model call not answered after this many seconds is also sent to the
     #: fallback model; the first good answer is used. 0: never.
     TOOL_MODEL_HEDGE_SECONDS: int = 45
