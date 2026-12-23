@@ -51,6 +51,12 @@ class SynthesisContext:
     #: Worked examples G7 corrected: [{"case_id", "was", "now"}].
     corrections: list[dict] = field(default_factory=list)
     review: Any = None
+    #: Code that passed every test and check except the second-model reading
+    #: (V9), and that reading's findings: kept when no attempt does better, and
+    #: then held for a person instead of discarded (build.py).
+    review_only_code: str = ""
+    review_findings: str = ""
+    review_only_cases: list = field(default_factory=list)
     #: 5.7: the advisory live run's outcome (app/synthesis/live_sandbox.py), if any.
     live_check: Optional[dict] = None
     #: (tool_id, version_no, status) once G9 has stored the version.

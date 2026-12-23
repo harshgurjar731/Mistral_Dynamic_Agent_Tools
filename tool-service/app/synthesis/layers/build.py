@@ -113,6 +113,12 @@ class BuildLoopLayer(Layer):
                 ctx.verdict = verdict
                 return next(ctx)
 
+            if verdict.stage == "review":
+                # Every test and check passed; only the second reading objects.
+                ctx.review_only_code = ctx.candidate.code
+                ctx.review_findings = verdict.diagnostic
+                ctx.review_only_cases = verdict.cases
+
             metrics.incr(f"synthesis.fault.{verdict.fault or 'code'}.{verdict.stage}")
 
             if verdict.fault == "harness":
@@ -164,6 +170,18 @@ class BuildLoopLayer(Layer):
                     {"role": "user", "content": repair_prompt.repair_request(spec, verdict)},
                 ]
             last_signature = signature
+
+        if ctx.review_only_code:
+            # Code that passes every test is not thrown away over a second
+            # reading's opinion: it is kept, never auto-approved, and a person
+            # decides with the findings in front of them (ReviewGateLayer).
+            metrics.incr(f"synthesis.{spec.purpose}.held_on_review")
+            ctx.candidate.code = ctx.review_only_code
+            ctx.verdict = Verdict(True, "verified", ctx.review_findings, cases=list(ctx.review_only_cases))
+            ctx.warnings.append("Passed every test; held for approval because a second reading found "
+                                "possible defects: " + ctx.review_findings[-1200:])
+            ctx.emit("verify", "passed every test; held for a person because of the second reading's findings")
+            return next(ctx)
 
         best = ctx.best_verdict
         last = ctx.candidate.attempts[-1] if ctx.candidate.attempts else None

@@ -20,6 +20,13 @@ class ReviewGateLayer(Layer):
     def process(self, ctx: SynthesisContext, next: NextFn) -> SynthesisContext:
         ctx.review = ctx.profile.review(ctx.spec, ctx.verdict, ctx.plan,
                                         auto_approve_enabled=settings.AUTO_APPROVE_DYNAMIC_TOOLS)
+        if ctx.review_findings and ctx.verdict is not None and ctx.verdict.diagnostic == ctx.review_findings:
+            from dataclasses import replace
+
+            ctx.review = replace(ctx.review, auto_approve=False,
+                                 reason="It passed every test, but a second reading found possible "
+                                        "defects — check them before approving: "
+                                        + ctx.review_findings[-1500:])
         ctx.emit("review", ("auto-approved: " if ctx.review.auto_approve else "held for review: ")
                  + ctx.review.reason)
         return next(ctx)

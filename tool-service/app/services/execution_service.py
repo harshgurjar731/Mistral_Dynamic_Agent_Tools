@@ -278,7 +278,17 @@ def _execute_ported(record: ToolRecord, spec, args: dict, gateway: Optional[dict
                 "version": record.version_no}
     entry = (outcome.get("results") or [{}])[0] if outcome.get("phase") == "cases" else {}
     if not entry:
-        result = _error("runtime_crash", f"{record.name} could not run", str(outcome.get("error") or "")[-1500:])
+        # Say why in the message itself: the build's checks show the message, and
+        # "could not run" alone left every failed activity looking the same.
+        phase = str(outcome.get("phase") or "")
+        why = str(outcome.get("error") or "").strip() or {
+            "timeout": f"it did not finish within {settings.SANDBOX_TIMEOUT_SECONDS}s"
+                       + (f" (case {outcome['hung_case']})" if outcome.get("hung_case") else ""),
+        }.get(phase, f"the runner stopped at '{phase or 'unknown'}' with no detail")
+        kind = {"timeout": "timeout", "import": "runtime_crash", "limit": "limit_exceeded"}.get(phase, "internal_error")
+        logger.warning("%s could not run in the runner (%s): %s", record.name, phase, why[-500:])
+        result = _error(kind, f"{record.name} could not run: {why.splitlines()[0][:300] if why else phase}",
+                        why[-1500:])
     elif entry.get("raised"):
         result = _error("runtime_crash", f"{record.name} raised an exception", str(entry.get("exception")))
     else:

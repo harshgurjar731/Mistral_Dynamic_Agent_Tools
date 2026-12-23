@@ -145,7 +145,11 @@ def tokens(text: str) -> list[Tok]:
     while pos < len(text):
         m = _TOKEN.match(text, pos)
         if not m:
-            raise ExpressionError(f"unexpected character {text[pos]!r}", pos)
+            hint = ""
+            if text[pos] == "=":
+                hint = ("; compare with ==. There is no assignment or => arrow: name a value in"
+                        " 'let', and give a macro its variable as in list.map(x, x.field)")
+            raise ExpressionError(f"unexpected character {text[pos]!r}{hint}", pos)
         kind = m.lastgroup
         if kind != "ws":
             out.append(Tok(kind, m.group(), pos))
@@ -159,9 +163,12 @@ def _unquote(raw: str, pos: int) -> str:
     while i < len(body):
         c = body[i]
         if c == "\\":
-            if i + 1 >= len(body) or body[i + 1] not in _ESCAPES:
+            if i + 1 >= len(body):
                 raise ExpressionError("bad escape in string", pos + i)
-            out.append(_ESCAPES[body[i + 1]])
+            # An escape the language does not define keeps its backslash, so a
+            # regex such as '\d{4}-\d{2}' reads as written.
+            nxt = body[i + 1]
+            out.append(_ESCAPES[nxt] if nxt in _ESCAPES else "\\" + nxt)
             i += 2
         else:
             out.append(c)

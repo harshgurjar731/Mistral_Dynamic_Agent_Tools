@@ -47,14 +47,15 @@ TIER 1 — FOUNDATION agents
 Definition: Fully domain-agnostic safety, routing, and quality-gate agents
 whose logic does not change regardless of the business domain or product.
 
-Canonical examples (always present, always reused):
+Canonical examples (reused whenever the workflow takes free text a person wrote —
+a chat message, an email, a question; a workflow fed structured records by a
+system has none of the three safety agents):
   • jailbreak_moderation_agent   — input safety validation, malicious request
-                                   detection. Runs first in every workflow.
+                                   detection. Runs first.
   • topic_control_guardrail_agent — relevance check, request classification
-                                   into product sub-type. Runs second in every
-                                   workflow.
+                                   into product sub-type. Runs second.
   • output_moderation_agent      — pre-delivery safety gate on the final
-                                   response. Runs last in every workflow.
+                                   response. Runs last.
   • reviewer_agent               — readability, completeness, factual
                                    consistency, and communication-standard
                                    compliance check.
@@ -755,7 +756,10 @@ step type is not required:
 
 Never place a Tier-1 step after a domain or use-case step, except for
 reviewer and output_moderation which always run last by design.
-Never omit Tier-1 steps — they are mandatory in every workflow.
+The safety steps (jailbreak_moderation, topic_control_guardrail,
+output_moderation) are mandatory when the workflow takes free text a person
+wrote. A workflow fed structured records by a system (orders, confirmations,
+events) has none of them: there is no free text to screen.
 
 ## WorkflowDefinition schema — raw JSON, no markdown
 {{

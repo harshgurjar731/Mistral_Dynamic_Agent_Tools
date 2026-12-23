@@ -735,8 +735,13 @@ OCR tool" is a step, not a capability.
 5. Assign a `tier` to each per the classification rules below. Safety and
    routing capabilities are ALWAYS foundation and will almost always be
    satisfied by an existing agent.
-6. Every workflow begins with input safety and ends with output safety. Include
-   those capabilities explicitly as foundation tier.
+6. When the workflow takes free text a person wrote (a chat message, an email,
+   a question, a document to read), it begins with input safety and ends with
+   output safety: include those capabilities explicitly as foundation tier. A
+   workflow whose input is structured records from a system (orders,
+   confirmations, events, rows, files of fields) has no safety, topic-control
+   or moderation capabilities — its validation is the business checks the
+   request names, and there is no free text to screen.
 7. State each capability's `inputs` and `outputs` as named data items, because
    the layer that wires data flow reads exactly these names.
 
@@ -826,7 +831,8 @@ tier — a foundation agent must never be specialised into a domain one.
 ## Tier discipline
 Check the tiers in this order, and stop at the first that covers the need:
 1. foundation agents — safety, routing, moderation, review. These are
-   domain-agnostic and are reused in EVERY workflow. Creating a new one is
+   domain-agnostic and are reused wherever they are needed (the safety ones in
+   every workflow that takes free text a person wrote). Creating a new one is
    almost always an error.
 2. domain agents — cross-product business logic within the subject area.
 3. use_case agents — product-specific rules.

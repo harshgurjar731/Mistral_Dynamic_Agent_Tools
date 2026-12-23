@@ -116,7 +116,11 @@ use date(x) / datetime(x) to compare them.
 {shape}
 
 Rules:
-- Use only the inputs and fields listed; names and field names exactly as given.
+- Use only the inputs and fields listed; names and field names exactly as given. The only
+  other names are your own `let` names (in a transform) and a macro's variable, which exists
+  only inside that macro's parentheses. A decision table has no `let`: compute values in
+  its input columns.
+- Compare with ==; there is no assignment and no => arrow.
 - Compare a field only with values its type allows (an enum lists them).
 - Follow the process rules and the requirements exactly; do not invent thresholds or codes.
 - If the step cannot be expressed in this language (it needs to parse a file format, call a
@@ -195,6 +199,28 @@ def per_item_field(output_schema: dict) -> Optional[str]:
     return None
 
 
+def _plain(schema: Any) -> bool:
+    if not isinstance(schema, dict):
+        return True
+    for key in ("anyOf", "oneOf"):
+        if isinstance(schema.get(key), list):
+            return all(_plain(s) for s in schema[key])
+    types = schema.get("type")
+    types = types if isinstance(types, list) else [types]
+    return not ({"array", "object"} & set(types)) and "properties" not in schema and "items" not in schema
+
+
+def table_unfit(output_schema: dict) -> list:
+    """The output fields a decision table cannot set: its ``then`` holds plain values,
+    so a field that is a list or a record (returns, damaged lines, a claim) needs a
+    transform. For a per-item table, the fields of each item."""
+    record = output_schema or {}
+    field = per_item_field(record)
+    if field:
+        record = ((record.get("properties") or {}).get(field) or {}).get("items") or {}
+    return [k for k, v in (record.get("properties") or {}).items() if not _plain(v)]
+
+
 def check(kind: str, definition: dict, inputs: dict, output_schema: dict, examples: list) -> tuple[list, int]:
     """Problems with a made definition (blocking ones first) and how many examples it reproduced."""
     problems: list = []
@@ -242,6 +268,12 @@ async def make(client: Any, *, kind: str, name: str, purpose: str, inputs: dict,
     system = _SYSTEM.format(signatures=SIGNATURES, shape=shape)
     problems: list = []
     made = Made(kind=kind)
+    if kind == "decision":
+        unfit = table_unfit(output_schema)
+        if unfit:
+            made.reason = (f"its output has list or record fields ({', '.join(unfit[:5])}), which a "
+                           "decision table cannot set")
+            return made
     for _attempt in range(MAX_ATTEMPTS):
         try:
             raw = await decide(client, route="expression_step", system=system,

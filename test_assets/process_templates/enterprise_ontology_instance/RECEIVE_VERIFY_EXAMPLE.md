@@ -131,7 +131,9 @@ reason_codes (for a recorded one in the order ITEMS_REJECTED, CARRIER_CLAIM, LAT
 ASN_MISSING), inspection_result, on_time, needs_review, returns, carrier_claim and
 line_status_after, plus the damage notice where a claim was raised.
 
-Constraints: ERP order management is the only system read or written. Validation,
+Constraints: the input is structured records sent by a system, not text a person wrote:
+no input-safety, topic-control or output-moderation steps. ERP order management is the
+only system read or written. Validation,
 derivations and amounts must be deterministic code or SQL steps; an agent may only draft
 the damage notice. Use the database's own table and column names and values.
 ```

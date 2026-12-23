@@ -153,3 +153,45 @@ def test_check_and_evaluate_routes():
     out = client.post("/api/expressions/evaluate", json={**body, "inputs": {"facts": facts}}).json()
     assert out["output"]["reason"] == "UNKNOWN_SHIPMENT"
     assert "size" in client.get("/api/expressions/functions").json()["functions"]
+
+
+# ── Receive-and-verify build: what made every expression step fall back to code ──
+
+def test_a_regex_escape_reads_as_written():
+    from app.expressions.program import compile_expression
+
+    prog = compile_expression("matches(s, '^\\d{4}-\\d{2}-\\d{2}T')", {"s": {"type": "string"}})
+    assert prog.evaluate({"s": "2026-12-11T08:41:04Z"}) is True
+    assert prog.evaluate({"s": "11/12/2026"}) is False
+
+
+def test_a_stray_equals_says_how_to_compare():
+    from app.expressions.program import compile_expression
+    from app.expressions.syntax import ExpressionError
+
+    with pytest.raises(ExpressionError, match="compare with =="):
+        compile_expression("x = 1", {"x": {"type": "integer"}})
+
+
+def test_decision_tables_are_not_tried_for_list_or_record_outputs():
+    import asyncio
+
+    from app.step_makers import expression
+
+    item = {"type": "object", "properties": {
+        "shipment_no": {"type": "string"}, "needs_review": {"type": "boolean"},
+        "rejected_lines": {"type": "array", "items": {"type": "object", "properties": {"line_no": {"type": "string"}}}},
+        "carrier_claim": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"amount": {"type": "number"}}}]}}}
+    out = {"type": "object", "properties": {"reviews": {"type": "array", "items": item}}, "required": ["reviews"]}
+    assert expression.table_unfit(out) == ["rejected_lines", "carrier_claim"]
+    flat = {"type": "object", "properties": {"decision": {"type": "string", "enum": ["a", "b"]},
+                                            "note": {"type": ["string", "null"]}}}
+    assert expression.table_unfit(flat) == []
+
+    class NoModel:
+        def __getattr__(self, name):
+            raise AssertionError("the model must not be asked")
+
+    made = asyncio.run(expression.make(NoModel(), kind="decision", name="route", purpose="decide review",
+                                       inputs={"x": {"type": "object"}}, output_schema=out))
+    assert not made.ok and "rejected_lines" in made.reason
