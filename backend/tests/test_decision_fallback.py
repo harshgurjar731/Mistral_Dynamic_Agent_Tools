@@ -51,6 +51,6 @@ def test_a_routes_unserved_default_model_is_swapped(monkeypatch):
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))])
 
     monkeypatch.setattr(decision, "_complete", fake_complete)
-    asyncio.run(decision.decide(object(), system="s", user="u", route="database_query", phase="test"))
+    asyncio.run(decision.decide(object(), system="s", user="u", route="argument_wiring", phase="test"))
     # Route defaults: mistral-medium-2604 (not served) with mistral-large-4 as fallback.
     assert seen == {"model": "mistral-medium-latest", "fallback": "mistral-large-4"}

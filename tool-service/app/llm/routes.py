@@ -3,19 +3,20 @@ Model routing — which Mistral model does which job.
 
 Choice of model
 ---------------
-Measured, on the same specification-writing job with checked arithmetic:
-``mistral-large-4`` took 140 s (low effort) to 191 s (medium) and on real build
-prompts did not answer inside a 5-minute timeout; ``mistral-medium-2604``
-(Medium 3.5, reasoning) took 16 s at ``reasoning_effort="high"`` with the same
-correct result. Six small activities took 70 minutes to build on the large
-model, nearly all of it waiting. Every generated module is also *tested* against
-its specification and repaired, so what a code job needs is a model that
-reasons and answers — every code job runs on ``mistral-medium-2604`` at high
-effort.
+Writing and repairing code and test inputs runs on ``mistral-medium-2604``
+(Medium 3.5) at high effort. Measured on the same specification-writing job it
+took 16 s, where ``mistral-large-4`` took 140 s (low effort) to 191 s (medium)
+with the same result, and every module is *tested* against its specification
+anyway.
 
-``mistral-large-4`` is the fallback: a different model, so an outage of one is
-not an outage of both. A model that answers slowly is raced against the other
-and then skipped for a while (``app/llm/speed.py``), whatever is configured.
+``mistral-large-4`` does the jobs where a second opinion is the point: the fresh
+restart after the same failure repeats, the arbiter, and the review of passing
+code. ``TOOL_MODEL_HEDGE_SECONDS`` must leave it time to answer, or the medium
+model wins the race and reviews its own code.
+
+The fallback is always the other model, so an outage of one is not an outage of
+both. A primary that answers too slowly is raced against it and then skipped for
+a while (``app/llm/speed.py``), whatever is configured.
 
 Dated or versioned IDs are pinned rather than ``-latest`` aliases. The aliases
 are repointed without notice, and a silent model change is exactly what the
@@ -43,16 +44,19 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-PRIMARY = "mistral-medium-2604"
-FALLBACK = "mistral-large-4"
-LIGHT = "mistral-small-2603"
+MEDIUM = "mistral-medium-2604"
+LARGE = "mistral-large-4"
+#: The second model of the routes that run on the large one.
+CODE_FALLBACK = "mistral-medium-3.5"
+#: Long enough for the large model to finish a reasoning call.
+LONG_TIMEOUT_MS = 1_800_000
 
 
 def other_model(model: Optional[str], fallback: Optional[str]) -> Optional[str]:
     """``fallback``, unless it is ``model`` itself — then the other of the two defaults."""
     if not fallback or fallback != model:
         return fallback
-    return FALLBACK if model != FALLBACK else PRIMARY
+    return LARGE if model != LARGE else MEDIUM
 
 
 @dataclass(frozen=True)
@@ -71,29 +75,31 @@ class ModelRoute:
 #: The routing table. Keys are roles; see the module docstring for the choices.
 _ROUTES: dict[str, ModelRoute] = {
     # G4 — first generation of a candidate.
-    "codegen": ModelRoute("codegen", PRIMARY, "high", timeout_ms=240_000,
-                          fallback_model=FALLBACK),
+    "codegen": ModelRoute("codegen", MEDIUM, "high", timeout_ms=LONG_TIMEOUT_MS,
+                          fallback_model=LARGE),
     # G6 — repair from a targeted diagnostic.
-    "repair": ModelRoute("repair", PRIMARY, "high", timeout_ms=240_000,
-                         fallback_model=FALLBACK),
-    # G6 — fresh restart after the same failure repeats. Same model with a
-    # clean context: the conversation, not the model, is what has stalled.
-    "codegen_fresh": ModelRoute("codegen_fresh", PRIMARY, "high", timeout_ms=240_000,
-                                fallback_model=FALLBACK),
+    "repair": ModelRoute("repair", MEDIUM, "high", timeout_ms=LONG_TIMEOUT_MS,
+                         fallback_model=LARGE),
+    # G6 — fresh restart after the same failure repeats: a clean context
+    # and the other model, since the first one is stuck.
+    "codegen_fresh": ModelRoute("codegen_fresh", LARGE, "high", timeout_ms=LONG_TIMEOUT_MS,
+                                fallback_model=CODE_FALLBACK),
     # G3 — realistic extra test inputs.
     # Realistic inputs decide what the code is held to, so they are reasoned
     # out rather than sampled quickly.
-    "testplan": ModelRoute("testplan", PRIMARY, "high", timeout_ms=120_000,
-                           fallback_model=FALLBACK),
+    "testplan": ModelRoute("testplan", MEDIUM, "high", timeout_ms=LONG_TIMEOUT_MS,
+                           fallback_model=LARGE),
     # G7 — blind recomputation of an activity example's expected output.
-    "arbiter": ModelRoute("arbiter", PRIMARY, "high", timeout_ms=180_000,
-                          fallback_model=FALLBACK),
+    "arbiter": ModelRoute("arbiter", LARGE, "high", timeout_ms=LONG_TIMEOUT_MS,
+                          fallback_model=CODE_FALLBACK),
     # V9 — a second reading of passing code. The other model than the one that
     # wrote it, so the two do not share a blind spot.
-    "review": ModelRoute("review", FALLBACK, "high", timeout_ms=180_000, fallback_model=PRIMARY),
+    "review": ModelRoute("review", LARGE, "high", timeout_ms=LONG_TIMEOUT_MS,
+                         fallback_model=CODE_FALLBACK),
     # Runtime — optional, clearly-labelled degraded answer for a failed tool.
-    "runtime_fallback": ModelRoute("runtime_fallback", LIGHT, "none",
-                                   temperature=0.2, timeout_ms=60_000),
+    "runtime_fallback": ModelRoute("runtime_fallback", MEDIUM, "none",
+                                   temperature=0.2, timeout_ms=LONG_TIMEOUT_MS,
+                                   fallback_model=LARGE),
 }
 
 #: Routes that write, repair, test or arbitrate code.

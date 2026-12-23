@@ -54,6 +54,7 @@ export const QK = {
   // Under "settings" so saving the Settings page refreshes every picker.
   publicConfig: () => ["settings", "public"] as const,
   modelCatalog: () => ["settings", "catalog"] as const,
+  settingsVersions: () => ["settings", "versions"] as const,
   runs: () => ["runs"] as const,
   runHistory: (kind: string) => ["runs", "history", kind] as const,
   runReport: (id: string) => ["runs", "report", id] as const,

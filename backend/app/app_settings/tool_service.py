@@ -41,6 +41,27 @@ async def update(values: dict[str, Any]) -> dict:
     return resp.json()
 
 
+async def apply_version(values: dict[str, Any]) -> dict:
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
+        resp = await http.put(_url("/settings/version"), json={"values": values})
+    _raise_for(resp)
+    return resp.json()
+
+
+async def save_defaults() -> dict:
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
+        resp = await http.post(_url("/settings/defaults"))
+    _raise_for(resp)
+    return resp.json()
+
+
+async def clear_defaults() -> dict:
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
+        resp = await http.delete(_url("/settings/defaults"))
+    _raise_for(resp)
+    return resp.json()
+
+
 async def reset(keys: Optional[Iterable[str]] = None, section: Optional[str] = None) -> dict:
     body: dict[str, Any] = {}
     if keys is not None:

@@ -29,15 +29,17 @@ class Settings(BaseSettings):
     TOOL_MODEL_RATE_LIMIT_ATTEMPTS: int = 6
     TOOL_MODEL_RATE_LIMIT_MAX_DELAY: float = 60.0
     #: A model call not answered after this many seconds is also sent to the
-    #: fallback model; the first good answer is used. 0: never.
-    TOOL_MODEL_HEDGE_SECONDS: int = 45
+    #: fallback model; the first good answer is used. 0: never. Only a primary
+    #: expected to be the slower one is raced, so this is how long the large
+    #: model gets (it needs 140-190 s; less and the medium model takes over its jobs).
+    TOOL_MODEL_HEDGE_SECONDS: int = 300
     # Generate/repair passes per job.
     TOOL_SYNTHESIS_MAX_ATTEMPTS: int = 4
     # Hard wall-clock budget per job, across every attempt. Reasoning calls are
     # slow; an attempt budget alone let one job hold a worker for many minutes.
     SYNTHESIS_WALL_CLOCK_SECONDS: int = 900
     # Concurrent synthesis jobs. Each holds a model call and a sandbox process.
-    SYNTHESIS_WORKERS: int = 3
+    SYNTHESIS_WORKERS: int = 5
     # How long the legacy blocking POST /synthesize waits before answering 202
     # with a job id. Below the backend's 180s HTTP timeout on purpose.
     SYNTHESIZE_WAIT_SECONDS: int = 150
@@ -89,7 +91,7 @@ class Settings(BaseSettings):
     MCP_SERVER_TOKEN: str = ""
 
     # ── Sandbox ─────────────────────────────────────────────────────────
-    SANDBOX_TIMEOUT_SECONDS: int = 20
+    SANDBOX_TIMEOUT_SECONDS: int = 600
     # ── Verification ladder extras (design §10.5) ───────────────────────
     # V2: a static type check (pyright, else mypy, when installed). auto | off.
     VERIFY_TYPES: str = "auto"
@@ -99,7 +101,7 @@ class Settings(BaseSettings):
     VERIFY_DETERMINISM_RERUN: bool = True
     # V9: a second model reviews passing code for invented data and ignored inputs.
     VERIFY_REVIEW: bool = True
-    SANDBOX_MEMORY_MB: int = 512
+    SANDBOX_MEMORY_MB: int = 5120
     # Unprivileged user the sandbox runs as when the service runs as root
     # (the Dockerfile creates it). Ignored where not applicable.
     SANDBOX_USER: str = "sandboxuser"

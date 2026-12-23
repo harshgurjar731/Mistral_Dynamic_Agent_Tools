@@ -14,11 +14,14 @@ arithmetic was checked:
 On real planner prompts the large model did not answer inside its 3–5 minute
 budget at all: a plan took 140 minutes, nearly all of it waiting for timeouts,
 and the answers came from the medium model anyway. So ``mistral-medium-2604``
-is the primary — with high reasoning where a wrong answer spreads (the
+is the primary of every route — with high reasoning where a wrong answer spreads (the
 specification code is tested against, a revision, the run inputs), without it
 where the job is to pick or classify — and ``mistral-large-4`` is the fallback.
 A model that answers slowly is hedged and then skipped (``core.model_speed``),
 whatever is configured here.
+
+The routes that used to run on the large model everywhere are kept as the
+built-in settings version "Large models" (``app/app_settings/versions.py``).
 
 Measured reasoning efforts: ``mistral-large-4`` accepts low/medium/high and
 rejects "none"; ``mistral-medium-2604`` accepts high/none; ``mistral-large-2512``
@@ -44,9 +47,12 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-PRIMARY = "mistral-medium-2604"
-FALLBACK = "mistral-large-4"
+MEDIUM = "mistral-medium-2604"
+LARGE = "mistral-large-4"
 LIGHT = "mistral-small-2603"
+
+#: Long enough for the large model to finish when it is chosen or falls in.
+LONG_TIMEOUT_MS = 1_800_000
 
 
 def other_model(model: Optional[str], fallback: Optional[str]) -> Optional[str]:
@@ -57,7 +63,7 @@ def other_model(model: Optional[str], fallback: Optional[str]) -> Optional[str]:
     """
     if not fallback or fallback != model:
         return fallback
-    return FALLBACK if model != FALLBACK else PRIMARY
+    return LARGE if model != LARGE else MEDIUM
 
 
 @dataclass(frozen=True)
@@ -72,30 +78,31 @@ class ModelRoute:
 
 _ROUTES: dict[str, ModelRoute] = {
     # R1 — turn a free-text request into a structured need.
-    "need_normalise": ModelRoute("need_normalise", PRIMARY, None, 90_000, None, FALLBACK),
+    "need_normalise": ModelRoute("need_normalise", MEDIUM, None, 90_000, None, LARGE),
     # R2 — safety screen against the blocklist.
-    "policy_gate": ModelRoute("policy_gate", PRIMARY, None, 90_000, None, FALLBACK),
+    "policy_gate": ModelRoute("policy_gate", MEDIUM, None, 90_000, None, LARGE),
     # R3 — does an existing tool/activity already do this?
-    "reuse_resolution": ModelRoute("reuse_resolution", PRIMARY, None, 120_000, None, FALLBACK),
+    "reuse_resolution": ModelRoute("reuse_resolution", MEDIUM, None, 120_000, None, LARGE),
     # R4 — the specification code is generated and tested against.
-    "spec_author": ModelRoute("spec_author", PRIMARY, "high", 240_000, None, FALLBACK),
+    "spec_author": ModelRoute("spec_author", MEDIUM, "high", 240_000, None, LARGE),
     # Rebuild from an error: the stored spec revised to do what the user asked.
-    "spec_revision": ModelRoute("spec_revision", PRIMARY, "high", 240_000, None, FALLBACK),
+    "spec_revision": ModelRoute("spec_revision", MEDIUM, "high", 240_000, None, LARGE),
     # Gap decisions made by the chat pipeline (CapabilityGapLayer).
-    "capability_gap": ModelRoute("capability_gap", PRIMARY, "high", 180_000, None, FALLBACK),
+    "capability_gap": ModelRoute("capability_gap", MEDIUM, "high", 180_000, None, LARGE),
     # What a build needs from the user before it starts (build_prereqs).
-    "prerequisite_analysis": ModelRoute("prerequisite_analysis", PRIMARY, None, 120_000, None,
-                                        FALLBACK),
+    "prerequisite_analysis": ModelRoute("prerequisite_analysis", MEDIUM, None, 120_000, None,
+                                        LARGE),
     # The workflow's run inputs: fields, types and one coherent worked example.
-    "input_schema": ModelRoute("input_schema", PRIMARY, "high", 240_000, None, FALLBACK),
+    "input_schema": ModelRoute("input_schema", MEDIUM, "high", 240_000, None, LARGE),
     # Refine with AI: an instruction → edit operations, and their repair.
-    "workflow_revision": ModelRoute("workflow_revision", PRIMARY, "high", 240_000, None, FALLBACK),
+    "workflow_revision": ModelRoute("workflow_revision", MEDIUM, "high", LONG_TIMEOUT_MS, None,
+                                    LARGE),
     # A workflow step on the user's database: its one SQL statement (db_connections).
-    "database_query": ModelRoute("database_query", PRIMARY, "high", 180_000, None, FALLBACK),
+    "database_query": ModelRoute("database_query", MEDIUM, "high", LONG_TIMEOUT_MS, None, LARGE),
     # Builder: bind an activity step's parameters to what earlier steps return.
-    "argument_wiring": ModelRoute("argument_wiring", PRIMARY, "high", 180_000, None, FALLBACK),
+    "argument_wiring": ModelRoute("argument_wiring", MEDIUM, "high", LONG_TIMEOUT_MS, None, LARGE),
     # Transform and decision steps in the expression language, and API step mappings.
-    "expression_step": ModelRoute("expression_step", PRIMARY, "high", 180_000, None, FALLBACK),
+    "expression_step": ModelRoute("expression_step", MEDIUM, "high", LONG_TIMEOUT_MS, None, LARGE),
 }
 
 #: Routes of the tool/activity code pipeline, and Refine with AI (which can rebuild code).

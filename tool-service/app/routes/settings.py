@@ -41,3 +41,24 @@ def update_settings(body: UpdateRequest):
 def reset_settings(body: ResetRequest):
     reset = get_store().reset(keys=body.keys, section=body.section)
     return {"reset": reset, **get_store().export()}
+
+
+@router.put("/version")
+def apply_version(body: UpdateRequest):
+    """Make ``values`` the whole configuration (the backend keeps the versions)."""
+    changed, skipped = get_store().apply_version(body.values)
+    return {"changed": changed, "skipped": skipped}
+
+
+@router.post("/defaults")
+def save_defaults():
+    """Make the values changed on the Settings page the defaults."""
+    saved = get_store().save_defaults()
+    return {"saved": saved, **get_store().export()}
+
+
+@router.delete("/defaults")
+def clear_defaults():
+    """Forget the saved defaults: .env, else built-in, applies again."""
+    cleared = get_store().clear_defaults()
+    return {"cleared": cleared, **get_store().export()}

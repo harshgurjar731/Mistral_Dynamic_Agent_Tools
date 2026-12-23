@@ -89,7 +89,7 @@ def test_a_model_that_answers_in_time_is_not_hedged(monkeypatch):
     assert calls == [("mistral-medium-2604", "high")]
 
 
-def test_fast_tier_decisions_do_not_reason_and_defaults_are_the_measured_ones(monkeypatch):
+def test_fast_tier_decisions_do_not_reason_and_defaults_are_the_chosen_ones(monkeypatch):
     from app.config import settings
     from app.core import decision
     from app.layers.agent.facets import ToolSelectionLayer
@@ -116,7 +116,7 @@ def test_fast_tier_decisions_do_not_reason_and_defaults_are_the_measured_ones(mo
     assert ToolSelectionLayer.tier == "fast" and DataFlowLayer.tier == "deep"
     # The code default (an .env or the Settings page may still name another model —
     # the hedge and the breaker above keep that fast too).
-    assert type(settings).model_fields["MISTRAL_ORCHESTRATOR_MODEL"].default == "mistral-medium-2604"
+    assert type(settings).model_fields["MISTRAL_ORCHESTRATOR_MODEL"].default == "mistral-large-4"
     spec = route_for("spec_author")
     assert (spec.model, spec.reasoning_effort, spec.fallback_model) == (
         "mistral-medium-2604", "high", "mistral-large-4")

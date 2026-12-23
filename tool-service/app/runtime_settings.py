@@ -358,7 +358,7 @@ def apply_overrides(settings_obj: Any) -> None:
 
 def override(key: str) -> Optional[str]:
     store = get_store()
-    if key not in store.defs or not store.is_overridden(key):
+    if key not in store.defs or not store.is_saved(key):
         return None
     value = store.value(key)
     return None if value is None else str(value)

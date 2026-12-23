@@ -17,8 +17,10 @@ from app.llm_routes import route_for
 @pytest.fixture(autouse=True)
 def _clean_store():
     get_store().reset()
+    get_store().clear_defaults()
     yield
     get_store().reset()
+    get_store().clear_defaults()
 
 
 def test_override_applies_live_and_reset_restores_default():
@@ -46,10 +48,96 @@ def test_overrides_persist_to_disk(tmp_path):
     assert again.value("X") == 5
 
 
-def test_route_override_wins_over_code_default():
-    from app.llm_routes import PRIMARY
+def _store(path, default=1):
+    defs = [SettingDef("X", "s", "X", "", type="int", default=default)]
+    store = SettingsStore([Section("s", "S", "")], defs, path, "backend", watch=False)
+    store.install(object())
+    return store
 
-    assert route_for("spec_author").model == PRIMARY == "mistral-medium-2604"
+
+def test_saved_defaults_survive_a_rebuild_and_are_what_reset_returns_to(tmp_path):
+    path = tmp_path / "rs.json"
+    store = _store(path)
+    store.update({"X": 5})
+    assert store.save_defaults() == ["X"]
+    row = store.describe("X")
+    assert (row["value"], row["default"], row["source"], row["has_saved_default"]) == (
+        5, 5, "saved_default", True)
+
+    rebuilt = _store(path, default=2)  # new code, new shipped default, same volume
+    assert rebuilt.value("X") == 5
+    rebuilt.update({"X": 9})
+    assert rebuilt.describe("X")["source"] == "override"
+    rebuilt.reset()
+    assert rebuilt.value("X") == 5
+
+    assert rebuilt.clear_defaults() == ["X"]
+    assert rebuilt.value("X") == 2 and rebuilt.describe("X")["source"] == "default"
+
+
+def test_saving_the_shipped_value_as_default_forgets_the_saved_one(tmp_path):
+    store = _store(tmp_path / "rs.json")
+    store.update({"X": 5})
+    store.save_defaults()
+    store.update({"X": 1})  # differs from the saved default, equals the shipped one
+    assert store.value("X") == 1
+    store.save_defaults()
+    assert store.value("X") == 1 and not store.is_saved("X")
+
+
+def test_saved_defaults_reach_other_processes(tmp_path):
+    path = tmp_path / "rs.json"
+    api, worker = _store(path), _store(path)
+    api.update({"X": 5})
+    api.save_defaults()
+    time.sleep(0.01)
+    assert worker.sync() == ["X"] and worker.value("X") == 5
+    api.clear_defaults()
+    time.sleep(0.01)
+    assert worker.sync() == ["X"] and worker.value("X") == 1
+
+
+def test_a_saved_default_drives_live_settings_and_model_routes():
+    store = get_store()
+    before = settings.DECISION_CONCURRENCY
+    store.update({"DECISION_CONCURRENCY": before + 1, "ROUTE_SPEC_AUTHOR_MODEL": "mistral-large-2512"})
+    store.save_defaults()
+    assert settings.DECISION_CONCURRENCY == before + 1
+    assert route_for("spec_author").model == "mistral-large-2512"
+    store.clear_defaults()
+    assert settings.DECISION_CONCURRENCY == before
+    assert route_for("spec_author").model == "mistral-medium-2604"
+
+
+def test_saving_defaults_saves_nothing_when_the_tool_service_is_down(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.routes import settings as routes
+
+    async def down():
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(tool_service, "save_defaults", down)
+    get_store().update({"UI_ACCENT": "violet"})
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(routes.save_defaults())
+    assert err.value.status_code == 502
+    assert get_store().is_overridden("UI_ACCENT")
+
+    async def up():
+        return {"saved": ["SYNTHESIS_WORKERS"]}
+
+    async def ts_settings():
+        return {"sections": []}
+
+    monkeypatch.setattr(tool_service, "save_defaults", up)
+    monkeypatch.setattr(tool_service, "get_settings", ts_settings)
+    result = asyncio.run(routes.save_defaults())
+    assert result["saved"] == {"backend": ["UI_ACCENT"], "tool_service": ["SYNTHESIS_WORKERS"]}
+
+
+def test_route_override_wins_over_code_default():
+    assert route_for("spec_author").model == "mistral-medium-2604"
     get_store().update({"ROUTE_SPEC_AUTHOR_MODEL": "mistral-large-2512",
                         "ROUTE_SPEC_AUTHOR_EFFORT": "omit",
                         "ROUTE_SPEC_AUTHOR_FALLBACK": "none"})

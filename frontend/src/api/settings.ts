@@ -1,4 +1,4 @@
-import { api, get, post, put, unwrap } from "./client";
+import { api, del, get, post, put, unwrap } from "./client";
 
 export type SettingTarget = "backend" | "tool_service";
 export type SettingType =
@@ -21,10 +21,12 @@ export interface SettingItem {
   type: SettingType;
   value: SettingValue;
   is_set: boolean;
-  /** The value without a Settings-page override: .env, else built-in. */
+  /** What "Reset to default" gives: the saved default, else .env, else built-in. */
   default: SettingValue;
   builtin_default: SettingValue;
-  source: "override" | "env" | "default";
+  source: "override" | "saved_default" | "env" | "default";
+  /** "Save as my defaults" set this one. Absent on an older Tool Service. */
+  has_saved_default?: boolean;
   apply: "live" | "restart";
   restart_pending: boolean;
   editable: boolean;
@@ -72,6 +74,18 @@ export interface SettingsPayload {
   tool_service: { reachable: boolean; error: string | null; url: string };
   catalog: CatalogMeta;
   restart_pending: boolean;
+}
+
+/** A named, complete configuration of both services. */
+export interface SettingsVersion {
+  id: string;
+  name: string;
+  description: string;
+  /** Shipped with the app: can be used, not changed. */
+  builtin: boolean;
+  saved_at: number | null;
+  /** Every setting has this version's value right now. */
+  in_use: boolean;
 }
 
 export interface CatalogModel {
@@ -175,6 +189,23 @@ export const settingsApi = {
     put<SettingsPayload & { changed: Record<SettingTarget, string[]> }>("/api/settings", changes),
   reset: (body: { target?: SettingTarget; section?: string; keys?: string[] }) =>
     post<SettingsPayload & { reset: Record<SettingTarget, string[]> }>("/api/settings/reset", body),
+  /** Make every value changed on this page the default, on both services. */
+  saveDefaults: () =>
+    post<SettingsPayload & { saved: Record<SettingTarget, string[]> }>("/api/settings/defaults"),
+  /** Forget the saved defaults: .env, else built-in, applies again. */
+  clearDefaults: () =>
+    del<SettingsPayload & { cleared: Record<SettingTarget, string[]> }>("/api/settings/defaults"),
+  versions: () => get<{ versions: SettingsVersion[] }>("/api/settings/versions"),
+  saveVersion: (name: string) =>
+    post<{ id: string; versions: SettingsVersion[] }>("/api/settings/versions", { name }),
+  /** Replace a saved version's values with the current settings. */
+  overwriteVersion: (id: string) =>
+    put<{ versions: SettingsVersion[] }>(`/api/settings/versions/${id}`),
+  deleteVersion: (id: string) => del<{ deleted: string }>(`/api/settings/versions/${id}`),
+  applyVersion: (id: string) =>
+    post<SettingsPayload & { changed: Record<SettingTarget, string[]>; skipped: string[] }>(
+      `/api/settings/versions/${id}/apply`,
+    ),
   catalog: () => get<CatalogMeta & { models: CatalogModel[] }>("/api/settings/models/catalog"),
   refreshModels: () =>
     post<{ report: RefreshReport; catalog: CatalogMeta }>("/api/settings/models/refresh"),

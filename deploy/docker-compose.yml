@@ -63,6 +63,9 @@ services:
       NEO4J_USER: neo4j
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set NEO4J_PASSWORD in deploy/.env}
       DATABASE_URL: sqlite:////srv/data/sql_app.db
+      # Settings page values and saved defaults: on the volume, so they survive
+      # a rebuild (the tool service keeps its own in tool-db).
+      RUNTIME_SETTINGS_PATH: /srv/data/runtime_settings.json
       MISTRAL_WORKFLOWS_DIR: ../mistral_workflows
       # Generated code runs in the runner; it reaches systems only through the
       # gateway, which step containers call on runner-net.

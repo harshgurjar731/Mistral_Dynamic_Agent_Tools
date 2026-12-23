@@ -78,7 +78,7 @@ cd mistral-agent-tools && git pull && bash deploy/azure/deploy.sh
 
 After an update that adds a system requirement, such as gVisor for the code runner, run `bash deploy/azure/vm-setup.sh` first. It is safe to re-run.
 
-Data lives in Docker volumes and survives rebuilds: the SQLite DB, uploads, tools, generated documents and the Neo4j graph. Compiled workflows are written to the repo's `mistral_workflows/` directory, the same as in local development.
+Data lives in Docker volumes and survives rebuilds: the SQLite DB, Settings page values, saved defaults and versions, uploads, tools, generated documents and the Neo4j graph. Compiled workflows are written to the repo's `mistral_workflows/` directory, the same as in local development.
 
 ## Code runner and test copies
 

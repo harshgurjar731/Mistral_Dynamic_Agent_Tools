@@ -4,10 +4,13 @@ Runtime configuration — setting definitions, persisted overrides, effective va
 One value per setting, resolved in this order:
 
 1. an override saved from the Settings page (``runtime_settings.json``),
-2. the environment / ``.env`` (what ``Settings()`` loaded at boot),
-3. the built-in default in code.
+2. a saved default — "Save as my defaults" on that page (same file),
+3. the environment / ``.env`` (what ``Settings()`` loaded at boot),
+4. the built-in default in code.
 
-"Reset to default" removes the override, so the value falls back to 2, then 3.
+"Reset to default" removes the override, so the value falls back to 2, 3, then
+4. "Remove my defaults" drops 2. Keep the file on a volume: it is what makes
+both survive a rebuild.
 
 Settings that are fields of the pydantic ``Settings`` object are written back
 onto it, so every existing ``settings.X`` read picks the new value up on its
@@ -171,6 +174,7 @@ class SettingsStore:
         self.watch = watch
         self._settings: Any = None
         self._overrides: dict[str, Any] = {}
+        self._saved_defaults: dict[str, Any] = {}
         self._baseline: dict[str, Any] = {}
         self._builtin: dict[str, Any] = {}
         self._running: dict[str, Any] = {}
@@ -179,7 +183,7 @@ class SettingsStore:
         self._mtime: Optional[float] = None
         self._watcher: Optional[threading.Thread] = None
         self._lock = threading.RLock()
-        self._overrides = self._read()
+        self._overrides, self._saved_defaults = self._read()
 
     # ── persistence ────────────────────────────────────────────────────
     def _file_mtime(self) -> Optional[float]:
@@ -188,17 +192,22 @@ class SettingsStore:
         except OSError:
             return None
 
-    def _read(self) -> dict[str, Any]:
+    def _read(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """(overrides, saved defaults) from the file."""
         self._mtime = self._file_mtime()
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {}
-        overrides = data.get("overrides") if isinstance(data, dict) else None
-        if not isinstance(overrides, dict):
-            return {}
+            return {}, {}
+        if not isinstance(data, dict):
+            return {}, {}
+        self._updated_at = data.get("updated_at")
+        return self._valid(data.get("overrides")), self._valid(data.get("defaults"))
+
+    def _valid(self, values: Any) -> dict[str, Any]:
+        """The saved values that still fit a setting."""
         out: dict[str, Any] = {}
-        for key, raw in overrides.items():
+        for key, raw in (values.items() if isinstance(values, dict) else ()):
             defn = self.defs.get(key)
             if defn is None:
                 continue  # a setting that no longer exists
@@ -206,13 +215,13 @@ class SettingsStore:
                 out[key] = coerce(defn, raw)
             except ValueError:
                 continue  # an invalid saved value must not stop the service
-        self._updated_at = data.get("updated_at")
         return out
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._updated_at = time.time()
-        payload = {"version": 1, "updated_at": self._updated_at, "overrides": self._overrides}
+        payload = {"version": 1, "updated_at": self._updated_at,
+                   "overrides": self._overrides, "defaults": self._saved_defaults}
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
         os.replace(tmp, self.path)
@@ -257,8 +266,8 @@ class SettingsStore:
                             pass
                 self._builtin[key] = self._from_attr(defn, builtin)
                 self._baseline[key] = baseline
-                if key in self._overrides and key in fields:
-                    setattr(settings_obj, key, self._to_attr(defn, self._overrides[key]))
+                if self.is_saved(key) and key in fields:
+                    setattr(settings_obj, key, self._to_attr(defn, self.value(key)))
                 self._running[key] = self.value(key)
         if self.watch and self._watcher is None:
             self._watcher = threading.Thread(target=self._watch, name="settings-watch", daemon=True)
@@ -273,18 +282,32 @@ class SettingsStore:
         with self._lock:
             if key in self._overrides:
                 return self._overrides[key]
+            return self.default(key)
+
+    def default(self, key: str) -> Any:
+        """What "Reset to default" gives: the saved default, else .env, else built-in."""
+        with self._lock:
+            if key in self._saved_defaults:
+                return self._saved_defaults[key]
             return self._baseline.get(key, self.defs[key].default if key in self.defs else None)
 
     def is_overridden(self, key: str) -> bool:
         return key in self._overrides
 
+    def is_saved(self, key: str) -> bool:
+        """Set on the Settings page, as an override or as a saved default."""
+        return key in self._overrides or key in self._saved_defaults
+
     def describe(self, key: str) -> dict:
         defn = self.defs[key]
         value = self.value(key)
         baseline = self._baseline.get(key)
+        default = self.default(key)
         builtin = self._builtin.get(key)
         if key in self._overrides:
             source = "override"
+        elif key in self._saved_defaults:
+            source = "saved_default"
         elif baseline != builtin:
             source = "env"
         else:
@@ -299,7 +322,10 @@ class SettingsStore:
             "type": defn.type,
             "value": ("••••••••" if value else "") if secret else value,
             "is_set": bool(value),
-            "default": ("••••••••" if baseline else "") if secret else baseline,
+            "default": ("••••••••" if default else "") if secret else default,
+            # Without anything saved on the Settings page: .env, else built-in.
+            "base_default": None if secret else baseline,
+            "has_saved_default": key in self._saved_defaults,
             "builtin_default": None if secret else builtin,
             "source": source,
             "apply": defn.apply,
@@ -365,7 +391,7 @@ class SettingsStore:
         with self._lock:
             changed = []
             for key, value in cleaned.items():
-                if value == self._baseline.get(key):
+                if value == self.default(key):
                     # Same as the default: no override needed.
                     if self._overrides.pop(key, None) is not None:
                         changed.append(key)
@@ -393,16 +419,76 @@ class SettingsStore:
                 self._apply_live(targets)
             return targets
 
+    def apply_version(self, values: dict[str, Any]) -> tuple[list[str], list[str]]:
+        """Make ``values`` the whole configuration: every setting not named goes
+        back to .env / built-in. Saved defaults are kept, not used.
+
+        Returns (changed, skipped); skipped are values this release no longer
+        accepts — an old version must stay usable."""
+        with self._lock:
+            target: dict[str, Any] = {}
+            skipped: list[str] = []
+            for key, raw in values.items():
+                defn = self.defs.get(key)
+                if defn is None or not defn.editable or defn.type == "secret":
+                    skipped.append(key)
+                    continue
+                if raw == self._baseline.get(key):
+                    target[key] = raw  # some defaults ("" = unset) are not valid choices
+                    continue
+                try:
+                    target[key] = coerce(defn, raw)
+                except ValueError:
+                    skipped.append(key)
+            before = {k: self.value(k) for k in {*self._overrides, *self._saved_defaults, *target}}
+            wanted = {k: target.get(k, self._baseline.get(k)) for k in before}
+            self._overrides = {k: v for k, v in wanted.items() if v != self.default(k)}
+            self._save()
+            changed = [k for k, v in before.items() if v != self.value(k)]
+            if changed:
+                self._apply_live(changed)
+            return changed, skipped
+
+    def save_defaults(self) -> list[str]:
+        """Make every current override the default. No value changes: what is in
+        effect now is what "Reset to default" returns to from here on."""
+        with self._lock:
+            keys = list(self._overrides)
+            for key, value in self._overrides.items():
+                if value == self._baseline.get(key):
+                    self._saved_defaults.pop(key, None)  # back to .env / built-in
+                else:
+                    self._saved_defaults[key] = value
+            self._overrides = {}
+            if keys:
+                self._save()
+            return keys
+
+    def clear_defaults(self) -> list[str]:
+        """Forget the saved defaults; .env and the built-in defaults apply again.
+        Overrides stay."""
+        with self._lock:
+            keys = list(self._saved_defaults)
+            before = {k: self.value(k) for k in keys}
+            self._saved_defaults = {}
+            for key in [k for k, v in self._overrides.items() if v == self._baseline.get(k)]:
+                self._overrides.pop(key)
+            if keys:
+                self._save()
+                self._apply_live([k for k in keys if self.value(k) != before[k]])
+            return keys
+
     # ── changes made by other processes ────────────────────────────────
     def sync(self) -> list[str]:
         """Re-read the file if another process changed it; apply what differs."""
         with self._lock:
             if self._file_mtime() == self._mtime:
                 return []
-            before = dict(self._overrides)
-            self._overrides = self._read()
-            changed = [k for k in set(before) | set(self._overrides)
-                       if before.get(k) != self._overrides.get(k)]
+            saved = {*self._overrides, *self._saved_defaults}
+            before = {k: self.value(k) for k in saved}
+            self._overrides, self._saved_defaults = self._read()
+            changed = [k for k in {*saved, *self._overrides, *self._saved_defaults}
+                       if before.get(k, self._baseline.get(k)) != self.value(k)]
             if changed:
                 self._apply_live(changed)
             return changed

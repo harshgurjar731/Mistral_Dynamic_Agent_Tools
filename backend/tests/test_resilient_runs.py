@@ -217,7 +217,7 @@ def test_the_default_agent_model_is_the_measured_fast_one():
 
     fields = type(settings).model_fields
     assert fields["DEFAULT_AGENT_MODEL"].default == "mistral-medium-latest"
-    assert fields["AGENT_FALLBACK_MODEL"].default == "mistral-medium-latest"
+    assert fields["AGENT_FALLBACK_MODEL"].default == "mistral-medium-2604"
     assert fields["AGENT_HEDGE_SECONDS"].default > 0
 
 

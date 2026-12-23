@@ -13,10 +13,10 @@ class Settings(BaseSettings):
     # Mistral AI
     MISTRAL_API_KEY: str = ""
     #: Every planning decision (workflow and agent layers, rule selection,
-    #: refine-with-AI) runs on this. Measured (app/llm_routes.py): the medium
-    #: model with high reasoning answers a design decision in ~16 s with the same
-    #: result the large model takes 140–190 s (or a timeout) to give.
-    MISTRAL_ORCHESTRATOR_MODEL: str = "mistral-medium-2604"
+    #: refine-with-AI) runs on this. The large model is the chosen default;
+    #: measured (app/llm_routes.py), the medium model with high reasoning answers
+    #: a design decision in ~16 s where the large one takes 140–190 s.
+    MISTRAL_ORCHESTRATOR_MODEL: str = "mistral-large-4"
     #: Reasoning effort for decisions on the orchestrator model: high | medium |
     #: low | none | omit. A model that rejects the value is retried without it.
     ORCHESTRATOR_REASONING_EFFORT: str = "high"
@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     #: is also run — same instructions, function tools and guardrails — on this
     #: model, and the first answer is used. "none": never (the step then waits
     #: for its own model). Not used for agents with built-in connectors.
-    AGENT_FALLBACK_MODEL: str = "mistral-medium-latest"
+    AGENT_FALLBACK_MODEL: str = "mistral-medium-2604"
     AGENT_HEDGE_SECONDS: int = 40
     #: Time limit of one agent completion (the HTTP client's own is 120 s).
     AGENT_CALL_TIMEOUT_SECONDS: int = 180
@@ -48,12 +48,12 @@ class Settings(BaseSettings):
     AGENT_MODEL_HEALTH_CHECK: bool = True
     #: For agents whose archetype prefers reasoning (goal agents, planners).
     AGENT_MODEL_REASONING: str = "magistral-medium-latest"
-    CHAT_DEFAULT_MODEL: str = "mistral-large-latest"
+    CHAT_DEFAULT_MODEL: str = "mistral-large-4"
     # The agent designers' prompts choose a tier by these labels
     # (mistral-large-latest / -medium- / -small-); each resolves to the model
     # configured for that tier. See resolve_agent_model().
-    AGENT_MODEL_LARGE: str = "mistral-large-latest"
-    AGENT_MODEL_MEDIUM: str = "mistral-medium-latest"
+    AGENT_MODEL_LARGE: str = "mistral-large-4"
+    AGENT_MODEL_MEDIUM: str = "mistral-medium-3.5"
     AGENT_MODEL_SMALL: str = "mistral-small-latest"
     # Comma-separated: the models every model picker offers. (open-mistral-nemo
     # was dropped: Mistral's /v1/models no longer lists it.)
@@ -213,7 +213,7 @@ class Settings(BaseSettings):
 
     # Process knowledge (Processes page, orchestration toggle)
     PROCESS_KNOWLEDGE_DEFAULT: bool = False
-    PROCESS_DOC_MAX_KB: int = 512
+    PROCESS_DOC_MAX_KB: int = 10240
     PROCESS_MATCH_MIN_SCORE: float = 3.0
     #: Largest process-knowledge block one planning decision is shown (characters).
     PROCESS_VIEW_CHARS: int = 10000
@@ -247,7 +247,7 @@ class Settings(BaseSettings):
     GUIDANCE_CONDITION_BOOST: float = 3.0
     KNOWLEDGE_EMBED_MODEL: str = "mistral-embed"
     KNOWLEDGE_OCR_MODEL: str = "mistral-ocr-latest"
-    KNOWLEDGE_DISTILL_MODEL: str = "mistral-large-latest"
+    KNOWLEDGE_DISTILL_MODEL: str = "mistral-large-4"
     KNOWLEDGE_SOURCE_MAX_MB: int = 25
 
     # Industry knowledge (Industry knowledge page): facts filed on the domain
@@ -495,7 +495,7 @@ class Settings(BaseSettings):
     # Entity/relation extraction is one LLM call per chunk, so these knobs are
     # the cost control. RAG_MAX_CHUNKS_PER_DOC is a hard ceiling: a 400-page
     # PDF would otherwise quietly spend a hundred calls on one upload.
-    RAG_EXTRACTION_MODEL: str = "mistral-large-latest"
+    RAG_EXTRACTION_MODEL: str = "mistral-medium-2604"
     RAG_CHUNK_CHARS: int = 6000
     RAG_CHUNK_OVERLAP: int = 400
     RAG_MAX_CHUNKS_PER_DOC: int = 40

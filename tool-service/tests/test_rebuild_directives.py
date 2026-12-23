@@ -76,13 +76,21 @@ def test_rejected_effort_messages_are_recognised():
     assert client._rejects_effort(RuntimeError("reasoning_effort none is not supported"))
 
 
-def test_code_jobs_reason_on_the_measured_fast_model_with_a_different_fallback():
-    """mistral-medium-2604 at high effort: 16 s against the large model's 140-190 s (or a
-    timeout) for the same correct result — see app/llm/routes.py."""
-    for role in ("codegen", "repair", "codegen_fresh", "arbiter", "testplan"):
+def test_code_is_written_by_one_model_and_checked_by_the_other():
+    """The chosen defaults — see app/llm/routes.py."""
+    from app.config import Settings
+
+    for role in ("codegen", "repair", "testplan"):
         route = route_for(role)
         assert route.model == "mistral-medium-2604" and route.reasoning_effort == "high", role
         assert route.fallback_model == "mistral-large-4", role
+    hedge_ms = Settings.model_fields["TOOL_MODEL_HEDGE_SECONDS"].default * 1000
+    for role in ("codegen_fresh", "arbiter", "review"):
+        route = route_for(role)
+        assert route.model == "mistral-large-4" and route.reasoning_effort == "high", role
+        assert route.fallback_model == "mistral-medium-3.5", role
+        # The large model takes up to ~190 s: neither the race nor the timeout may cut it off.
+        assert min(hedge_ms, route.timeout_ms) > 200_000, role
 
 
 def test_strict_policy_accepts_thousands_separators_and_currency_signs():

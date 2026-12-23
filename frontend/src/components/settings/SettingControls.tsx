@@ -57,6 +57,15 @@ export function SourceChip({ item, dirty }: { item: SettingItem; dirty: boolean 
         Custom
       </Chip>
     );
+  if (item.source === "saved_default")
+    return (
+      <Chip
+        className="border-emerald/30 bg-emerald/10 text-emerald"
+        title="Your saved default — kept when the app is rebuilt"
+      >
+        My default
+      </Chip>
+    );
   if (item.source === "env")
     return (
       <Chip className="border-border bg-secondary text-muted-foreground" title="Set in .env">

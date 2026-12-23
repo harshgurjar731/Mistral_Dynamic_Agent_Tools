@@ -6,6 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
+  BookmarkCheck,
+  BookmarkX,
   Box,
   Building2,
   Cpu,
@@ -67,6 +69,7 @@ import {
 import { CleanupPanel } from "@/components/settings/CleanupPanel";
 import { SettingTile } from "@/components/settings/SettingControls";
 import { ProcessTemplatesPanel } from "@/components/settings/ProcessTemplatesPanel";
+import { SettingsVersions, type Confirm } from "@/components/settings/SettingsVersions";
 import { ToolSafetyPanel } from "@/components/settings/ToolSafetyPanel";
 import { VaultPanel } from "@/components/settings/VaultPanel";
 import {
@@ -233,9 +236,7 @@ function SettingsPage() {
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Record<string, SettingValue>>({});
   const [report, setReport] = useState<RefreshReport | null>(null);
-  const [confirm, setConfirm] = useState<{ title: string; body: string; reset: ResetBody } | null>(
-    null,
-  );
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   // "/" focuses search, Escape clears it.
@@ -320,6 +321,30 @@ function SettingsPage() {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
+  const saveDefaults = useMutation({
+    mutationFn: settingsApi.saveDefaults,
+    onSuccess: (res) => {
+      qc.setQueryData(QK.settings(), res);
+      const n = res.saved.backend.length + res.saved.tool_service.length;
+      toast.success(`Saved ${n} value${n === 1 ? "" : "s"} as your defaults`, {
+        description: "They are kept when the app is rebuilt, and “Reset” now returns to them.",
+      });
+      afterWrite();
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  const clearDefaults = useMutation({
+    mutationFn: settingsApi.clearDefaults,
+    onSuccess: (res) => {
+      qc.setQueryData(QK.settings(), res);
+      const n = res.cleared.backend.length + res.cleared.tool_service.length;
+      toast.success(`Removed ${n} saved default${n === 1 ? "" : "s"}`);
+      afterWrite();
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
   const refresh = useMutation({
     mutationFn: settingsApi.refreshModels,
     onSuccess: (res) => {
@@ -385,6 +410,8 @@ function SettingsPage() {
       0,
     );
   const hitsIn = (cat: CategoryId) => sectionsIn(cat).reduce((n, s) => n + matches(s).length, 0);
+  const customCount = items.filter((i) => i.source === "override").length;
+  const savedDefaultCount = items.filter((i) => i.has_saved_default).length;
   const totalHits = searching ? sections.reduce((n, s) => n + matches(s).length, 0) : 0;
   const active = CATEGORIES.find((c) => c.id === category)!;
 
@@ -399,8 +426,9 @@ function SettingsPage() {
   const askResetSection = (section: SettingsSection) =>
     setConfirm({
       title: `Reset “${section.title}” to defaults?`,
-      body: "Values changed on this page in this section go back to their defaults (.env, else built-in).",
-      reset: { target: section.target, section: section.id },
+      body: "Values changed on this page in this section go back to their defaults (yours if saved, else .env, else built-in).",
+      action: "Reset to defaults",
+      run: () => reset.mutate({ target: section.target, section: section.id }),
     });
 
   return (
@@ -436,13 +464,55 @@ function SettingsPage() {
               <Button
                 variant="outline"
                 size="sm"
+                disabled={!customCount || dirtyKeys.length > 0 || saveDefaults.isPending}
+                title={
+                  dirtyKeys.length
+                    ? "Save or discard your unsaved changes first"
+                    : customCount
+                      ? "Keep the current custom values as the defaults, also after a rebuild"
+                      : "No custom values to save"
+                }
+                onClick={() =>
+                  setConfirm({
+                    title: `Make ${customCount} custom value${customCount === 1 ? "" : "s"} your defaults?`,
+                    body: "Nothing changes in how the app runs now. These values are kept when the app is rebuilt, and “Reset” returns to them instead of the built-in defaults.",
+                    action: "Save as my defaults",
+                    run: () => saveDefaults.mutate(),
+                  })
+                }
+              >
+                <BookmarkCheck className="size-3.5" />
+                Save as my defaults
+              </Button>
+              {savedDefaultCount ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={clearDefaults.isPending}
+                  onClick={() =>
+                    setConfirm({
+                      title: `Remove your ${savedDefaultCount} saved default${savedDefaultCount === 1 ? "" : "s"}?`,
+                      body: "Those settings go back to .env, else the built-in defaults. Custom values you have not saved as defaults stay.",
+                      action: "Remove my defaults",
+                      run: () => clearDefaults.mutate(),
+                    })
+                  }
+                >
+                  <BookmarkX className="size-3.5" />
+                  Remove my defaults
+                </Button>
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
                 className="text-red hover:text-red"
                 disabled={reset.isPending}
                 onClick={() =>
                   setConfirm({
                     title: "Reset every setting to default?",
-                    body: "All values changed on this page — backend, Tool Service and interface — go back to their defaults (.env, else built-in).",
-                    reset: {},
+                    body: "All values changed on this page — backend, Tool Service and interface — go back to their defaults (yours if saved, else .env, else built-in).",
+                    action: "Reset to defaults",
+                    run: () => reset.mutate({}),
                   })
                 }
               >
@@ -452,6 +522,8 @@ function SettingsPage() {
             </div>
           ) : null}
         </div>
+
+        <SettingsVersions canEdit={canEdit} unsaved={dirtyKeys.length > 0} onConfirm={setConfirm} />
 
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
           <div className="relative flex-1">
@@ -479,10 +551,7 @@ function SettingsPage() {
               </kbd>
             )}
           </div>
-          <StatusStrip
-            data={data}
-            customCount={items.filter((i) => i.source === "override").length}
-          />
+          <StatusStrip data={data} customCount={customCount} />
         </div>
 
         {data.restart_pending ? (
@@ -713,11 +782,11 @@ function SettingsPage() {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (confirm) reset.mutate(confirm.reset);
+                confirm?.run();
                 setConfirm(null);
               }}
             >
-              Reset to defaults
+              {confirm?.action}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

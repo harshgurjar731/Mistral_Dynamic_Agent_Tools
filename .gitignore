@@ -52,6 +52,7 @@ coverage.xml
 *.sqlite3
 # Settings-page overrides and the cached Mistral model list
 runtime_settings.json
+settings_versions.json
 model_catalog.json
 
 # ───────────────────────────────────────────────

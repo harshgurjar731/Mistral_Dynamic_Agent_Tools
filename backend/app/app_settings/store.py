@@ -57,9 +57,9 @@ def apply_overrides(settings_obj: Any) -> None:
 
 
 def override(key: str) -> Optional[str]:
-    """A saved override as a string, for readers that only know env vars."""
+    """A value saved on the Settings page (override or saved default) as a string, for readers that only know env vars."""
     store = get_store()
-    if key not in store.defs or not store.is_overridden(key):
+    if key not in store.defs or not store.is_saved(key):
         return None
     value = store.value(key)
     return None if value is None else str(value)

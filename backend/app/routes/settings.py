@@ -11,7 +11,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app.app_settings import catalog, tool_service
+from app.app_settings import catalog, tool_service, versions
 from app.app_settings.store import get_store
 from app.config import settings
 
@@ -25,6 +25,10 @@ Target = Literal["backend", "tool_service"]
 class UpdateRequest(BaseModel):
     backend: dict[str, Any] = {}
     tool_service: dict[str, Any] = {}
+
+
+class VersionRequest(BaseModel):
+    name: str
 
 
 class ResetRequest(BaseModel):
@@ -125,6 +129,99 @@ async def reset_settings(body: ResetRequest):
             logger.warning("Reset skipped the Tool Service: %s", e)
     logger.info("Settings reset to defaults: %s", reset)
     return {"reset": reset, **(await _payload())}
+
+
+@router.post("/defaults")
+async def save_defaults():
+    """Make every value changed on the Settings page the default, on both
+    services. The Tool Service goes first: when it cannot be reached nothing is
+    saved, rather than half of it."""
+    try:
+        remote = await tool_service.save_defaults()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Nothing was saved. Tool Service: {e}")
+    saved = {"backend": get_store().save_defaults(), "tool_service": remote.get("saved", [])}
+    logger.info("Settings saved as defaults: %s", saved)
+    return {"saved": saved, **(await _payload())}
+
+
+@router.delete("/defaults")
+async def clear_defaults():
+    """Forget the saved defaults on both services: .env, else built-in, applies."""
+    try:
+        remote = await tool_service.clear_defaults()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Nothing was removed. Tool Service: {e}")
+    cleared = {"backend": get_store().clear_defaults(), "tool_service": remote.get("cleared", [])}
+    logger.info("Saved defaults removed: %s", cleared)
+    return {"cleared": cleared, **(await _payload())}
+
+
+async def _all_sections() -> list[dict]:
+    """Both services' settings. A version covers both, so both must answer."""
+    try:
+        remote = await tool_service.get_settings()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Versions need the Tool Service: {e}")
+    return get_store().export()["sections"] + remote.get("sections", [])
+
+
+def _own_version(version_id: str) -> None:
+    if versions.is_builtin(version_id):
+        raise HTTPException(status_code=400, detail="Built-in versions cannot be changed")
+
+
+@router.get("/versions")
+async def list_versions():
+    return {"versions": versions.describe(await _all_sections())}
+
+
+@router.post("/versions")
+async def create_version(body: VersionRequest):
+    """Save the current settings of both services under a name."""
+    sections = await _all_sections()
+    try:
+        created = versions.create(body.name, sections)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"id": created["id"], "versions": versions.describe(sections)}
+
+
+@router.put("/versions/{version_id}")
+async def overwrite_version(version_id: str):
+    """Replace a saved version's values with the current settings."""
+    _own_version(version_id)
+    sections = await _all_sections()
+    if not versions.overwrite(version_id, sections):
+        raise HTTPException(status_code=404, detail="No such version")
+    return {"versions": versions.describe(sections)}
+
+
+@router.delete("/versions/{version_id}")
+async def delete_version(version_id: str):
+    """Forget a saved version. The settings in effect do not change."""
+    _own_version(version_id)
+    if not versions.delete(version_id):
+        raise HTTPException(status_code=404, detail="No such version")
+    return {"deleted": version_id}
+
+
+@router.post("/versions/{version_id}/apply")
+async def apply_version(version_id: str):
+    """Make a version the whole configuration. The Tool Service goes first: when
+    it cannot be reached nothing changes on either side."""
+    version = versions.get(version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="No such version")
+    try:
+        remote = await tool_service.apply_version(version["values"].get("tool_service", {}))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Nothing was changed. Tool Service: {e}")
+    changed, skipped = get_store().apply_version(version["values"].get("backend", {}))
+    result = {"changed": {"backend": changed, "tool_service": remote.get("changed", [])},
+              "skipped": skipped + remote.get("skipped", [])}
+    logger.info("Settings version '%s' applied: %s", version["name"], result)
+    return {**result, **(await _payload())}
 
 
 @router.get("/models/catalog")
