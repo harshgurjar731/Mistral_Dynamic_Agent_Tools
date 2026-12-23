@@ -98,6 +98,44 @@ def _cooldown_left(model: str) -> float:
         return max(0.0, _COOLDOWN.get(model, 0.0) - time.monotonic())
 
 
+#: Models a server said it does not have ("Invalid model"), by server: tried last
+#: for an hour, so every call does not open with a refused request.
+_UNKNOWN: dict[tuple[str, str], float] = {}
+UNKNOWN_MODEL_SECONDS = 3600.0
+
+
+def _server() -> str:
+    from app.workspace_key import current_base_url
+
+    return current_base_url()
+
+
+def _is_unknown_model(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "invalid_model" in text or "invalid model" in text or "model not found" in text
+
+
+def _note_unknown(model: str, exc: BaseException) -> None:
+    if not _is_unknown_model(exc):
+        return
+    key = (_server(), model)
+    with _COOLDOWN_LOCK:
+        first = _UNKNOWN.get(key, 0.0) <= time.monotonic()
+        _UNKNOWN[key] = time.monotonic() + UNKNOWN_MODEL_SECONDS
+    if first:
+        logger.warning("%s is not available on %s: the route's other model is tried first for the "
+                       "next hour. Set a model this server has under Settings → Tool Service model "
+                       "routes.", model, key[0])
+
+
+def _known_first(order: list[str]) -> list[str]:
+    """``order`` with the models this server refused lately moved to the end."""
+    server, now = _server(), time.monotonic()
+    with _COOLDOWN_LOCK:
+        unknown = {m for m in order if _UNKNOWN.get((server, m), 0.0) > now}
+    return [m for m in order if m not in unknown] + [m for m in order if m in unknown]
+
+
 class _Retries:
     """How long to wait before the next attempt on one model, or None to give up.
 
@@ -348,10 +386,12 @@ def complete(role: str, messages: list[dict], *, json_mode: Any = False) -> tupl
         errors.append(f"{model}: {type(e).__name__}: {e}")
         metrics.incr(f"llm.{role}.{model}.error")
         logger.warning("%s: %s failed: %s", role, model, e)
+        _note_unknown(model, e)
 
     order = [primary] + ([fallback] if fallback else [])
     if fallback and speed.skipped(primary):
         order = [fallback, primary]  # the primary has been too slow lately
+    order = _known_first(order)
 
     hedge = float(getattr(settings, "TOOL_MODEL_HEDGE_SECONDS", 0) or 0)
     first, second = order[0], (order[1] if len(order) > 1 else None)
@@ -511,10 +551,12 @@ async def acomplete(role: str, messages: list[dict], *, json_mode: Any = False) 
         errors.append(f"{model}: {type(e).__name__}: {e}")
         metrics.incr(f"llm.{role}.{model}.error")
         logger.warning("%s: %s failed: %s", role, model, e)
+        _note_unknown(model, e)
 
     order = [primary] + ([fallback] if fallback else [])
     if fallback and speed.skipped(primary):
         order = [fallback, primary]
+    order = _known_first(order)
 
     hedge = float(getattr(settings, "TOOL_MODEL_HEDGE_SECONDS", 0) or 0)
     first, second = order[0], (order[1] if len(order) > 1 else None)

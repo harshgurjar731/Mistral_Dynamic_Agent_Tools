@@ -100,3 +100,13 @@ def fake_llm(monkeypatch):
         return fake
 
     return install
+
+
+@pytest.fixture(autouse=True)
+def _forget_refused_models():
+    """A model one test's fake server refused is not tried last in the next test."""
+    from app.llm import client
+
+    client._UNKNOWN.clear()
+    yield
+    client._UNKNOWN.clear()

@@ -337,6 +337,31 @@ def test_build_that_stays_broken_fails_rolled_back_but_retryable(stub):
     assert resolution.retry_requirement and resolution.retry_requirement["name"] == "apply_gst"
 
 
+def test_a_runner_outage_keeps_the_version_and_stops(stub, monkeypatch):
+    """Receive-and-verify: the runner had no docker command, so every activity
+    that passed its tests was rolled back as "built broken" and re-authored,
+    for hours. A runner that cannot start code is the platform, not the code."""
+    s = stub(answers={"policy gate": {"allowed": True}, "spec authoring": GST_REQ})
+
+    async def runner_down(name, arguments, version=None):
+        s.executed.append((name, arguments, version))
+        return {"result": {"status": "error", "error_type": "runner_unavailable",
+                           "message": f"{name} could not run: The runner cannot use 'gvisor' isolation: "
+                                      "Docker is not installed or not on PATH."}}
+
+    from app.services import tool_resolver as tr
+
+    monkeypatch.setattr(tr.tool_resolver, "execute_tool", runner_down)
+    resolution = _run(_activity_need())
+    assert resolution.status == "failed" and not resolution.rolled_back
+    assert s.rejected == [], "the version that passed its tests is kept"
+    assert len(s.submitted) == 1, "no re-authoring or rebuild against a broken runner"
+    assert len(s.executed) == 1, "the first call that shows the runner is down stops the check"
+    assert "Docker is not installed" in resolution.message and "reuses" in resolution.message
+    assert resolution.retry_requirement and resolution.retry_requirement["name"] == "apply_gst", \
+        "the same specification can be retried, and the Tool Service reuses the kept version"
+
+
 def test_tool_service_outage_keeps_the_checked_requirement(stub):
     stub(answers={"policy gate": {"allowed": True}, "spec authoring": GST_REQ},
          builds=[{"status": "error", "message": "Tool Service unreachable"}])

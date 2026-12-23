@@ -838,12 +838,26 @@ class SmokeTestLayer:
 
         ctx.emit("smoke", f"running '{build.get('tool_name')}' v{build.get('version')} "
                           f"against its worked examples")
-        problems = await smoke_test(ctx.requirement, build)
-        if ctx.must_succeed:
-            from app.layers.codegen.smoke import must_run
+        from app.layers.codegen.smoke import RunnerUnavailable
 
-            ctx.emit("smoke", "running it on the input it failed on before")
-            problems += await must_run(build, ctx.must_succeed)
+        try:
+            problems = await smoke_test(ctx.requirement, build)
+            if ctx.must_succeed:
+                from app.layers.codegen.smoke import must_run
+
+                ctx.emit("smoke", "running it on the input it failed on before")
+                problems += await must_run(build, ctx.must_succeed)
+        except RunnerUnavailable as e:
+            # The platform failed, not the code: keep the version (it passed its
+            # tests, and the next build reuses it) and stop, without re-authoring.
+            ctx.emit("smoke", f"not run: the runner could not start it — {e}")
+            ctx.build = {**build, "status": "failed", "runner_unavailable": True,
+                         "message": f"Built and kept, but it could not be run: {e}. The runner service "
+                                    "cannot start code, so no activity can run until it is fixed "
+                                    "(check `docker compose -f deploy/docker-compose.yml logs runner`). "
+                                    "Then retry the activity: a rebuild from the same specification reuses "
+                                    "this version instead of writing new code."}
+            return
         if not problems:
             ctx.emit("smoke", "passed")
             return

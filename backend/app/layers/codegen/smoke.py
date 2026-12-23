@@ -26,6 +26,23 @@ logger = logging.getLogger(__name__)
 #: Worked examples executed per build. Each one is a real execution.
 MAX_SMOKE_EXAMPLES = 3
 
+#: The Tool Service's error type for a call the runner could not start (no
+#: Docker, no gVisor, the runner down): the platform failed, not the code.
+RUNNER_UNAVAILABLE = "runner_unavailable"
+
+
+class RunnerUnavailable(Exception):
+    """The runner could not start the code at all. The version is not judged:
+    rolling it back would throw away code that passed its tests, and rebuilding
+    would fail the same way until the runner is fixed."""
+
+
+def _check_runner(name: str, response: dict) -> None:
+    result = response.get("result")
+    if isinstance(result, dict) and result.get("error_type") == RUNNER_UNAVAILABLE:
+        detail = result.get("message") or result.get("detail") or "the runner is unavailable"
+        raise RunnerUnavailable(str(detail)[:400])
+
 
 def smoke_testable(requirement: Optional[CodeRequirement]) -> bool:
     """Only code that is safe to call for real is smoke-tested.
@@ -52,6 +69,7 @@ async def smoke_test(requirement: CodeRequirement, build: dict) -> list[str]:
     for i, example in enumerate(cases, 1):
         arguments = example["input"] if example else {}
         response = await tool_resolver.execute_tool(name, arguments, version=version)
+        _check_runner(name, response)
         label = f"example {i}" if example else "a call with no arguments"
         if "error" in response and "result" not in response:
             if example is None:
@@ -90,6 +108,7 @@ async def must_run(build: dict, inputs: list[dict]) -> list[str]:
     for i, arguments in enumerate(inputs, 1):
         response = await tool_resolver.execute_tool(build.get("tool_name"), arguments,
                                                     version=build.get("version"))
+        _check_runner(build.get("tool_name"), response)
         label = "the input it failed on" if len(inputs) == 1 else f"failing input {i}"
         if "error" in response and "result" not in response:
             problems.append(f"{label}: execution failed — {str(response['error'])[:300]}")

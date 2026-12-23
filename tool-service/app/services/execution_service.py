@@ -258,6 +258,10 @@ def legacy_message(name: str, reach: str) -> str:
             "on the Tool Service.")
 
 
+#: The error type of a call the runner could not start: the platform, not the code.
+RUNNER_UNAVAILABLE = "runner_unavailable"
+
+
 def _execute_ported(record: ToolRecord, spec, args: dict, gateway: Optional[dict], *,
                     contract: str = "v3") -> dict:
     from app.synthesis import runner_client
@@ -273,7 +277,7 @@ def _execute_ported(record: ToolRecord, spec, args: dict, gateway: Optional[dict
     try:
         outcome = runner_client.run(payload)
     except Exception as e:  # noqa: BLE001
-        return {"result": _error("internal_error", f"{record.name}: the runner is unavailable",
+        return {"result": _error(RUNNER_UNAVAILABLE, f"{record.name}: the runner is unavailable",
                                  f"{type(e).__name__}: {e}"), "tool_name": record.name,
                 "version": record.version_no}
     entry = (outcome.get("results") or [{}])[0] if outcome.get("phase") == "cases" else {}
@@ -285,7 +289,10 @@ def _execute_ported(record: ToolRecord, spec, args: dict, gateway: Optional[dict
             "timeout": f"it did not finish within {settings.SANDBOX_TIMEOUT_SECONDS}s"
                        + (f" (case {outcome['hung_case']})" if outcome.get("hung_case") else ""),
         }.get(phase, f"the runner stopped at '{phase or 'unknown'}' with no detail")
-        kind = {"timeout": "timeout", "import": "runtime_crash", "limit": "limit_exceeded"}.get(phase, "internal_error")
+        # "runner": the runner itself could not start the code (no Docker, no
+        # gVisor) — not the code's fault, and the backend does not roll it back.
+        kind = {"timeout": "timeout", "import": "runtime_crash", "limit": "limit_exceeded",
+                "runner": RUNNER_UNAVAILABLE}.get(phase, "internal_error")
         logger.warning("%s could not run in the runner (%s): %s", record.name, phase, why[-500:])
         result = _error(kind, f"{record.name} could not run: {why.splitlines()[0][:300] if why else phase}",
                         why[-1500:])

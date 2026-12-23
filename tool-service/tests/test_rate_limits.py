@@ -113,3 +113,48 @@ def test_the_async_path_waits_the_same_way(waits, monkeypatch):
     monkeypatch.setattr(client, "_cooldown_left", lambda model: 0.0)
     asyncio.run(client.acomplete("codegen", []))
     assert slept == [4.0, 8.0]
+
+
+class _InvalidModel(Exception):
+    def __init__(self, model):
+        super().__init__(f'API error occurred: Status 400. Body: {{"message":"Invalid model: {model}",'
+                         '"type":"invalid_model"}')
+
+
+def test_a_model_the_server_does_not_have_is_tried_last_afterwards(waits, monkeypatch):
+    """The dev server has no mistral-medium-2604: every Tool Service call opened
+    with a refused request before the fallback answered."""
+    route = route_for("codegen")
+    fallback = client.other_model(route.model, route.fallback_model)
+    assert fallback, "the codegen route has a fallback"
+    calls = []
+
+    def fake_call(r, model, messages, *, json_mode, use_effort):
+        calls.append(model)
+        if model == route.model:
+            raise _InvalidModel(model)
+        return "ok", None
+
+    async def fake_call_async(r, model, messages, *, json_mode, use_effort):
+        return fake_call(r, model, messages, json_mode=json_mode, use_effort=use_effort)
+
+    monkeypatch.setattr(client, "_call", fake_call)
+    monkeypatch.setattr(client, "_call_async", fake_call_async)
+    assert client.complete("codegen", [])[1] == fallback
+    assert calls == [route.model, fallback]
+    calls.clear()
+    assert client.complete("codegen", [])[1] == fallback
+    assert calls == [fallback], "the refused model is not asked first again"
+    calls.clear()
+    assert asyncio.run(client.acomplete("codegen", []))[1] == fallback
+    assert calls == [fallback]
+
+
+def test_a_refusal_is_remembered_per_server(waits, monkeypatch):
+    from app.workspace_key import use_api_key
+
+    route = route_for("codegen")
+    client._UNKNOWN[("https://dev.example.test", route.model)] = client.time.monotonic() + 60
+    with use_api_key("ws-key", "https://dev.example.test"):
+        assert client._known_first([route.model, "other"]) == ["other", route.model]
+    assert client._known_first([route.model, "other"]) == [route.model, "other"]

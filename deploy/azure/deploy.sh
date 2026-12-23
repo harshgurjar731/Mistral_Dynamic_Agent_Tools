@@ -76,6 +76,20 @@ echo "Built the step image runner-base:latest"
 docker compose up -d --build --remove-orphans
 docker image prune -f >/dev/null
 
+# Every activity runs in the runner: say now, not at the first build, when it
+# cannot start code (no docker command in its image, gVisor missing, ...).
+runner_health=""
+for _ in $(seq 1 20); do
+  runner_health=$(docker compose exec -T runner python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9100/v1/health', timeout=4).read().decode())" 2>/dev/null || true)
+  case "$runner_health" in *'"status":"ok"'*|*'"status": "ok"'*) break ;; esac
+  sleep 3
+done
+case "$runner_health" in
+  *'"status":"ok"'*|*'"status": "ok"'*) echo "Runner: ready" ;;
+  *) echo "WARNING: the runner cannot run code, so every activity will fail: ${runner_health:-no answer}"
+     echo "         See: cd deploy && docker compose logs runner" ;;
+esac
+
 echo
 docker compose ps
 echo
