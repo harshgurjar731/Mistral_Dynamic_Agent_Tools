@@ -117,6 +117,50 @@ def drop_optional_nulls_deep(value: Any, schema: Any) -> Any:
     return value
 
 
+def fill_absent_nulls(value: Any, schema: Any, notes: Optional[list] = None, path: str = "") -> Any:
+    """``value`` with the required nested fields it lacks set to null, where null is allowed.
+
+    "No reason code" is an absent key from one step and a required, nullable
+    field to the next: a validation step returned ``{"passed": true}`` and the
+    step after it refused the record for want of ``reject_reason_code``. Absent
+    is what null means there. A field that does not allow null is never filled,
+    nor is one of a record an earlier step rejected (its reason is then truly
+    missing), nor a top-level argument, whose absence is a wiring fault.
+    """
+    notes = notes if notes is not None else []
+    if not isinstance(schema, dict):
+        return value
+    branches = schema.get("anyOf") or schema.get("oneOf")
+    if isinstance(branches, list) and "type" not in schema:
+        branch = next((b for b in branches if isinstance(b, dict) and _matches(value, _types(b))), None)
+        return fill_absent_nulls(value, branch, notes, path) if branch else value
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        return [fill_absent_nulls(v, schema["items"], notes, f"{path}[{i}]") for i, v in enumerate(value)]
+    props = schema.get("properties")
+    if not isinstance(value, dict) or not isinstance(props, dict):
+        return value
+    out = {k: fill_absent_nulls(v, props.get(k), notes, f"{path}.{k}" if path else k)
+           for k, v in value.items()}
+    if path and not _marked_rejected(value):
+        for name in _missing_required(value, schema):
+            if _allows_null(props.get(name)):
+                out[name] = None
+                notes.append(f"{path}: '{name}' was absent, passed as null")
+    return out
+
+
+def _allows_null(schema: Any) -> bool:
+    if not isinstance(schema, dict):
+        return False
+    enum = schema.get("enum")
+    if isinstance(enum, list) and None not in enum:
+        return False
+    branches = schema.get("anyOf") or schema.get("oneOf")
+    if isinstance(branches, list) and "type" not in schema:
+        return any(_allows_null(b) for b in branches)
+    return "null" in _types(schema)
+
+
 # ── Matching ──────────────────────────────────────────────────────────────
 
 

@@ -1910,9 +1910,10 @@ async def run_tool_step(step: WorkflowStep, variables: dict) -> StepResult:
         # wrote "High" for the enum "high" deep inside an argument failed the
         # strict activity with a 422 that no retry could fix.
         if not unresolved:
-            from app.services.workflow_engine.conform import conform_arguments
+            from app.services.workflow_engine.conform import conform_arguments, fill_absent_nulls
 
             arguments, reshaped = conform_arguments(arguments, parameters)
+            arguments = fill_absent_nulls(arguments, parameters, reshaped)
             for note in reshaped:
                 logger.warning("Tool step '%s': %s", step.id, note)
         if unresolved:
