@@ -3,111 +3,63 @@ import json
 import math
 import re
 
-_MARKER = "(text written by an earlier step)"
-_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_KEY_CLEAN_RE = re.compile(r"[^a-z0-9]")
 _CURRENCY_RE = re.compile(r"(?i)rs\.?|inr|\u20b9")
-_WHITESPACE_RE = re.compile(r"\s+")
-_ISO_DATETIME_RE = re.compile(
-    r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?$"
-)
-_DD_MON_YYYY_RE = re.compile(r"^(\d{1,2})-([A-Za-z]{3})-(\d{4})$")
 _DAY_FIRST_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y")
-_MONTH_ABBR = {
-    "jan": 1,
-    "feb": 2,
-    "mar": 3,
-    "apr": 4,
-    "may": 5,
-    "jun": 6,
-    "jul": 7,
-    "aug": 8,
-    "sep": 9,
-    "oct": 10,
-    "nov": 11,
-    "dec": 12,
-}
+_MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 
-_PRICE_SYNONYMS = {
-    "material": "material_id",
-    "materialid": "material_id",
-    "description": "material_description",
-    "materialdescription": "material_description",
-    "baseuom": "base_uom",
-    "uom": "base_uom",
-    "hsncode": "hsn_code",
-    "hsn": "hsn_code",
-    "gstratepercent": "gst_rate_percent",
-    "gstrate": "gst_rate_percent",
-    "gst": "gst_rate_percent",
-    "listpriceinr": "list_price_inr",
+
+def _headings(**fields):
+    """Cleaned column heading -> output field."""
+    return {h: field for field, listed in fields.items() for h in listed.split()}
+
+
+_PRICE_HEADINGS = _headings(
+    material_id="material materialid",
+    material_description="description materialdescription",
+    base_uom="baseuom uom",
+    hsn_code="hsncode hsn",
+    gst_rate_percent="gstratepercent gstrate gst",
+    list_price_inr="listpriceinr listprice price",
+    contract_price_inr="contractpriceinr contractprice",
+    price_valid_from="pricevalidfrom validfrom",
+    price_valid_to="pricevalidto validto",
+)
+_PRICE_PREFIXES = {
     "listprice": "list_price_inr",
-    "price": "list_price_inr",
-    "contractpriceinr": "contract_price_inr",
     "contractprice": "contract_price_inr",
-    "pricevalidfrom": "price_valid_from",
-    "validfrom": "price_valid_from",
-    "pricevalidto": "price_valid_to",
-    "validto": "price_valid_to",
-    "supplyingplant": "supplying_plant",
 }
-
-_STOCK_SYNONYMS = {
-    "rowkind": "row_kind",
-    "material": "material_id",
-    "materialid": "material_id",
-    "destinationstatecode": "destination_state_code",
-    "state": "destination_state_code",
-    "stockqty": "stock_qty",
-    "reservedqty": "reserved_qty",
-    "availabletopromiseqty": "available_to_promise_qty",
-    "atp": "available_to_promise_qty",
-    "transitdays": "transit_days",
-    "snapshotdate": "snapshot_date",
-    "snapshotist": "snapshot_date",
-    "snapshotts": "snapshot_date",
-    "snapshotdateist": "snapshot_date",
-    "snapshotdatetime": "snapshot_date",
-    "snapshotdatetimeist": "snapshot_date",
-    "snapshottimestamp": "snapshot_date",
-    "snapshottimestampist": "snapshot_date",
-    "snapshot": "snapshot_date",
-    "description": "material_description",
-    "materialdescription": "material_description",
-    "unrestrictedstock": "stock_qty",
-    "reservedforexistingorders": "reserved_qty",
-    "availabletopromise": "available_to_promise_qty",
-    "plant": "plant",
-    "uom": "uom",
-    "statecode": "destination_state_code",
-    "destinationstate": "destination_state",
-    "mode": "mode",
-}
-_STOCK_PREFIXES = (
-    ("plannedreceipts", "planned_receipts"),
-    ("transitcalendardays", "transit_days"),
+_STOCK_HEADINGS = _headings(
+    row_kind="rowkind",
+    material_id="material materialid",
+    destination_state_code="destinationstatecode state statecode",
+    stock_qty="stockqty unrestrictedstock",
+    reserved_qty="reservedqty reservedforexistingorders",
+    available_to_promise_qty="availabletopromiseqty atp availabletopromise",
+    transit_days="transitdays transitcalendardaysincl1daypickingpacking",
+    snapshot_date="snapshotdate snapshotist",
+)
+_POLICY_HEADINGS = _headings(
+    row_kind="rowkind",
+    terms_key="termskey code",
+    terms_description="termsdescription description",
+    net_days="netdays",
+    rule_code="rulecode",
+    rule_text="ruletext rule",
+    sales_org="salesorg",
+    distribution_channel="distributionchannel",
+    shipping_point="shippingpoint",
+)
+_SANCTIONS_HEADINGS = _headings(
+    party_name="partyname name",
+    party_type="partytype",
+    country="country",
+    list_name="listname list",
+    remarks="remarks",
+    list_date="listdate",
 )
 
-_POLICY_SYNONYMS = {
-    "rowkind": "row_kind",
-    "termskey": "terms_key",
-    "termsdescription": "terms_description",
-    "netdays": "net_days",
-    "rulecode": "rule_code",
-    "ruletext": "rule_text",
-    "salesorg": "sales_org",
-    "distributionchannel": "distribution_channel",
-    "shippingpoint": "shipping_point",
-    "code": "terms_key",
-    "description": "terms_description",
-    "policy": "policy_name",
-    "policyname": "policy_name",
-    "rule": "rule_text",
-}
-_POLICY_PREFIXES = (("standard", "standard_flag"),)
-
-# Policy names in the document -> the rule codes the workflow uses.
-_RULE_CODES = {
+# Specification rule B: the rule code of each policy named in the "Policy" column.
+_POLICY_RULE_CODES = {
     "pricecheck": "PRICE_CHECK",
     "duplicatepocheck": "DUPLICATE_PO",
     "completeness": "COMPLETENESS",
@@ -118,81 +70,30 @@ _RULE_CODES = {
     "sanctionsscreening": "SANCTIONS",
     "taxdetermination": "TAX",
 }
-
-# "Field | Value" rows of the sales area sheet -> output property.
+# Specification rule D: the "Field | Value" rows that make up the sales area.
 _SALES_AREA_FIELDS = {
     "salesorganisation": "sales_org",
-    "salesorganization": "sales_org",
-    "salesorg": "sales_org",
     "distributionchannel": "distribution_channel",
     "shippingpoint": "shipping_point",
 }
 
-_SANCTIONS_SYNONYMS = {
-    "partyname": "party_name",
-    "partytype": "party_type",
-    "country": "country",
-    "listname": "list_name",
-    "remarks": "remarks",
-    "listdate": "list_date",
-    "name": "party_name",
-    "entryname": "party_name",
-    "list": "list_name",
-    "listentryid": "list_entry_id",
-    "alias": "alias",
-    "datelisted": "date_listed",
-    "sourcenote": "source_note",
-}
-
-_DATE_FIELDS = frozenset(
-    {"price_valid_from", "price_valid_to", "snapshot_date", "list_date", "date_listed"}
+_DATE_FIELDS = {"price_valid_from", "price_valid_to", "snapshot_date", "list_date"}
+_PRICE_FIELDS = {"list_price_inr", "contract_price_inr"}
+_QTY_FIELDS = set(
+    "stock_qty reserved_qty available_to_promise_qty transit_days net_days".split()
 )
-_PERCENT_FIELDS = frozenset({"gst_rate_percent"})
-_PRICE_FIELDS = frozenset({"list_price_inr", "contract_price_inr"})
-_QTY_FIELDS = frozenset(
-    {
-        "stock_qty",
-        "reserved_qty",
-        "available_to_promise_qty",
-        "transit_days",
-        "net_days",
-        "planned_receipts",
-    }
+_CODE_FIELDS = set(
+    "material_id hsn_code destination_state_code sales_org distribution_channel "
+    "shipping_point terms_key rule_code".split()
 )
-_CODE_FIELDS = frozenset(
-    {
-        "material_id",
-        "hsn_code",
-        "destination_state_code",
-        "sales_org",
-        "distribution_channel",
-        "shipping_point",
-        "terms_key",
-        "rule_code",
-    }
+_TEXT_FIELDS = set(
+    "material_description base_uom terms_description rule_text party_name list_name".split()
 )
-_MARKER_FIELDS = frozenset({"country", "remarks"})
-_TEXT_FIELDS = frozenset(
-    {
-        "material_description",
-        "base_uom",
-        "terms_description",
-        "rule_text",
-        "policy_name",
-        "party_name",
-        "list_name",
-    }
-)
-
-_STOCK_ROW_KINDS = ("stock", "transit_time")
-_POLICY_ROW_KINDS = ("payment_terms", "policy_rule", "sales_area")
 
 
 class _FieldError(Exception):
     def __init__(self, field, message):
         super().__init__(field + ": " + message)
-        self.field = field
-        self.message = message
 
 
 def _error(error_type, message, detail):
@@ -204,524 +105,286 @@ def _error(error_type, message, detail):
     }
 
 
-def _validation_error(field, message):
-    text = field + ": " + message
-    return _error("validation_error", text, text)
+def _blank(value):
+    return value is None or (isinstance(value, str) and value.strip() == "")
 
 
-def _normalize_key(key):
-    return _KEY_CLEAN_RE.sub("", key.lower())
+def _clean(heading):
+    return re.sub(r"[^a-z0-9]", "", heading.lower())
 
 
-def _apply_alias_map(row, synonyms, price_prefixes=False, prefixes=()):
-    mapped = {}
+def _rename(row, headings, prefixes=None):
+    out = {}
     for key, value in row.items():
         if not isinstance(key, str):
             continue
-        norm = _normalize_key(key)
-        canonical = synonyms.get(norm)
-        if canonical is None and price_prefixes:
-            if norm.startswith("listprice"):
-                canonical = "list_price_inr"
-            elif norm.startswith("contractprice"):
-                canonical = "contract_price_inr"
-        if canonical is None:
-            for prefix, name in prefixes:
-                if norm.startswith(prefix):
-                    canonical = name
-                    break
-        out_key = key if canonical is None else canonical
-        if out_key not in mapped:
-            mapped[out_key] = value
-    return mapped
+        clean = _clean(key)
+        name = headings.get(clean)
+        for prefix, field in (prefixes or {}).items():
+            if name is None and clean.startswith(prefix):
+                name = field
+        out.setdefault(name or key, value)
+    return out
 
 
-def _is_note_row(row):
-    """A row of a "Notes" sheet: commentary, not data."""
-    return isinstance(row, dict) and {
-        _normalize_key(k) for k in row if isinstance(k, str)
-    } in ({"note"}, {"notes"})
-
-
-def _as_object(value, field):
-    if isinstance(value, dict):
-        return value
+def _decode(value, kind, field):
+    """``value`` as a dict or list, given as such or as a JSON string."""
+    noun = "an object" if kind is dict else "an array"
     if isinstance(value, str):
         try:
-            parsed = json.loads(value)
-        except (ValueError, TypeError):
-            raise _FieldError(
-                field, "expected an object; the string value is not valid JSON"
-            )
-        if isinstance(parsed, dict):
-            return parsed
-        raise _FieldError(
-            field, "expected an object; the JSON string does not decode to an object"
-        )
-    raise _FieldError(field, "expected an object, got " + type(value).__name__)
+            value = json.loads(value)
+        except ValueError:
+            raise _FieldError(field, f"expected {noun}; the string is not valid JSON")
+    if not isinstance(value, kind):
+        raise _FieldError(field, f"expected {noun}, got {type(value).__name__}")
+    return value
 
 
-def _as_list(value, field):
-    if isinstance(value, list):
-        return value
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except (ValueError, TypeError):
-            raise _FieldError(
-                field, "expected an array; the string value is not valid JSON"
-            )
-        if isinstance(parsed, list):
-            return parsed
-        raise _FieldError(
-            field, "expected an array; the JSON string does not decode to an array"
-        )
-    raise _FieldError(field, "expected an array, got " + type(value).__name__)
-
-
-def _as_row(row, where):
-    if isinstance(row, dict):
-        return row
-    if isinstance(row, str):
-        try:
-            parsed = json.loads(row)
-        except (ValueError, TypeError):
-            raise _FieldError(
-                where,
-                "expected each row to be an object; the string value is not valid JSON",
-            )
-        if isinstance(parsed, dict):
-            return parsed
-        raise _FieldError(
-            where,
-            "expected each row to be an object; the JSON string does not decode to an object",
-        )
-    raise _FieldError(
-        where, "expected each row to be an object, got " + type(row).__name__
-    )
-
-
-def _get_array(container, key, prefix):
-    field = prefix + "." + key
+def _required(container, key, prefix):
     value = container.get(key)
     if value is None:
-        raise _FieldError(field, "required array '" + key + "' is missing or null")
-    return _as_list(value, field)
+        raise _FieldError(f"{prefix}{key}", f"required '{key}' is missing or null")
+    return value
 
 
-def _to_number(value, field, percent=False):
-    if isinstance(value, bool):
-        raise _FieldError(field, "expected a number, got boolean " + repr(value))
-    if isinstance(value, (int, float)):
-        try:
-            number = float(value)
-        except (OverflowError, ValueError):
-            raise _FieldError(field, "expected a finite number, got " + repr(value))
-        if not math.isfinite(number):
-            raise _FieldError(field, "expected a finite number, got " + repr(value))
-        return number
+def _required_text(container, key, prefix):
+    value = container.get(key)
+    if not isinstance(value, str) or value == "":
+        raise _FieldError(
+            prefix + key,
+            f"required property '{key}' is missing or not a non-empty string",
+        )
+    return value
+
+
+def _rows(container, key, prefix):
+    """(where, row) for every row of a required array."""
+    field = prefix + key
+    rows = _decode(_required(container, key, prefix), list, field)
+    where = [f"{field}[{i}]" for i in range(len(rows))]
+    return [(w, _decode(row, dict, w)) for w, row in zip(where, rows)]
+
+
+def _number(value, field):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise _FieldError(field, f"expected a number, got {type(value).__name__}")
+    text = value
     if isinstance(value, str):
-        cleaned = value.strip()
-        if percent:
-            cleaned = cleaned.replace("%", "")
-        cleaned = _CURRENCY_RE.sub("", cleaned)
-        cleaned = cleaned.replace(",", "")
-        cleaned = _WHITESPACE_RE.sub("", cleaned)
-        if cleaned == "":
-            raise _FieldError(field, "expected a number, got " + repr(value))
-        try:
-            number = float(cleaned)
-        except ValueError:
-            raise _FieldError(field, "expected a number, got " + repr(value))
-        if not math.isfinite(number):
-            raise _FieldError(field, "expected a finite number, got " + repr(value))
-        return number
-    raise _FieldError(field, "expected a number, got " + type(value).__name__)
-
-
-def _normalize_percent(value, field):
-    return round(_to_number(value, field, percent=True), 2)
-
-
-def _normalize_price(value, field):
-    return round(_to_number(value, field), 2)
-
-
-def _normalize_qty(value, field):
-    number = _to_number(value, field)
-    if number.is_integer():
-        return int(number)
+        text = re.sub(r"[,\s]", "", _CURRENCY_RE.sub("", value))
+    try:
+        number = float(text)
+    except (OverflowError, ValueError):
+        raise _FieldError(field, f"expected a number, got {value!r}")
+    if not math.isfinite(number):
+        raise _FieldError(field, f"expected a finite number, got {value!r}")
     return round(number, 2)
 
 
-def _normalize_date(value, field):
+def _date(value, field):
+    """YYYY-MM-DD; text in any other form is returned as it is."""
     if not isinstance(value, str):
-        raise _FieldError(field, "expected a date string, got " + type(value).__name__)
+        raise _FieldError(field, f"expected a date string, got {type(value).__name__}")
     text = value.strip()
-    if _ISO_DATE_RE.match(text):
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", text):
         return text
     for fmt in _DAY_FIRST_FORMATS:
         try:
             return datetime.datetime.strptime(text, fmt).date().isoformat()
         except ValueError:
             continue
-    match = _DD_MON_YYYY_RE.match(text)
-    if match:
-        day = int(match.group(1))
-        month = _MONTH_ABBR.get(match.group(2).lower())
-        year = int(match.group(3))
-        if month is not None:
-            try:
-                return datetime.date(year, month, day).isoformat()
-            except ValueError:
-                pass
+    match = re.match(r"^(\d{1,2})-([A-Za-z]{3})-(\d{4})$", text)
+    if match and match.group(2).lower() in _MONTHS:
+        month = _MONTHS.index(match.group(2).lower()) + 1
+        try:
+            return datetime.date(
+                int(match.group(3)), month, int(match.group(1))
+            ).isoformat()
+        except ValueError:
+            return value
     return value
 
 
-def _normalize_timestamp(value, field):
-    """A date, or a date with a time; the time is kept (YYYY-MM-DD HH:MM:SS)."""
-    if isinstance(value, str):
-        match = _ISO_DATETIME_RE.match(value.strip())
-        if match:
-            text = "{} {}:{}:{}".format(
-                match.group(1), match.group(2), match.group(3), match.group(4) or "00"
-            )
-            try:
-                datetime.datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
-            except ValueError:
-                raise _FieldError(field, "not a real date and time: " + repr(value))
-            return text
-    return _normalize_date(value, field)
+def _code(value, field):
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise _FieldError(field, f"expected a code as text, got {value!r}")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise _FieldError(field, f"expected a code as text, got {value!r}")
+    return str(value)
 
 
-def _normalize_code(value, field):
-    if isinstance(value, str):
-        return value
-    if isinstance(value, bool):
-        raise _FieldError(field, "expected a code as text, got boolean " + repr(value))
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise _FieldError(field, "expected a code as text, got " + repr(value))
-        return str(int(value)) if value.is_integer() else str(value)
-    raise _FieldError(field, "expected a code as text, got " + type(value).__name__)
+def _convert(key, value, field):
+    if key in _DATE_FIELDS:
+        return _date(value, field)
+    if key == "gst_rate_percent":
+        return _number(value.replace("%", "") if isinstance(value, str) else value, field)
+    if key in _PRICE_FIELDS:
+        return _number(value, field)
+    if key in _QTY_FIELDS:
+        number = _number(value, field)
+        return int(number) if number.is_integer() else number
+    if key in _CODE_FIELDS:
+        return _code(value, field)
+    if key in _TEXT_FIELDS and not isinstance(value, str):
+        raise _FieldError(field, f"expected a string, got {type(value).__name__}")
+    return value
 
 
-def _normalize_enum(value, field, allowed):
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in allowed:
-            return normalized
+def _convert_row(mapped, where):
+    """Typed copy of a row. An empty date or number is left out; so is a null."""
+    out = {}
+    typed = _DATE_FIELDS | _PRICE_FIELDS | _QTY_FIELDS | {"gst_rate_percent"}
+    for key, value in mapped.items():
+        if value is None or key == "row_kind" or (key in typed and _blank(value)):
+            continue
+        out[key] = _convert(key, value, f"{where}.{key}")
+    return out
+
+
+def _row_kind(mapped, where, allowed, inferred):
+    kind = mapped.get("row_kind")
+    if _blank(kind):
+        return inferred
+    if isinstance(kind, str) and kind.strip().lower() in allowed:
+        return kind.strip().lower()
     raise _FieldError(
-        field, "expected one of " + ", ".join(allowed) + ", got " + repr(value)
+        where + ".row_kind", f"expected one of {', '.join(allowed)}, got {kind!r}"
     )
 
 
-def _process_value_into(out, key, value, where):
-    field = where + "." + key
-    if value is None:
-        return
-    if key in _DATE_FIELDS:
-        if isinstance(value, str) and value.strip() == "":
-            return
-        if key == "snapshot_date":
-            out[key] = _normalize_timestamp(value, field)
-        else:
-            out[key] = _normalize_date(value, field)
-    elif key in _MARKER_FIELDS:
-        if isinstance(value, str) and value.strip() == _MARKER:
-            return
-        out[key] = value
-    elif key == "party_type":
-        out[key] = value
-    elif key in _PERCENT_FIELDS:
-        if isinstance(value, str) and value.strip() == "":
-            return
-        out[key] = _normalize_percent(value, field)
-    elif key in _PRICE_FIELDS:
-        if isinstance(value, str) and value.strip() == "":
-            return
-        out[key] = _normalize_price(value, field)
-    elif key in _QTY_FIELDS:
-        if isinstance(value, str) and value.strip() == "":
-            return
-        out[key] = _normalize_qty(value, field)
-    elif key in _CODE_FIELDS:
-        out[key] = _normalize_code(value, field)
-    elif key in _TEXT_FIELDS:
-        if not isinstance(value, str):
-            raise _FieldError(field, "expected a string, got " + type(value).__name__)
-        out[key] = value
-    else:
-        out[key] = value
+def _price_row(where, row):
+    out = _convert_row(_rename(row, _PRICE_HEADINGS, _PRICE_PREFIXES), where)
+    for names, kinds, noun in (
+        (("material_id", "material_description", "base_uom", "hsn_code"), str, "string"),
+        (("gst_rate_percent", "list_price_inr"), float, "number"),
+    ):
+        for name in names:
+            if not isinstance(out.get(name), kinds):
+                raise _FieldError(
+                    f"{where}.{name}",
+                    f"required property '{name}' is missing or not a {noun} after normalization",
+                )
+    return out
 
 
-def _normalize_price_row(row, index):
-    where = "extracted_documents.extracted_price_list_rows_json[" + str(index) + "]"
-    row_obj = _as_row(row, where)
-    mapped = _apply_alias_map(row_obj, _PRICE_SYNONYMS, price_prefixes=True)
-    out = {}
-    for key, value in mapped.items():
-        _process_value_into(out, key, value, where)
-    for name in ("material_id", "material_description", "base_uom", "hsn_code"):
-        if not isinstance(out.get(name), str):
+def _stock_rows(rows):
+    out = []
+    for where, row in rows:
+        mapped = _rename(row, _STOCK_HEADINGS)
+        inferred = (
+            "stock" if isinstance(mapped.get("material_id"), str) else "transit_time"
+        )
+        kind = _row_kind(mapped, where, ("stock", "transit_time"), inferred)
+        out.append({"row_kind": kind, **_convert_row(mapped, where)})
+
+    # Specification rule C: a transit-time row has no snapshot column of its own.
+    dates = {r.get("snapshot_date") for r in out if r["row_kind"] == "stock"}
+    stock_date = dates.pop() if len(dates) == 1 else None
+    for (where, row), item in zip(rows, out):
+        if (
+            item["row_kind"] == "transit_time"
+            and stock_date
+            and item.get("destination_state_code")
+            and "transit_days" in item
+        ):
+            item.setdefault("snapshot_date", stock_date)
+        if "snapshot_date" not in item:
+            received = "; ".join(f"{k}={v!r}"[:110] for k, v in list(row.items())[:12])
             raise _FieldError(
-                where + "." + name,
-                "required property '"
-                + name
-                + "' is missing or not a string after normalization",
-            )
-    for name in ("gst_rate_percent", "list_price_inr"):
-        value = out.get(name)
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise _FieldError(
-                where + "." + name,
-                "required property '"
-                + name
-                + "' is missing or not a number after normalization",
+                where + ".snapshot_date",
+                "required property 'snapshot_date' is missing or not a string after "
+                "normalization. The row arrived with: " + (received or "no columns"),
             )
     return out
 
 
-def _received(row):
-    """The headings a refused row arrived with: a run shows only the start of a step's input."""
-    shown = ["{}={!r}".format(str(k)[:60], v)[:110] for k, v in list(row.items())[:12]]
-    return ". The row arrived with: " + ("; ".join(shown) or "no columns at all")
-
-
-def _shared_snapshot_date(rows):
-    """The snapshot date every dated row agrees on, or None.
-
-    Transit times are printed on their own sheet, which has no snapshot column:
-    they belong to the same snapshot as the stock rows of the file.
-    """
-    found = set()
-    for index, row in enumerate(rows):
-        where = "extracted_documents.extracted_stock_snapshot_rows_json[" + str(index) + "]"
-        mapped = _apply_alias_map(
-            _as_row(row, where), _STOCK_SYNONYMS, prefixes=_STOCK_PREFIXES
-        )
-        value = mapped.get("snapshot_date")
-        if isinstance(value, str) and value.strip():
-            found.add(_normalize_timestamp(value, where + ".snapshot_date"))
-    return found.pop() if len(found) == 1 else None
-
-
-def _normalize_stock_row(row, index, shared_date=None):
-    where = "extracted_documents.extracted_stock_snapshot_rows_json[" + str(index) + "]"
-    row_obj = _as_row(row, where)
-    mapped = _apply_alias_map(row_obj, _STOCK_SYNONYMS, prefixes=_STOCK_PREFIXES)
-    raw_kind = mapped.get("row_kind")
-    if raw_kind is None or (isinstance(raw_kind, str) and raw_kind.strip() == ""):
-        material_id = mapped.get("material_id")
-        row_kind = "stock" if isinstance(material_id, str) else "transit_time"
+def _policy_row(where, row):
+    mapped = _rename(row, _POLICY_HEADINGS)
+    policy = {_clean(k): v for k, v in row.items()}.get("policy")
+    if mapped.get("rule_code") is None and isinstance(policy, str):
+        mapped["rule_code"] = _POLICY_RULE_CODES.get(_clean(policy))
+    present = {key for key, value in mapped.items() if value is not None}
+    if present & {"terms_key", "terms_description", "net_days"}:
+        inferred = "payment_terms"
+    elif present & {"rule_code", "rule_text"}:
+        inferred = "policy_rule"
+    elif present & {"sales_org", "distribution_channel", "shipping_point"}:
+        inferred = "sales_area"
     else:
-        row_kind = _normalize_enum(raw_kind, where + ".row_kind", _STOCK_ROW_KINDS)
-    out = {"row_kind": row_kind}
-    for key, value in mapped.items():
-        if key == "row_kind":
+        inferred = "policy_rule"
+    kinds = ("payment_terms", "policy_rule", "sales_area")
+    return {
+        "row_kind": _row_kind(mapped, where, kinds, inferred),
+        **_convert_row(mapped, where),
+    }
+
+
+def _policy_rows(rows):
+    out, sales_area = [], {}
+    for where, row in rows:
+        cells = {_clean(k): v for k, v in row.items() if _clean(k) != "rowkind"}
+        if set(cells) != {"field", "value"}:
+            out.append(_policy_row(where, row))
             continue
-        _process_value_into(out, key, value, where)
-    if row_kind == "transit_time" and "snapshot_date" not in out and shared_date:
-        out["snapshot_date"] = shared_date
-    if not isinstance(out.get("snapshot_date"), str):
-        raise _FieldError(
-            where + ".snapshot_date",
-            "required property 'snapshot_date' is missing or not a string after normalization"
-            + _received(row_obj),
-        )
+        name, value = cells["field"], cells["value"]
+        if _blank(name) or _blank(value):
+            continue
+        field = _SALES_AREA_FIELDS.get(_clean(str(name)))
+        sales_area[field or str(name)] = str(value).split()[0] if field else value
+    if sales_area:
+        out.append({"row_kind": "sales_area", **sales_area})
     return out
 
 
-def _rule_code(policy_name):
-    known = _RULE_CODES.get(_normalize_key(policy_name))
-    if known:
-        return known
-    return re.sub(r"[^A-Z0-9]+", "_", policy_name.upper()).strip("_")
-
-
-def _field_value_pair(row):
-    """(field, value) of a "Field | Value" row, else None."""
-    if not isinstance(row, dict):
-        return None
-    keys = {_normalize_key(k): v for k, v in row.items() if isinstance(k, str)}
-    keys.pop("rowkind", None)
-    if set(keys) == {"field", "value"} and isinstance(keys["field"], str):
-        return keys["field"], keys["value"]
-    return None
-
-
-def _sales_area_row(pairs):
-    """One sales_area row from the sheet's "Field | Value" rows."""
-    out = {"row_kind": "sales_area"}
-    for name, value in pairs:
-        if value is None:
-            continue
-        key = _SALES_AREA_FIELDS.get(_normalize_key(name))
-        if key:
-            # "10 (Direct sales)" -> "10"
-            text = str(value).strip()
-            out[key] = text.split()[0] if text else text
-        else:
-            out[re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")] = value
-    return out
-
-
-def _normalize_policies_row(row, index):
-    where = "extracted_documents.extracted_policies_rows_json[" + str(index) + "]"
-    row_obj = _as_row(row, where)
-    mapped = _apply_alias_map(row_obj, _POLICY_SYNONYMS, prefixes=_POLICY_PREFIXES)
-    name = mapped.get("policy_name")
-    if mapped.get("rule_code") is None and isinstance(name, str) and name.strip():
-        mapped["rule_code"] = _rule_code(name)
-    flag = mapped.get("standard_flag")
-    if isinstance(flag, str) and flag.strip():
-        mapped["standard_flag"] = flag.strip().lower().startswith("yes")
-    raw_kind = mapped.get("row_kind")
-    if raw_kind is None or (isinstance(raw_kind, str) and raw_kind.strip() == ""):
-        if any(
-            mapped.get(k) is not None
-            for k in ("terms_key", "terms_description", "net_days")
-        ):
-            row_kind = "payment_terms"
-        elif any(mapped.get(k) is not None for k in ("rule_code", "rule_text")):
-            row_kind = "policy_rule"
-        elif any(
-            mapped.get(k) is not None
-            for k in ("sales_org", "distribution_channel", "shipping_point")
-        ):
-            row_kind = "sales_area"
-        else:
-            row_kind = "policy_rule"
-    else:
-        row_kind = _normalize_enum(raw_kind, where + ".row_kind", _POLICY_ROW_KINDS)
-    out = {"row_kind": row_kind}
-    for key, value in mapped.items():
-        if key == "row_kind":
-            continue
-        _process_value_into(out, key, value, where)
-    return out
-
-
-def _normalize_sanctions_row(row, index, list_date):
-    where = "parsed_sanctions.sanctions_watchlist_rows[" + str(index) + "]"
-    row_obj = _as_row(row, where)
-    mapped = _apply_alias_map(row_obj, _SANCTIONS_SYNONYMS)
-    out = {}
-    for key, value in mapped.items():
-        _process_value_into(out, key, value, where)
+def _sanctions_row(where, row, list_date):
+    out = _convert_row(_rename(row, _SANCTIONS_HEADINGS), where)
     for name in ("party_name", "party_type", "list_name"):
         if name not in out:
             raise _FieldError(
-                where + "." + name,
-                "required property '" + name + "' is missing after normalization",
+                f"{where}.{name}",
+                f"required property '{name}' is missing after normalization",
             )
-    out.pop("list_date", None)
-    out["list_date"] = list_date
-    return out
+    return {**out, "list_date": list_date}
 
 
 def run(**kwargs) -> dict:
     """Normalize extracted document rows and parsed sanctions rows into the typed normalized_data record holding the four normalized row arrays."""
     try:
-        extracted = kwargs.get("extracted_documents")
-        if extracted is None:
-            return _validation_error(
-                "extracted_documents",
-                "required parameter 'extracted_documents' is missing or null",
-            )
-        extracted = _as_object(extracted, "extracted_documents")
-
-        parsed = kwargs.get("parsed_sanctions")
-        if parsed is None:
-            return _validation_error(
-                "parsed_sanctions",
-                "required parameter 'parsed_sanctions' is missing or null",
-            )
-        parsed = _as_object(parsed, "parsed_sanctions")
-
-        load_run_id = extracted.get("load_run_id")
-        if not isinstance(load_run_id, str) or load_run_id == "":
-            return _validation_error(
-                "extracted_documents.load_run_id",
-                "required property 'load_run_id' is missing or not a non-empty string",
-            )
-        model = extracted.get("model")
-        if not isinstance(model, str) or model == "":
-            return _validation_error(
-                "extracted_documents.model",
-                "required property 'model' is missing or not a non-empty string",
-            )
-        price_rows = _get_array(
-            extracted, "extracted_price_list_rows_json", "extracted_documents"
+        docs = _decode(
+            _required(kwargs, "extracted_documents", ""), dict, "extracted_documents"
         )
-        stock_rows = _get_array(
-            extracted, "extracted_stock_snapshot_rows_json", "extracted_documents"
+        parsed = _decode(
+            _required(kwargs, "parsed_sanctions", ""), dict, "parsed_sanctions"
         )
-        policies_rows = _get_array(
-            extracted, "extracted_policies_rows_json", "extracted_documents"
+        in_docs, in_parsed = "extracted_documents.", "parsed_sanctions."
+        load_run_id = _required_text(docs, "load_run_id", in_docs)
+        _required_text(docs, "model", in_docs)
+        _required_text(parsed, "load_run_id", in_parsed)
+        list_date = _date(
+            _required_text(parsed, "sanctions_list_date_iso", in_parsed),
+            in_parsed + "sanctions_list_date_iso",
         )
-
-        parsed_run_id = parsed.get("load_run_id")
-        if not isinstance(parsed_run_id, str) or parsed_run_id == "":
-            return _validation_error(
-                "parsed_sanctions.load_run_id",
-                "required property 'load_run_id' is missing or not a non-empty string",
-            )
-        list_date_raw = parsed.get("sanctions_list_date_iso")
-        if not isinstance(list_date_raw, str) or list_date_raw == "":
-            return _validation_error(
-                "parsed_sanctions.sanctions_list_date_iso",
-                "required property 'sanctions_list_date_iso' is missing or not a non-empty string",
-            )
-        sanctions_rows = _get_array(
-            parsed, "sanctions_watchlist_rows", "parsed_sanctions"
-        )
-
-        list_date = _normalize_date(
-            list_date_raw, "parsed_sanctions.sanctions_list_date_iso"
-        )
-
-        normalized_price_list_rows = [
-            _normalize_price_row(row, i)
-            for i, row in enumerate(price_rows)
-            if not _is_note_row(row)
-        ]
-        shared_date = _shared_snapshot_date(stock_rows)
-        normalized_stock_snapshot_rows = [
-            _normalize_stock_row(row, i, shared_date)
-            for i, row in enumerate(stock_rows)
-            if not _is_note_row(row)
-        ]
-        normalized_policies_rows = [
-            _normalize_policies_row(row, i)
-            for i, row in enumerate(policies_rows)
-            if not _is_note_row(row) and _field_value_pair(row) is None
-        ]
-        pairs = [p for p in map(_field_value_pair, policies_rows) if p is not None]
-        if pairs:
-            normalized_policies_rows.append(_sales_area_row(pairs))
-        normalized_sanctions_rows = [
-            _normalize_sanctions_row(row, i, list_date)
-            for i, row in enumerate(sanctions_rows)
-        ]
-
+        prices = _rows(docs, "extracted_price_list_rows_json", in_docs)
+        stock = _rows(docs, "extracted_stock_snapshot_rows_json", in_docs)
+        policies = _rows(docs, "extracted_policies_rows_json", in_docs)
+        sanctions = _rows(parsed, "sanctions_watchlist_rows", in_parsed)
         data = {
-            "normalized_data": {
-                "load_run_id": load_run_id,
-                "normalized_price_list_rows": normalized_price_list_rows,
-                "normalized_stock_snapshot_rows": normalized_stock_snapshot_rows,
-                "normalized_policies_rows": normalized_policies_rows,
-                "normalized_sanctions_rows": normalized_sanctions_rows,
-            }
+            "load_run_id": load_run_id,
+            "normalized_price_list_rows": [_price_row(w, r) for w, r in prices],
+            "normalized_stock_snapshot_rows": _stock_rows(stock),
+            "normalized_policies_rows": _policy_rows(policies),
+            "normalized_sanctions_rows": [
+                _sanctions_row(w, r, list_date) for w, r in sanctions
+            ],
         }
-        return {"status": "success", "data": data, "source": "computed"}
+        return {
+            "status": "success",
+            "data": {"normalized_data": data},
+            "source": "computed",
+        }
     except _FieldError as exc:
-        return _validation_error(exc.field, exc.message)
+        return _error("validation_error", str(exc), str(exc))
     except Exception as exc:
-        return _error(
-            "unexpected_error",
-            "unexpected error while normalizing data: " + str(exc),
-            repr(exc),
-        )
+        message = "unexpected error while normalizing data: " + str(exc)
+        return _error("unexpected_error", message, repr(exc))
