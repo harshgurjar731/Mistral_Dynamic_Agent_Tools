@@ -14,7 +14,7 @@ export interface PageLoad {
   navigating: boolean;
 }
 
-/** One page-load count for the whole app — the top bar and every loader read it. */
+/** One page-load count for the whole app — every loader reads it. */
 export const usePageLoadStore = create<PageLoad>(() => ({
   started: 0,
   settled: 0,

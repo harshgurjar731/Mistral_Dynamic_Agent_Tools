@@ -26,7 +26,7 @@ import { useResizablePanel } from "@/components/shared/ResizeHandle";
 import { cn } from "@/lib/utils";
 import { RunQuestions } from "@/components/runs/RunQuestions";
 import { RunNoticeToasts } from "@/components/runs/RunNoticeToasts";
-import { TopProgressBar } from "@/components/activity/TopProgressBar";
+import { usePageLoadTracking } from "@/components/activity/usePageLoad";
 import { installOpTracking } from "@/lib/ops/tracker";
 import type { SessionUser } from "@/api/auth";
 import { errorMessage } from "@/api/client";
@@ -271,6 +271,12 @@ function GuardedOutlet({ user, canEditSettings }: { user: SessionUser; canEditSe
   );
 }
 
+/** Counts page loading for the inline "Loading…" percentages; shows nothing itself. */
+function PageLoadTracker() {
+  usePageLoadTracking();
+  return null;
+}
+
 function AppShell({ user, canEditSettings }: { user: SessionUser; canEditSettings: boolean }) {
   const ui = useUiConfig();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -336,8 +342,7 @@ function AppShell({ user, canEditSettings }: { user: SessionUser; canEditSetting
           </main>
         </div>
 
-        {/* Inside the shell, so it can offset by the nav's width. */}
-        <TopProgressBar />
+        <PageLoadTracker />
       </div>
       {/* Background builds in progress: live cards top right, with the other notifications. */}
       <RunNoticeToasts />

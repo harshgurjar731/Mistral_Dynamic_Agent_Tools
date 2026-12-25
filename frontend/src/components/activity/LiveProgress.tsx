@@ -4,14 +4,11 @@
  * - `LivePercent` sits beside a spinner's label: the page-data percentage for
  *   a "Loading…" spinner, or the newest action's percentage for a busy button.
  *   When the work cannot be measured it shows the seconds elapsed instead.
- * - `PageLoadProgress` is the header of the shared skeletons: a bar with the
- *   page-data percentage and what is still loading.
  */
 import { useEffect, useState } from "react";
 import { opActivity, opFraction } from "@/lib/ops/describe";
 import { cn } from "@/lib/utils";
 import { useOpsStore, type TrackedOp } from "@/stores/ops";
-import { LiveBar } from "./LiveBar";
 import { isLoading, loadPercent, usePageLoad } from "./usePageLoad";
 
 function useTick(live: boolean, ms = 500) {
@@ -71,36 +68,5 @@ export function LivePercent({
     >
       {text}
     </span>
-  );
-}
-
-export function PageLoadProgress({ className }: { className?: string | undefined }) {
-  const load = usePageLoad();
-  const read = useNewestPending(true);
-  const loading = isLoading(load);
-  const now = useTick(loading);
-  if (!loading) return null;
-  const pct = loadPercent(load) ?? 0;
-  const slow = read ? (read.stage || read.note ? opActivity(read) : read.label) : null;
-  return (
-    <div className={cn("mb-4 space-y-1.5", className)} role="status" aria-live="polite">
-      <div className="flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-        <span className="min-w-0 truncate">
-          Loading page data
-          {load.started ? (
-            <span className="tabular-nums">
-              {" "}
-              · {load.settled} of {load.started} ready
-            </span>
-          ) : null}
-          {slow ? <span> · {slow}</span> : null}
-        </span>
-        <span className="shrink-0 font-mono tabular-nums">
-          {load.since ? `${seconds(now - load.since)} · ` : ""}
-          <span className="font-semibold text-foreground">{pct}%</span>
-        </span>
-      </div>
-      <LiveBar value={load.started ? pct / 100 : null} className="h-1.5" />
-    </div>
   );
 }
