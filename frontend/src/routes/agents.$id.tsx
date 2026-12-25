@@ -309,6 +309,7 @@ function AgentsIdPage() {
 
     if (JSON.stringify(form.guardrails) !== JSON.stringify(a.guardrails ?? null)) {
       patch.guardrails = form.guardrails;
+      if (a.more_guardrails) patch.more_guardrails = a.more_guardrails;
     }
 
     const ids = (refs: RuleRef[]) => JSON.stringify(refs.map((r) => r.rule_id).sort());

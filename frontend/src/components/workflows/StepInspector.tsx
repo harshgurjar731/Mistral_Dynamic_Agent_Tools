@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { AgentSettingsField } from "@/components/workflows/AgentSettingsField";
 import {
   DecisionTableEditor,
   type DecisionTable,
@@ -378,6 +379,13 @@ export function StepInspector({
                 ))}
               </select>
             </Field>
+            {cfg["agent_id"] ? (
+              <AgentSettingsField key={String(cfg["agent_id"])} agentId={String(cfg["agent_id"])} />
+            ) : (
+              <p className="text-[11px] text-muted-foreground">
+                Choose an agent to edit its model and guardrails here.
+              </p>
+            )}
             <Field
               label="Query template"
               hint="Reference earlier output with {{step_<id>_output}} and inputs with {{name}}."

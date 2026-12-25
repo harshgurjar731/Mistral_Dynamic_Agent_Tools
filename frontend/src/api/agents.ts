@@ -4,6 +4,7 @@ import type {
   AgentProviderStatus,
   AgentServeMode,
   AgentServingStatus,
+  GuardrailConfig,
   PaginatedAgents,
   RuleRef,
 } from "@/types";
@@ -50,23 +51,38 @@ export type AgentPatch = Partial<
     | "document_library_ids"
     | "connectors"
     | "guardrails"
+    | "more_guardrails"
   >
 >;
 
 /**
  * The forms edit one guardrail config; the API takes a list (mirroring Mistral,
- * which allows several). Omitted stays omitted, `null` clears, one becomes [one].
+ * which allows several). Omitted stays omitted, `null` clears, one becomes [one]
+ * followed by the agent's further guardrails, which would otherwise be dropped.
  */
-function withGuardrailList<T extends { guardrails?: Agent["guardrails"] }>(body: T) {
-  if (!("guardrails" in body)) return body;
-  const { guardrails, ...rest } = body;
-  return { ...rest, guardrails: guardrails ? [guardrails] : [] };
+function withGuardrailList<
+  T extends { guardrails?: Agent["guardrails"]; more_guardrails?: GuardrailConfig[] },
+>(body: T) {
+  const { guardrails, more_guardrails, ...rest } = body;
+  if (!("guardrails" in body)) return rest;
+  return { ...rest, guardrails: guardrails ? [guardrails, ...(more_guardrails ?? [])] : [] };
+}
+
+/** GET /api/agents/{id} as sent: `guardrails` is a list, as on Mistral. */
+type AgentResponse = Omit<Agent, "guardrails" | "more_guardrails"> & {
+  guardrails?: GuardrailConfig[] | null;
+};
+
+/** The reverse of `withGuardrailList`: the list becomes the one config the app reads. */
+function readAgent({ guardrails, ...agent }: AgentResponse): Agent {
+  const [first, ...more] = guardrails ?? [];
+  return { ...agent, guardrails: first ?? null, ...(more.length ? { more_guardrails: more } : {}) };
 }
 
 export const agentsApi = {
   list: (page = 0, pageSize = 20, sort?: string) =>
     get<PaginatedAgents>("/api/agents", { page, page_size: pageSize, ...(sort ? { sort } : {}) }),
-  get: (id: string) => get<Agent>(`/api/agents/${id}`),
+  get: (id: string) => get<AgentResponse>(`/api/agents/${id}`).then(readAgent),
   create: (body: AgentCreate) => post<Agent>("/api/agents", withGuardrailList(body)),
   /** Omit `connectors` to keep them; send [] to detach all. */
   update: (id: string, body: AgentPatch) =>

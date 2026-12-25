@@ -48,7 +48,10 @@ export interface Agent {
   frequency_penalty?: number | null;
   presence_penalty?: number | null;
   document_library_ids?: string[];
+  /** The guardrail the forms edit; null when the agent has none. */
   guardrails?: GuardrailConfig | null;
+  /** Further guardrails (Mistral allows several); kept as they are on a save. */
+  more_guardrails?: GuardrailConfig[];
   /** False for an agent designed here and not served anywhere: it runs locally. */
   served?: boolean;
   /** Where it is served: "" (not served), "mistral", "sdk_worker" or "backend". */

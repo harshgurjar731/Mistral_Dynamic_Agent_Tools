@@ -84,6 +84,7 @@ export function ModelPicker({
   disabled = false,
   className,
   placeholder = "Choose a model",
+  container,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -95,6 +96,9 @@ export function ModelPicker({
   disabled?: boolean;
   className?: string;
   placeholder?: string;
+  /** Where the list opens (default: the page body). Inside a dialog that sits above
+   * other popovers, or a full-screen element, pass that element. */
+  container?: HTMLElement | null | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -162,6 +166,7 @@ export function ModelPicker({
         </button>
       </PopoverTrigger>
       <PopoverContent
+        container={container}
         align="start"
         className="p-0"
         style={{ width: "max(var(--radix-popover-trigger-width), 340px)" }}

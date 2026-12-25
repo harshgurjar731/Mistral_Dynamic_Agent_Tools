@@ -278,6 +278,48 @@ def test_a_served_local_agent_is_reached_by_its_local_id(db):
     assert seen == [("GET", "/v1/agents/ag_1")] and body["id"] == made.id
 
 
+@pytest.mark.parametrize("made_on_mistral", [False, True])
+@pytest.mark.parametrize("use_async", [False, True])
+def test_edits_of_a_served_agent_survive_unserving_it(db, made_on_mistral, use_async):
+    """The edit goes to Mistral; the stored definition, which runs once unserved, follows it."""
+    from app.agents_runtime.local_agents_http import AsyncLocalAgentsTransport, LocalAgentsTransport
+
+    client, _ = _client()
+    if made_on_mistral:
+        ref = definitions.record("ag_1", "Invoice checker", model="mistral-large-latest", spec={
+            "instructions": "Old", "guardrails": [{"block_on_error": True}]})["agent_id"]
+        assert ref == "ag_1"
+    else:
+        ref = asyncio.run(serving.create(client, dict(KWARGS), origin="planner")).id
+        asyncio.run(serving.serve(client, ref))
+
+    def mistral(request):
+        body = json.loads(request.content)
+        assert request.url.path == "/v1/agents/ag_1"
+        # Mistral answers with the whole agent; a cleared field comes back null.
+        return httpx.Response(200, json={"id": "ag_1", "name": "Invoice checker", "version": 2,
+                                         "guardrails": None, **body})
+
+    edit = {"model": "mistral-small-latest", "instructions": "New"}
+    if use_async:
+        async def run():
+            transport = AsyncLocalAgentsTransport()
+            transport._transport = lambda: httpx.MockTransport(mistral)
+            async with httpx.AsyncClient(transport=transport, base_url="https://api.mistral.ai") as http:
+                return await http.patch(f"/v1/agents/{ref}", json=edit)
+        answer = asyncio.run(run())
+    else:
+        with httpx.Client(transport=LocalAgentsTransport(httpx.MockTransport(mistral)),
+                          base_url="https://api.mistral.ai") as http:
+            answer = http.patch(f"/v1/agents/{ref}", json=edit)
+    assert answer.json()["model"] == "mistral-small-latest" and answer.json()["id"] == ref
+
+    row = asyncio.run(serving.unserve(client, ref))
+    assert not row["served"]
+    assert (row["model"], row["spec"]["instructions"], row["version"]) == ("mistral-small-latest", "New", 2)
+    assert not row["spec"].get("guardrails")
+
+
 def test_the_listing_merges_designed_agents(db):
     from app.services import agent_listing
 

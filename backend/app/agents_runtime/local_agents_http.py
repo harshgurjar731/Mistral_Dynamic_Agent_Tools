@@ -176,15 +176,18 @@ def _rename_back(response: httpx.Response, mistral_id: str, ref: str,
 
 
 def _sync_definition(request: httpx.Request, ref: str, response: httpx.Response) -> None:
-    """After an edit of a served local agent on Mistral, keep its stored definition in step."""
+    """After an edit of an agent on Mistral, keep its stored definition in step: that
+    definition is what runs once the agent is unserved. An agent without one is skipped."""
     if request.method.upper() != "PATCH" or response.status_code >= 300:
         return
     try:
         from app.agents_runtime import definitions
 
         data = response.json()
-        spec = {k: data.get(k) for k in _SPEC_FIELDS if data.get(k) is not None}
-        definitions.update(ref, name=data.get("name"), description=data.get("description"),
+        # Null counts: it is how a cleared field (guardrails switched off) comes back.
+        spec = {k: data[k] for k in _SPEC_FIELDS if k in data}
+        definitions.update(ref, name=data.get("name"), model=data.get("model") or None,
+                           description=data.get("description"),
                            spec={**((definitions.get(ref) or {}).get("spec") or {}), **spec},
                            version=data.get("version"))
     except Exception as e:  # noqa: BLE001 — Mistral holds the truth; the copy catches up later
@@ -215,7 +218,11 @@ class LocalAgentsTransport(httpx.BaseTransport):
             response = _rename_back(response, mistral_id, ref, request)
             _sync_definition(request, ref, response)
             return response
-        return self._inner.handle_request(request)
+        response = self._inner.handle_request(request)
+        if request.method.upper() == "PATCH":  # an agent known by its Mistral id
+            response.read()
+            _sync_definition(request, _ref(request), response)
+        return response
 
     def close(self) -> None:
         self._inner.close()
@@ -250,6 +257,11 @@ class AsyncLocalAgentsTransport(httpx.AsyncBaseTransport):
                 await response.aread()
                 response = _rename_back(response, mistral_id, ref, request)
                 await asyncio.to_thread(_sync_definition, request, ref, response)
+                return response
+            if request.method.upper() == "PATCH":  # an agent known by its Mistral id
+                response = await self._transport().handle_async_request(request)
+                await response.aread()
+                await asyncio.to_thread(_sync_definition, request, _ref(request), response)
                 return response
         return await self._transport().handle_async_request(request)
 
