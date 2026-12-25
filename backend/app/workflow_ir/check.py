@@ -86,20 +86,47 @@ class _Catalog:
                 self.systems[use.connection] = system
                 self.entities[use.connection] = {e["name"].lower(): e for e in catalog.entities(use.connection)}
 
-    def field_for(self, connection: str, entities: list[str], name: str) -> Optional[tuple[str, dict]]:
-        """The field ``name`` in the node's entities, else the one field of that name
-        in the connection when all such fields share a type."""
+    def field_for(self, connection: str, entities: list[str], name: str,
+                  path: str = "") -> Optional[tuple[str, dict]]:
+        """The system field that property ``name`` at ``path`` is.
+
+        The table the path names holds it, when it does (``materials[].description``):
+        tables written by one step often share column names. Otherwise the first of the
+        node's entities that has it, else the one field of that name in the connection
+        when all such fields share a type — either way with the widest length among the
+        candidates, since a guess must not refuse a value its real column can hold."""
         known = self.entities.get(connection) or {}
-        for e in entities:
-            ent = known.get(e.lower())
-            for f in (ent or {}).get("fields") or []:
-                if f["name"] == name:
-                    return ent["name"], f
-        found = [(ent["name"], f) for ent in known.values() for f in ent.get("fields") or [] if f["name"] == name]
-        if found and len({f["type"] for _, f in found}) == 1 and \
-                len({str(f.get("domain")) for _, f in found}) == 1:
-            return found[0]
-        return None
+        parts = path.split(".")
+        ent = _named_entity(known, parts[-2].replace("[]", "")) if len(parts) > 1 else None
+        for f in (ent or {}).get("fields") or []:
+            if f["name"] == name:
+                return ent["name"], f
+        found = [(ent["name"], f) for ent in (known.get(e.lower()) for e in entities) if ent
+                 for f in ent.get("fields") or [] if f["name"] == name]
+        if not found:
+            found = [(ent["name"], f) for ent in known.values() for f in ent.get("fields") or [] if f["name"] == name]
+            if len({f["type"] for _, f in found}) > 1 or len({str(f.get("domain")) for _, f in found}) > 1:
+                return None
+        return (found[0][0], _widest(found[0][1], [f for _, f in found])) if found else None
+
+
+def _named_entity(known: dict, name: str) -> Optional[dict]:
+    """The table called ``name``, with or without its schema (``erp.materials``)."""
+    name = name.lower()
+    if name in known:
+        return known[name]
+    same = [ent for key, ent in known.items() if key.rsplit(".", 1)[-1] == name]
+    return same[0] if len(same) == 1 else None
+
+
+def _widest(field: dict, candidates: list[dict]) -> dict:
+    lengths = [f.get("max_length") for f in candidates]
+    if len(set(lengths)) < 2:
+        return field
+    field = {k: v for k, v in field.items() if k != "max_length"}
+    if all(lengths):
+        field["max_length"] = max(lengths)
+    return field
 
 
 def _retype(prop: dict, field: dict, zone: Optional[str]) -> tuple[Optional[str], Optional[str]]:
@@ -147,7 +174,7 @@ def compile_ir(ir: WorkflowIR) -> tuple[WorkflowIR, list[Diagnostic]]:
         for port in (*node.inputs, *node.outputs):
             schema = records.get(port.name) or {}
             for path, parent, name, prop in _walk(schema):
-                found = cat.field_for(conn, node.config.get("entities") or [], name)
+                found = cat.field_for(conn, node.config.get("entities") or [], name, path)
                 if not found:
                     continue
                 key = (port.name, path)

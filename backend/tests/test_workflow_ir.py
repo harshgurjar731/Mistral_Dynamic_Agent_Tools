@@ -9,6 +9,7 @@ rejected, and the plan lowered to a definition that runs.
 
 import asyncio
 import copy
+import sqlite3
 
 import pytest
 
@@ -135,6 +136,56 @@ def test_shipped_late_is_rejected(cat):
         "line_status"] = {"type": "string", "enum": ["open", "shipped_late"]}
     _, diags = check.compile_ir(_plan(data_contract=contract))
     assert any(d.code == "C4" and "'shipped_late'" in d.message for d in diags)
+
+
+def _load_plan(path, rows: dict, tables=("uoms", "materials", "terms")):
+    """One step that writes several tables which share a ``description`` column."""
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE uoms (uom VARCHAR(3) PRIMARY KEY, description VARCHAR(40) NOT NULL,
+                           state VARCHAR(10) CHECK (state IN ('on','off')));
+        CREATE TABLE materials (material VARCHAR(18) PRIMARY KEY, description VARCHAR(120) NOT NULL,
+                                state VARCHAR(10) CHECK (state IN ('new','released')));
+        CREATE TABLE terms (code VARCHAR(4) PRIMARY KEY, description TEXT NOT NULL);
+    """)
+    con.commit()
+    con.close()
+    discovery.discover("ORDERS_DB")
+    contract = {"records": {"row_sets": {"origin": "run_input", "schema": {
+        "type": "object", "properties": copy.deepcopy(rows)}}},
+        "bindings": {"write_rows": {"consumes": ["row_sets"], "produces": None}}}
+    ir, diags = check.compile_ir(lift.from_plan(
+        name="Load master data", data_contract=contract, database_steps={"write_rows": "ORDERS_DB"},
+        database_tables={"write_rows": list(tables)},
+        capabilities=[{"id": "write_rows", "name": "Write rows", "purpose": "Write the rows.", "kind": "activity"}]))
+    return {path: prop for path, _, _, prop in check._walk(ir.inputs[0].type)}, diags
+
+
+def _rows(*columns):
+    return {"type": "array", "items": {"type": "object", "properties": {c: {"type": "string"} for c in columns}}}
+
+
+def test_each_table_keeps_its_own_column_limits(cat):
+    """``uoms.description`` (40) used to limit every ``description`` the step wrote."""
+    props, diags = _load_plan(cat["path"], {"master": {"type": "object", "properties": {
+        "uoms": _rows("uom", "description", "state"), "materials": _rows("material", "description", "state"),
+        "terms": _rows("code", "description")}}})
+    assert props["master.uoms[].description"]["maxLength"] == 40
+    assert props["master.materials[].description"]["maxLength"] == 120
+    assert "maxLength" not in props["master.terms[].description"]
+    assert props["master.materials[].description"]["x-catalog"] == "ORDERS_DB/materials.description"
+    # The same mix-up gave one table's allowed values to another.
+    assert props["master.uoms[].state"]["enum"] == ["on", "off"]
+    assert props["master.materials[].state"]["enum"] == ["new", "released"]
+    assert not [d for d in diags if d.code == "C4"]
+
+
+@pytest.mark.parametrize("tables, limit", [(("uoms", "materials"), 120), (("materials", "uoms"), 120),
+                                           (("uoms",), 40), (("uoms", "materials", "terms"), None)])
+def test_a_column_of_an_unnamed_table_gets_the_widest_limit(cat, tables, limit):
+    """Rows that do not say which table they are for: a value any of them holds must pass."""
+    props, _ = _load_plan(cat["path"], {"items": _rows("description")}, tables)
+    assert props["items[].description"].get("maxLength") == limit
 
 
 def test_unfed_input_cycle_and_parallel_writers_are_reported(cat):
