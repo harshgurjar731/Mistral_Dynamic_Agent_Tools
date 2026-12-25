@@ -162,7 +162,19 @@ export function ToolDetail({ id, variant }: { id: string; variant: ToolDetailVar
         purpose: editPurpose,
       }),
     onSuccess: (res) => {
-      toast.success(res?.message ?? `${noun} updated.`);
+      // Shown, unlike routine confirmations: which version runs is not obvious.
+      const unchanged = res?.tool_id != null && String(res.tool_id) === String(id);
+      toast.success(
+        unchanged
+          ? "Nothing to save: this is the same code."
+          : (res?.message ?? `${noun} updated.`),
+        {
+          important: true,
+          ...(isActivity && !unchanged
+            ? { description: "Workflow steps set to an earlier version keep running that version." }
+            : {}),
+        },
+      );
       setEditing(false);
       invalidateLists();
       if (tool) qc.invalidateQueries({ queryKey: QK.toolVersions(tool.name) });
@@ -253,6 +265,7 @@ export function ToolDetail({ id, variant }: { id: string; variant: ToolDetailVar
     setEditSource(tool.source_code ?? "");
     setEditDescription(toolDescription(tool));
     setEditPurpose(tool.purpose ?? "tool");
+    update.reset();
     setEditing(true);
   };
 
@@ -497,6 +510,19 @@ export function ToolDetail({ id, variant }: { id: string; variant: ToolDetailVar
                     className="mt-1 font-mono text-xs"
                   />
                 </div>
+                {update.isError ? (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs"
+                  >
+                    <p className="font-medium text-destructive">
+                      Not saved. Your edit is still in the editor above.
+                    </p>
+                    <pre className="custom-scrollbar mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-foreground">
+                      {errorMessage(update.error)}
+                    </pre>
+                  </div>
+                ) : null}
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
                     Cancel

@@ -405,8 +405,11 @@ class ToolResolver:
             resp = await self._client.put(f"/tools/{tool_id}", json=body)
             _forget_local()
             return resp.json()
+        except httpx.TimeoutException:
+            return {"error": "The tool service did not finish testing the edit in time. It may still "
+                             "save it: check the version list before saving again."}
         except Exception as e:
-            return {"error": str(e)}
+            return {"error": str(e) or type(e).__name__}
 
     async def execute_mcp_tool(self, server: str, tool: str, arguments: dict) -> dict:
         """Execute a tool via an MCP server through the Docker Tool Service."""

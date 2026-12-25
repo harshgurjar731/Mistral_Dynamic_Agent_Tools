@@ -83,17 +83,30 @@ async def delete_tool(tool_id: str, client=Depends(get_mistral_client)):
 
 @router.put("/tools/{tool_id}")
 async def update_tool(tool_id: str, request: Request):
-    """Proxy → Docker Tool Service: update a tool's code and description."""
+    """Proxy → Docker Tool Service: save an edit as a new version.
+
+    The service tests the edit first and refuses one that fails. A refusal is
+    an error here too: passed on as a 200, the page took it for a save.
+    """
+    from fastapi import HTTPException
+
     if str(tool_id).startswith("native-") or str(tool_id).startswith("builtin-"):
-        return {"error": "Cannot edit native or built-in tools."}
-        
+        raise HTTPException(status_code=400, detail="Cannot edit native or built-in tools.")
+
     body = await request.json()
-    return await tool_resolver.update_tool(
+    result = await tool_resolver.update_tool(
         int(tool_id),
         source_code=body.get("source_code", ""),
         description=body.get("description", ""),
         purpose=body.get("purpose"),
     )
+    if result.get("status") != "updated":
+        reason = result.get("detail") or result.get("error") or result.get("message")
+        raise HTTPException(
+            status_code=400 if result.get("detail") else 502,
+            detail=reason or "The tool service did not confirm the save.",
+        )
+    return result
 
 
 @router.get("/tools")
