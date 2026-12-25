@@ -56,6 +56,7 @@ def system_prompt(spec: SynthesisSpec, plan: TestPlan) -> str:
             common.shared("ENVELOPE"),
             common.shared("VALIDATION"),
             common.shared("ROBUSTNESS"),
+            common.shared("FIDELITY"),
             common.shared("PORT_RULES"),
             common.imports_section("v3"),
         ]
@@ -71,6 +72,7 @@ def system_prompt(spec: SynthesisSpec, plan: TestPlan) -> str:
         common.shared("ENVELOPE"),
         common.shared("VALIDATION"),
         common.shared("ROBUSTNESS"),
+        common.shared("FIDELITY"),
     ]
     if spec.kind == "http":
         parts.append(common.shared("HTTP_RULES"))

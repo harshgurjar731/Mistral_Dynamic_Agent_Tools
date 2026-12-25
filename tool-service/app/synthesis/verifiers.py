@@ -76,6 +76,17 @@ def _ruff(args: list[str], code: str, timeout: int = 15) -> tuple[int, str, str]
         return -1, "", "ruff timed out"
 
 
+def _stand_in_problem(tree: ast.AST) -> Optional[str]:
+    """Code that recognises the example runs' stand-in text."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                and policy.EXAMPLE_STAND_IN in node.value.lower():
+            return (f"Line {node.lineno} holds {node.value[:80]!r}, the stand-in the example inputs use for "
+                    "text written at run time. Real data never holds it: treat it as ordinary text and "
+                    "remove the special case.")
+    return None
+
+
 def _policy_violation(tree: ast.AST, extra_forbidden: frozenset[str], contract: str = "v2") -> Optional[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -169,7 +180,8 @@ def verify_static(code: str, extra_forbidden: frozenset[str] = frozenset(), *,
         except SyntaxError:
             pass
 
-    problem = _module_level_problem(tree) or _policy_violation(tree, extra_forbidden, contract)
+    problem = (_module_level_problem(tree) or _policy_violation(tree, extra_forbidden, contract)
+               or _stand_in_problem(tree))
     if problem:
         return Verdict(False, "static", problem, fault="code", repaired_code=code)
 
@@ -297,7 +309,7 @@ def validate_against(schema: dict, value: Any) -> Optional[str]:
 
 #: Most fundamental first: the stage a verdict reports is the first of these
 #: that any case failed at.
-_STAGE_ORDER = ("contract", "output_schema", "example_mismatch", "negative", "determinism")
+_STAGE_ORDER = ("contract", "output_schema", "example_mismatch", "truncated", "negative", "determinism")
 
 
 def _envelope_problem(result: Any) -> Optional[str]:
@@ -311,6 +323,17 @@ def _envelope_problem(result: Any) -> Optional[str]:
     if status == "error" and not (result.get("message") or result.get("error_type")):
         return "an error envelope has neither 'error_type' nor 'message'"
     return None
+
+
+def _texts(value: Any, path: str = "") -> list[tuple[str, str]]:
+    """``[(path, text)]`` for every string in ``value``."""
+    if isinstance(value, str):
+        return [(path, value)]
+    if isinstance(value, dict):
+        return [t for k, v in value.items() for t in _texts(v, f"{path}.{k}" if path else str(k))]
+    if isinstance(value, list):
+        return [t for i, v in enumerate(value) for t in _texts(v, f"{path}[{i}]")]
+    return []
 
 
 def evaluate_case(spec: SynthesisSpec, case: TestCase, entry: Optional[dict],
@@ -376,6 +399,16 @@ def evaluate_case(spec: SynthesisSpec, case: TestCase, entry: Optional[dict],
             return CaseReport(ok=False, actual=result,
                               detail=f"output does not match output_schema — {schema_problem}",
                               **base), "output_schema"
+
+    if case.must_keep and status == "success":
+        answer = json.dumps(result.get("data"), default=str)
+        if any(ending not in answer for ending in case.must_keep):
+            lost = [path for path, text in _texts(case.kwargs)
+                    if any(text.endswith(e) and e not in answer for e in case.must_keep)]
+            return CaseReport(ok=False, actual=result.get("data"),
+                              detail=f"the end of {', '.join(lost)} is missing from the answer — do not "
+                                     f"shorten text; pass all of it on, or return an error",
+                              **base), "truncated"
 
     if case.check_repeat and entry.get("repeat_equal") is False:
         return CaseReport(ok=False, actual=result,
@@ -524,7 +557,9 @@ tests. Look only for these defects, which tests miss:
 - hard-coded answers: output that does not depend on the inputs it should;
 - ignored inputs: a required input the code never reads;
 - silent defaults that hide a failure (an empty list returned when a call failed).
-Constants the specification states (a threshold, a list of allowed values) are fine.
+Constants the specification, the process stage or the user's requirements state (a
+threshold, a fixed code, a heading and the field it fills, a list of allowed values)
+are fine. Report a defect only when you can name the line that causes it.
 
 Return ONLY JSON: {"defects": [{"kind": "invented_data" | "hard_coded" | "ignored_input" | "silent_default",
 "line": <int or null>, "detail": "<what and why>"}]} — an empty list when there are none."""
@@ -535,9 +570,16 @@ def review_problems(spec: SynthesisSpec, code: str, complete=None) -> list[str]:
     cannot be asked)."""
     if complete is None:
         from app.llm.client import complete_json as complete
+    from app.synthesis.prompts import common
+
+    # Everything, whole. Cut at 16,000 characters, a sound activity was refused
+    # for never reading an input that the rest of its code read.
+    stated = [spec.process_stage or "", *common.requirement_lines(spec), *common.industry_lines(spec)]
     user = (f"SPECIFICATION:\nname: {spec.name}\npurpose: {spec.description}\n"
-            f"inputs: {json.dumps(spec.input_schema, default=str)[:4000]}\n"
-            f"output: {json.dumps(spec.output_schema, default=str)[:3000]}\n\nCODE:\n{code[:16000]}")
+            f"inputs: {json.dumps(spec.input_schema, default=str)}\n"
+            f"output: {json.dumps(spec.output_schema, default=str)}\n"
+            + ("rules it must follow:\n" + "\n".join(s for s in stated if s) + "\n" if any(stated) else "")
+            + f"\nCODE:\n{code}")
     try:
         data = complete("review", [{"role": "system", "content": _REVIEW_SYSTEM},
                                    {"role": "user", "content": user}])

@@ -129,6 +129,15 @@ Rules:
   explanation, letter or any sentence) in an example output — code cannot
   reproduce prose word for word, so it fails the build. Leave such fields out
   of the example; the output_schema still declares them.
+- Say in the description that nothing is lost: every row given is returned or
+  the step fails, text is passed on whole, and every output column the input
+  has is filled. When rows come from a document or a file, list the headings
+  each field may arrive under ("Snapshot (IST)" = snapshot_date) and keep a
+  time that comes with a date when the field is a date-time.
+- A check that must stop the workflow returns an error listing every problem.
+  Return problems as data only when the output schema has a field for them.
+- Name in the description every fixed value the code stamps (a plant, a tax
+  code) and who states it. A code reviewer refuses values it cannot find there.
 - Prefer kind "pure". Use "http" only if the capability cannot be computed
   locally, and then give api_details and an http_fixture with "for_input".
 - side_effects must be "none" or "read-only": writes belong to connector steps.

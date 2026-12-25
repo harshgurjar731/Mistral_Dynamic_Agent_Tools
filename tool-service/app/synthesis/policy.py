@@ -82,6 +82,12 @@ V3_FORBIDDEN_CALLS: dict[str, str] = {
 }
 
 
+#: What the backend writes in an example input for text a model will write at
+#: run time (``scenario_blueprint_layer.TEXT_PLACEHOLDER``). Real data never
+#: holds it, so code that looks for it handles the tests, not the work.
+EXAMPLE_STAND_IN = "text written by an earlier step"
+
+
 def module_root(name: str) -> str:
     return (name or "").split(".")[0]
 

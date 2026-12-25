@@ -22,6 +22,7 @@ absorb one another.
 
 import json
 import logging
+import re
 
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS
@@ -31,6 +32,31 @@ from app.requirements.ledger import goal_text
 logger = logging.getLogger(__name__)
 
 _VALID_MODES = {"agent", "activity", "connector"}
+
+#: Why a step may be an agent. Anything else is work a function does.
+AGENT_REASONS = ("reads_documents", "judgement", "writes_text", "interprets_text", "user_asked")
+
+#: A sentence that may say which steps are agents ("Only step 1 is an agent.
+#: Everything else is code or SQL."). The model says what it means.
+_STEP_TYPE_WORDS = re.compile(
+    r"\bonly\b[^.\n]{0,80}\bagents?\b|\bagents?\b[^.\n]{0,40}\bonly\b"
+    r"|\b(?:everything|all|every|any)\s+(?:the\s+)?(?:else|others?|other\s+steps?)\b[^.\n]{0,60}"
+    r"\b(?:code|sql|activit(?:y|ies)|functions?)\b"
+    r"|\b(?:the\s+)?(?:rest|remaining\s+steps)\b[^.\n]{0,40}\b(?:code|sql|activit(?:y|ies)|functions?)\b"
+    r"|\bno\s+(?:other\s+|more\s+|further\s+)?(?:ai\s+|llm\s+)?agents?\b"
+    r"|\bwithout\s+(?:any\s+)?(?:ai\s+|llm\s+)?agents?\b", re.IGNORECASE)
+
+_RULE_KEY = "user_step_types"
+
+
+def step_type_sentences(goal: str) -> list[str]:
+    """The user's sentences that may say which steps are agents, word for word."""
+    found = [s.strip(" -*\t") for s in re.split(r"(?<=[.!?])\s+|\n+", str(goal or ""))]
+    return [s for s in dict.fromkeys(found) if s and _STEP_TYPE_WORDS.search(s)][:5]
+
+
+def _plain(text: str) -> str:
+    return " ".join(str(text or "").lower().split())
 
 
 class ExecutionModeLayer(WorkflowDecisionLayer):
@@ -79,8 +105,17 @@ class ExecutionModeLayer(WorkflowDecisionLayer):
                 tool_descriptions=inv.get("tool_descriptions", ""),
                 connector_descriptions=inv.get("connector_descriptions", "")
                 or "None are attachable.",
-            ),
+            ) + self._user_words(spec),
         )
+
+    @staticmethod
+    def _user_words(spec) -> str:
+        # From the request itself: a long one is given to prompts as a summary.
+        said = step_type_sentences(spec.goal)
+        if not said:
+            return ""
+        return ("\n\nWHAT THE USER WROTE ABOUT STEP TYPES (their words decide; answer in "
+                "\"user_step_types\"):\n" + "\n".join(f'- "{s}"' for s in said))
 
     def apply(self, ctx: PipelineContext, data: dict) -> None:
         spec = ctx.workflow_spec
@@ -90,6 +125,8 @@ class ExecutionModeLayer(WorkflowDecisionLayer):
         if not isinstance(decisions, list) or not decisions:
             raise ValueError("execution mode returned no decisions")
 
+        rule = self._user_rule(ctx, data)
+        unexplained: list[str] = []
         pruned: dict[str, str] = {}   # removed capability id -> id it merged into
 
         for raw in decisions:
@@ -120,9 +157,19 @@ class ExecutionModeLayer(WorkflowDecisionLayer):
                 mode = "activity"
                 connector_id = ""
 
+            rationale = str(raw.get("rationale") or "")
+            cap.code_only = rule is not None and cap.id not in rule["agents"]
+            if cap.code_only and mode == "agent":
+                logger.info("Capability '%s' is code: the user wrote \"%s\"", cap.id, rule["quote"])
+                mode = "activity"
+                rationale = f'You wrote: "{rule["quote"]}"'
+            elif mode == "agent" and rule is None \
+                    and str(raw.get("agent_reason") or "").strip().lower() not in AGENT_REASONS:
+                unexplained.append(cap.id)
+
             cap.kind = mode
             cap.connector_id = connector_id or None
-            cap.mode_rationale = str(raw.get("rationale") or "")
+            cap.mode_rationale = rationale
             cap.agent_needs_tools = bool(raw.get("agent_needs_tools"))
 
             merge_into = raw.get("merge_into")
@@ -145,6 +192,8 @@ class ExecutionModeLayer(WorkflowDecisionLayer):
 
         if pruned:
             self._prune(spec, pruned)
+        kept = {c.id for c in spec.capabilities}
+        ctx.metadata["_unexplained_agents"] = [c for c in unexplained if c in kept]
 
         counts = {"agent": 0, "activity": 0, "connector": 0}
         for c in spec.capabilities:
@@ -174,6 +223,45 @@ class ExecutionModeLayer(WorkflowDecisionLayer):
             ],
             "reasoning": spec.rationale["execution_mode"],
         }))
+
+    def _user_rule(self, ctx: PipelineContext, data: dict) -> dict | None:
+        """``{"quote", "agents"}`` when the user limits which steps are agents.
+
+        The model reads the sentence; it counts only when the user really wrote
+        it and it is about step types, so a misread request cannot turn steps
+        that need judgement into code.
+        """
+        spec = ctx.workflow_spec
+        raw = data.get(_RULE_KEY)
+        ctx.metadata["_step_types_answered"] = isinstance(raw, dict) and isinstance(raw.get("limits_agents"), bool)
+        if not ctx.metadata["_step_types_answered"] or not raw["limits_agents"]:
+            return None
+        quote = str(raw.get("quote") or "").strip().strip('"')
+        if not quote or _plain(quote) not in _plain(spec.goal) or not _STEP_TYPE_WORDS.search(quote):
+            logger.warning("Ignoring a step-type rule the request does not state: %.200r", quote)
+            ctx.metadata["_step_types_answered"] = not step_type_sentences(spec.goal)
+            return None
+        named = {str(a) for a in raw.get("agent_steps") or []}
+        agents = named & {c.id for c in spec.capabilities}
+        if not agents and (named or re.search(r"\bonly\b", quote, re.IGNORECASE)):
+            # It leaves some step an agent, and the answer does not say which one:
+            # asked again, not taken as "no agents at all".
+            ctx.metadata["_step_types_answered"] = False
+            return None
+        return {"quote": quote, "agents": agents}
+
+    def postconditions(self, ctx: PipelineContext) -> list[str]:
+        problems = []
+        said = step_type_sentences(ctx.workflow_spec.goal)
+        if said and not ctx.metadata.get("_step_types_answered"):
+            problems.append(
+                f'the user wrote "{said[0]}" — return "user_step_types" with that sentence as "quote", '
+                '"limits_agents" true or false, and "agent_steps": the ids of the steps it lets be agents')
+        for cid in ctx.metadata.get("_unexplained_agents") or []:
+            problems.append(
+                f"'{cid}' is an agent without a valid \"agent_reason\" ({', '.join(AGENT_REASONS)}) — "
+                "when none of them is true of the step, its mode is \"activity\"")
+        return problems
 
     def _prune(self, spec, pruned: dict[str, str]) -> None:
         """Drop merged capabilities and rewire everything that depended on them.

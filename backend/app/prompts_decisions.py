@@ -1462,7 +1462,8 @@ an LLM call per execution, forever, with the variance an LLM brings.
                 step. Parsing, extraction against a fixed shape, arithmetic,
                 formatting, sorting, scoring by a stated formula, validation
                 against explicit rules, a fixed-shape API call.
-- "agent"     — an LLM step. Judgement, interpretation, weighing incommensurable
+- "agent"     — an LLM step. Reading page images, scans, PDFs or free-form
+                text; judgement, interpretation, weighing incommensurable
                 factors, generation of prose, summarising, classification where
                 the categories need reading between the lines.
 - "connector" — a step that reads from or writes to a named third-party system
@@ -1481,7 +1482,10 @@ writing something a person will read, deciding between options where the
 trade-off is not codified.
 
 Common cases that are NOT agents, though planners routinely make them so:
-  - extracting named fields from a document into a fixed structure
+  - reading data that already has a fixed text form (CSV, JSON, a table of rows)
+  - cleaning, checking or converting the rows an agent read from a document
+  - building the rows of one or more tables, however many rules that takes: an
+    agent has to write every row out, runs out of time, and drops some
   - computing a total, a ratio, a score from a stated formula
   - checking a value against a threshold or a list
   - reformatting, reordering, or converting data between shapes
@@ -1494,6 +1498,24 @@ with no connector in the list (an exchange-rate feed, a weather service) is NOT
 a connector: route it to "activity", which is built as code that calls the API.
 A connector that is not authenticated cannot be used — route that capability to
 an agent or an activity instead and say so in the rationale.
+
+## The user's own words decide
+When the request says which steps are agents or code ("only step 1 is an agent",
+"everything else is code"), that is the answer, whatever you would have chosen.
+Report it in `user_step_types`: `quote` is the user's sentence word for word,
+`limits_agents` is true when it leaves only some steps as agents, `agent_steps`
+lists the ids of those steps. When a quoted sentence says nothing about step
+types, return it with `limits_agents` false. With no such sentence, return null.
+
+## Every agent says why
+For each "agent", `agent_reason` names the one thing in the step a function
+cannot do:
+  - reads_documents  — it reads page images, scans, PDFs or free-form text
+  - judgement        — it weighs evidence or decides where no rule is stated
+  - writes_text      — it writes something a person will read
+  - interprets_text  — it classifies or answers by what a text means
+  - user_asked       — the user asked for an agent for this step
+If none is true, the step is an "activity".
 
 ## Optimisation — removing what should not exist
 
@@ -1520,12 +1542,14 @@ hint for the layer that designs the agent, not a tool list.
       "capability_id": "string",
       "mode": "agent|activity|connector",
       "connector_id": "<id from the attachable list, only when mode is connector; else null>",
+      "agent_reason": "reads_documents|judgement|writes_text|interprets_text|user_asked, only when mode is agent; else null",
       "agent_needs_tools": true|false,
       "redundant": true|false,
       "merge_into": "capability_id or null",
       "rationale": "<one sentence: what in this capability decided the mode>"
     }
   ],
+  "user_step_types": {"quote": "string", "limits_agents": true|false, "agent_steps": ["capability_id"]} or null,
   "removed_count": 0,
   "reasoning": "string"
 }

@@ -44,6 +44,11 @@ DEFAULT_TIMEOUT_MS = 120_000
 # facet layer does, and are given room accordingly.
 LONG_TIMEOUT_MS = 240_000
 
+#: The most of its own answer a decision asked to repair it is shown. Cut at
+#: 12,000 characters, the answer for a workflow of many tables lost its last
+#: records in the repair. Beyond this it would not fit a model's context.
+MAX_REPAIR_ANSWER_CHARS = 200_000
+
 
 class DecisionTimeout(Exception):
     """A decision call exceeded its budget. Carries a message worth showing."""
@@ -869,7 +874,8 @@ class DecisionLayer(Layer):
                     emit_sublayer(ctx, self.name, repair_id, "active", label=f"Repair ({attempt + 1})")
                     try:
                         fixed = parse_json(await ask(
-                            user + "\n\n## YOUR PREVIOUS ANSWER\n" + raw[:12000] + repair_block(issues)), None)
+                            user + "\n\n## YOUR PREVIOUS ANSWER\n" + raw[:MAX_REPAIR_ANSWER_CHARS]
+                            + repair_block(issues)), None)
                     except (DecisionAccessDenied, asyncio.CancelledError):
                         raise
                     except Exception as e:  # noqa: BLE001

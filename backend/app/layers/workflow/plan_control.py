@@ -245,7 +245,8 @@ async def reclaim_unused(ctx: PipelineContext, reason: str) -> list[dict]:
     return report
 
 
-def recommended_for_activities(failing: list, attempts: int, final_statuses: tuple = ("blocked",)) -> str:
+def recommended_for_activities(failing: list, attempts: int, final_statuses: tuple = ("blocked",),
+                               must_be_code: tuple = ()) -> str:
     """What to do about activities that could not be built, when nobody decides.
 
     ``failing``: their ``CodeResolution``s. The recommendation never leaves a
@@ -258,19 +259,22 @@ def recommended_for_activities(failing: list, attempts: int, final_statuses: tup
     * then: a specification that passed every check but whose build failed is
       kept ("manual" — the step is bound to it and it is built on first use,
       which the dry run exercises); one that could not be specified at all goes
-      to an agent, which can do the step without code.
+      to an agent, which can do the step without code — unless it is work an
+      agent must not or cannot do (``must_be_code``, one flag per resolution).
 
     "Finish without them" used to be the default for everything: a plan nobody
     was watching completed with a step that had nothing to run.
     """
     from app.config import settings
 
+    flags = list(must_be_code) + [False] * len(failing)
     open_ = [r for r in failing if getattr(r, "status", "") not in final_statuses]
+    for_agent = [r for r, code in zip(failing, flags) if not code and r in open_]
     if not open_:
         return "manual"
     if attempts < max(1, int(settings.WORKFLOW_BUILD_AUTO_ATTEMPTS)):
         return "retry"
-    if any(not getattr(r, "retry_requirement", None) for r in open_):
+    if any(not getattr(r, "retry_requirement", None) for r in for_agent):
         return "agent"
     return "manual"
 

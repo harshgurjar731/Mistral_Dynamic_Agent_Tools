@@ -23,6 +23,10 @@ _GUIDANCE = {
     "example_mismatch": "Your result differs from the worked example. Recompute the "
                         "example by hand from its input, find where your logic diverges "
                         "(formula, rounding, ordering, units), and fix it.",
+    "truncated": "The end of a long input text is missing from your answer. Find where it is cut "
+                 "(a slice, a length limit, a limit on lines or rows) and pass all of it on.",
+    "review": "A reader found these defects. Fix each one that is real by reading the value from "
+              "the inputs or following the specification; keep everything that already passes.",
     "negative": "Invalid input must be rejected with a validation_error envelope. "
                 "Check every required parameter before using it.",
     "determinism": "The same input must give the same output. Remove randomness, UUIDs, "

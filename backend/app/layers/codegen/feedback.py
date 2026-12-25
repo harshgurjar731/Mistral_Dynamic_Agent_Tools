@@ -53,7 +53,7 @@ def user_prompt(req: CodeRequirement, feedback: dict, expected_output: Any = Non
                      + json.dumps(expected_output, indent=2, default=str))
     if feedback.get("previous_code"):
         parts.append("## The code that failed (context only)\n"
-                     + str(feedback["previous_code"])[:8000])
+                     + str(feedback["previous_code"]))
     return "\n\n".join(parts)
 
 

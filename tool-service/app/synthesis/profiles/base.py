@@ -168,6 +168,13 @@ class CodeProfile:
             for case in property_cases(spec.properties, spec.required, count):
                 plan.add(case)
 
+        if spec.output_schema and not spec.writes:
+            from app.synthesis.testplan import long_text_case
+
+            long_text = long_text_case(spec)
+            if long_text is not None:
+                plan.add(long_text)
+
         base = (spec.examples[0].input if spec.examples
                 else llm_inputs[0] if llm_inputs
                 else {n: sample_value(n, d) for n, d in spec.properties.items()})

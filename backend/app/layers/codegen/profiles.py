@@ -83,7 +83,8 @@ def fixed_examples_block(examples: list[dict]) -> str:
             "the inputs are what the previous steps return, the outputs what the next steps "
             "read. Write the logic so it gives these outputs for these inputs; you may add "
             "examples of your own, but never change these. Fields left out of an output are "
-            "free text the code writes. If one of them contradicts a requirement, say so in "
+            "free text the code writes, and \"(text written by an earlier step)\" in an input "
+            "stands for ordinary text: no rule may mention it. If one of them contradicts a requirement, say so in "
             "\"example_disputes\": [{\"example\": <its number>, \"reason\": \"…\"}] — it "
             "still stays.\n"
             + "\n".join(f"Example {i}: " + json.dumps({k: e.get(k) for k in ("input", "output")},

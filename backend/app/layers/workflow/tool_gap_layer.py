@@ -240,7 +240,8 @@ class ActivityGapLayer(WorkflowStepLayer):
                  "rolled_back": resolutions[i].rolled_back}
                 for i in failing]), attempts=attempts,
                 recommend=plan_control.recommended_for_activities(
-                    [resolutions[i] for i in failing], attempts, _FINAL_FAILURES))
+                    [resolutions[i] for i in failing], attempts, _FINAL_FAILURES,
+                    must_be_code=tuple(needs_code(spec, activity_caps[i]) for i in failing)))
             if choice == "retry":
                 if message:
                     # What the user wants changed: the spec author follows it,
@@ -401,8 +402,36 @@ AGENT_HANDOVER_NOTE = (" This step was planned as code; carry it out exactly as 
                        "apply every rule as written, returning exactly the fields of the output record.")
 
 
-def hand_to_agent(ctx: PipelineContext, cap, resolution) -> None:
-    """Re-route a capability whose activity could not be built to an agent."""
+#: A record with this many lists of records is table data an agent would have to
+#: write out row by row. One that built 16 tables ran out of time on every run.
+_MAX_AGENT_ROW_LISTS = 3
+
+
+def _row_lists(schema) -> int:
+    if not isinstance(schema, dict):
+        return 0
+    items = schema.get("items")
+    own = 1 if isinstance(items, dict) and isinstance(items.get("properties"), dict) else 0
+    return own + _row_lists(items) + sum(_row_lists(v) for v in (schema.get("properties") or {}).values())
+
+
+def needs_code(spec, cap) -> bool:
+    """Whether an agent is no substitute for this step's code: the user ruled it
+    out, or the step writes out the rows of several tables."""
+    from app.layers.workflow.data_contract_layer import output_schema_for
+
+    return bool(cap.code_only) or _row_lists(output_schema_for(spec, cap.id)) >= _MAX_AGENT_ROW_LISTS
+
+
+def hand_to_agent(ctx: PipelineContext, cap, resolution) -> bool:
+    """Re-route a capability whose activity could not be built to an agent.
+
+    Refused (False) for a step the user said is not an agent: it stays without
+    code, and the workflow says so, rather than running another way unasked."""
+    if cap.code_only:
+        ctx.emit("status", f"'{cap.name}' stays code, as you asked; its build has to be fixed")
+        logger.warning("Capability '%s' not handed to an agent: the user said it is code", cap.id)
+        return False
     cap.kind = "agent"
     # Noted, so an agent is made for it even when the agents were already being
     # made at the same time (AgentHandoverLayer).
@@ -416,6 +445,7 @@ def hand_to_agent(ctx: PipelineContext, cap, resolution) -> None:
         cap.purpose = (cap.purpose or "").rstrip() + AGENT_HANDOVER_NOTE
     ctx.emit("status", f"'{cap.name}' could not be built as code — an agent will do it")
     logger.warning("Capability '%s' handed to an agent: %s", cap.id, getattr(resolution, "message", ""))
+    return True
 
 
 def activity_waves(activity_caps: list, capabilities: list) -> list[int]:

@@ -20,9 +20,11 @@ words cannot be predicted, and an example holding them would fail correct code.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import logging
+import time
 from typing import Any, Optional
 
 from app.core.context import PipelineContext
@@ -34,7 +36,10 @@ logger = logging.getLogger(__name__)
 
 SCENARIO_BLUEPRINT_KEY = "scenario_blueprint"
 #: What stands in for model-written text in an activity's example input.
+#: Generated code may not look for it (tool-service, ``policy.EXAMPLE_STAND_IN``).
 TEXT_PLACEHOLDER = "(text written by an earlier step)"
+#: The longest the example runs wait for the user's database.
+DATABASE_READ_SECONDS = 60
 
 SYSTEM_PROMPT = """\
 You design the example runs of a planned workflow before it is built. Each run
@@ -467,12 +472,50 @@ class ScenarioBlueprintLayer(WorkflowDecisionLayer):
         # The contract may have changed since.
         for key in (_DOMAINS_KEY, _KEYS_KEY, "_example_key_cache"):
             ctx.metadata.pop(key, None)
+        await self._read_database(ctx)
 
         async def then(c: PipelineContext):
             self._keep_valid(c)
             return await next(c)
 
         return await super().process(ctx, then)
+
+    async def _read_database(self, ctx: PipelineContext) -> None:
+        """The allowed values and sample keys, read in a thread and within a limit.
+
+        Read on the event loop, one slow connection stopped the whole server for
+        more than eleven minutes with nothing in the log. Without them the runs
+        are designed as they are for a workflow with no database.
+        """
+        view = copy.copy(ctx)
+        view.metadata = dict(ctx.metadata)
+        started = time.monotonic()
+        logger.info("Example runs: reading allowed values and sample records from the database")
+        try:
+            await asyncio.wait_for(asyncio.to_thread(lambda: (example_domains(view), example_keys(view))),
+                                   DATABASE_READ_SECONDS)
+        except asyncio.TimeoutError:
+            self._without_database(ctx)
+            return
+        for key in (_DOMAINS_KEY, _KEYS_KEY):
+            if key in view.metadata:
+                ctx.metadata[key] = view.metadata[key]
+        logger.info("Example runs: database read in %.1f s", time.monotonic() - started)
+
+    @staticmethod
+    def _without_database(ctx: PipelineContext) -> None:
+        ctx.metadata[_DOMAINS_KEY], ctx.metadata[_KEYS_KEY] = {}, ({}, {})
+        logger.warning("Example runs: the database did not answer within %d s; designed without its values",
+                       DATABASE_READ_SECONDS)
+        ctx.emit("status", "The database is slow to answer; the example runs are designed without its values.")
+
+    async def apostconditions(self, ctx: PipelineContext) -> list[str]:
+        # Looks each run-input key up in the database: not on the event loop either.
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(self.postconditions, ctx), DATABASE_READ_SECONDS)
+        except asyncio.TimeoutError:
+            self._without_database(ctx)
+            return self.postconditions(ctx)
 
     def _keep_valid(self, ctx: PipelineContext) -> None:
         """Only records that pass every check become examples: a fixed example the

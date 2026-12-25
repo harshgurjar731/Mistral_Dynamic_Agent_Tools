@@ -137,7 +137,7 @@ class AgentDesignLayer(WorkflowStepLayer):
         design_system = safety.apply(AGENT_DESIGN_SYSTEM_PROMPT, "workflow_agent_design")
 
         from app.core.stages import emit_sublayer
-        from app.layers.workflow.data_contract_layer import design_block, output_schema_for
+        from app.layers.workflow.data_contract_layer import design_block, output_schema_for, row_rules
 
         for cap in to_design:
             emit_sublayer(ctx, self.name, f"design:{cap.id}", "pending", label=f"Design {cap.name}")
@@ -200,14 +200,17 @@ class AgentDesignLayer(WorkflowStepLayer):
         )
 
         designed = 0
-        for item in results:
+        for wanted_cap, item in zip(to_design, results):
             if isinstance(item, Exception):
-                logger.error("Agent design task failed: %s", item)
-                continue
+                # A step without a design gets no agent, and a run then stops at
+                # it: the plain configuration is made from its contract instead.
+                logger.error("Agent design for '%s' failed: %s", wanted_cap.id, item)
+                item = (wanted_cap, None)
             cap, data = item
             if not isinstance(data, dict):
                 logger.warning("Agent design for '%s' returned no usable JSON", cap.id)
                 cap.spec = self._minimal_spec(cap)
+                cap.spec.agent_instructions = (cap.spec.agent_instructions or "") + row_rules(spec, cap.id)
                 continue
 
             model = resolve_agent_model(str(data.get("model") or ""))
@@ -280,6 +283,8 @@ class AgentDesignLayer(WorkflowStepLayer):
             db_text = prerequisite_choices.database_instructions(ctx, cap.id)
             if db_text and "## Your databases" not in (agent_spec.agent_instructions or ""):
                 agent_spec.agent_instructions = (agent_spec.agent_instructions or "") + db_text
+
+            agent_spec.agent_instructions = (agent_spec.agent_instructions or "") + row_rules(spec, cap.id)
 
             # Why each kept tool is the agent's to call, rather than a step of
             # its own. Only tools that survived validation are explained.

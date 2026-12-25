@@ -21,6 +21,7 @@ the test-plan model wrote and the input schema accepted — are held to
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
@@ -61,6 +62,9 @@ class TestCase:
     #: approved | observed | model | synthetic. Contract v3 holds an exact
     #: ``expected`` only from the first three: a model proposes inputs, never outputs (I4).
     provenance: str = ""
+    #: Words that must appear in a successful answer's data: each ends one long
+    #: input text the step passes on, so a missing one means it was cut short.
+    must_keep: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -221,6 +225,76 @@ def validate_input(schema: dict, value: dict) -> Optional[str]:
         return f"{path or '(root)'}: {e.message}"
     except jsonschema.SchemaError as e:
         return f"invalid schema: {e.message}"
+
+
+# ── Long text: nothing a step passes on may be cut short ───────────────────
+
+#: How long the text of a long-text case is; a page of a document or a small file.
+LONG_TEXT_CHARS = 12_000
+#: Shorter example values are names and codes, not text.
+_MIN_TEXT_CHARS = 20
+#: A specification that says so may shorten its text.
+_SHORTENS = re.compile(r"\b(truncat\w*|shorten\w*|abbreviat\w*|preview|excerpt|snippet|summar\w+|"
+                       r"(first|last|up to|at most|maximum(?: of)?|max) \d[\d,]* (?:characters|chars|words|lines))\b",
+                       re.IGNORECASE)
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def _has_key(schema: Any, key: str) -> bool:
+    if isinstance(schema, dict):
+        return key in schema or any(_has_key(v, key) for v in schema.values())
+    return isinstance(schema, list) and any(_has_key(v, key) for v in schema)
+
+
+def long_text_case(spec: Any) -> Optional[TestCase]:
+    """An example whose passed-on text is made long: the answer must hold all of it.
+
+    A step that read files into the workflow kept only the start of each one.
+    Every test text was short, so it passed, and the rows past the cut were
+    missing from the run. Only text the example's own output repeats word for
+    word is lengthened, and the code may still refuse the input: what fails is
+    a success that quietly lost the end. ``None`` when no example passes text
+    on, or the specification says the text is shortened.
+    """
+    words = " ".join([spec.description or "", spec.process_stage or "",
+                      *(str(r.get("text") or "") for r in spec.requirements or [])])
+    if _SHORTENS.search(words) or _has_key(spec.output_schema, "maxLength"):
+        return None
+
+    for number, example in enumerate(spec.examples, 1):
+        passed_on = _strings(example.output)
+        endings: list[str] = []
+
+        def lengthen(value: Any, schema: Any) -> Any:
+            schema = schema if isinstance(schema, dict) else {}
+            if isinstance(value, dict):
+                props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+                return {k: lengthen(v, props.get(k)) for k, v in value.items()}
+            if isinstance(value, list):
+                return [lengthen(v, schema.get("items")) for v in value]
+            if (not isinstance(value, str) or len(value) < _MIN_TEXT_CHARS or not re.search(r"\s", value)
+                    or any(k in schema for k in ("enum", "const", "format", "pattern", "maxLength"))
+                    or not any(value in out for out in passed_on)):
+                return value
+            gap = "\n" if "\n" in value else " "
+            endings.append(f"ENDOFTEXT{len(endings) + 1}")
+            return gap.join([value] * (LONG_TEXT_CHARS // (len(value) + 1) + 1) + [endings[-1]])
+
+        kwargs = lengthen(copy.deepcopy(example.input), spec.input_schema)
+        if endings and validate_input(spec.input_schema, kwargs) is None:
+            return TestCase("long_text", "long_text", kwargs, EXPECT_ENVELOPE, must_keep=endings,
+                            provenance="generated",
+                            note=f"example {number} with {LONG_TEXT_CHARS:,} characters of text")
+    return None
 
 
 # ── V7: property cases ─────────────────────────────────────────────────────

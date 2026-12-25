@@ -90,6 +90,29 @@ Every required output field is always present on success, with its declared
 type — never None unless the output schema allows null.
 """)
 
+FIDELITY = section("KEEP WHAT YOU ARE GIVEN", """
+Later steps and the business's tables get only what this step returns.
+  * Never shorten text: no text[:1000] on a value you pass on. A file's text, a
+    description or a remark goes out whole. (Slicing an error's detail is fine.)
+  * Return every row you were given, in order. Never stop after N rows, and
+    never skip one quietly: a row you cannot use is a validation_error that
+    names the row and the field.
+  * Fill every column the output schema declares whenever the input has it,
+    optional ones too. A column left out here cannot be recovered later.
+  * Rows read from a document or a file may use the source's own heading for a
+    field ("HSN code" for hsn_code, "Snapshot (IST)" for snapshot_date).
+    Compare names without case, spaces, punctuation, and any unit or time zone
+    in brackets, and use the meanings the specification gives. A required value
+    that still cannot be found is an error that lists the headings received.
+  * Keep the time of a date with a time when the output field is a date-time.
+  * A check that must stop the workflow returns a validation_error that lists
+    every problem found. Return problems as data only when the output schema has
+    a field for them.
+  * An example input may hold a stand-in such as "(text written by an earlier
+    step)" for text written at run time. Treat it as any other text; never
+    look for it in the code.
+""")
+
 HTTP_RULES = section("HTTP RULES", """
 Use `requests` with timeout=REQUEST_TIMEOUT on every call. Pass query values via
 params=, never by string interpolation; quote path segments with
@@ -163,9 +186,9 @@ def ports_block(spec: SynthesisSpec) -> str:
         if port.get("description"):
             lines.append(str(port["description"])[:600])
         if port.get("input_schema"):
-            lines.append("args schema:\n" + json.dumps(port["input_schema"], indent=2)[:2500])
+            lines.append("args schema:\n" + json.dumps(port["input_schema"], indent=2))
         if port.get("output_schema"):
-            lines.append("data schema:\n" + json.dumps(port["output_schema"], indent=2)[:2500])
+            lines.append("data schema:\n" + json.dumps(port["output_schema"], indent=2))
     if spec.constants:
         lines.append("")
         lines.append("## Declared constants (the only literal tables allowed)")
@@ -217,6 +240,8 @@ def describe_plan(plan: TestPlan) -> str:
             want = "must return an error envelope (validation_error)"
         else:
             want = "must return a well-formed envelope and never raise"
+            if case.must_keep:
+                want += "; when it succeeds, the long text it is given must come back whole"
         extra = " — also run twice; both results must be identical" if case.check_repeat else ""
         lines.append(f"  - {case.case_id} ({case.origin}): {want}{extra}")
     return section(
@@ -374,7 +399,7 @@ OUTPUT_ONLY = "Return ONLY the complete Python module — no fences, no explanat
 #: The static sections the tool and activity prompts are built from. Each can
 #: be overridden in Mistral's prompts registry as ``common.<name lower-case>``
 #: (``app/prompt_registry.py``); this text is the fallback and the default.
-SHARED_SECTIONS = ("PRIME_DIRECTIVE", "FILE_STRUCTURE", "ENVELOPE", "VALIDATION", "ROBUSTNESS",
+SHARED_SECTIONS = ("PRIME_DIRECTIVE", "FILE_STRUCTURE", "ENVELOPE", "VALIDATION", "ROBUSTNESS", "FIDELITY",
                    "HTTP_RULES", "FILE_STRUCTURE_V3", "PORT_RULES")
 
 

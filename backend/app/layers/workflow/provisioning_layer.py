@@ -118,6 +118,9 @@ class AgentProvisioningLayer(WorkflowStepLayer):
                 continue
             existing = by_agent_id.get(cap.reuse_agent_id)
             if not existing:
+                logger.warning("Agent %s chosen for '%s' is gone — a new one is made",
+                               cap.reuse_agent_id, cap.id)
+                cap.reuse_agent_id = None
                 continue
             record = {
                 "capability_id": cap.id,
@@ -141,7 +144,14 @@ class AgentProvisioningLayer(WorkflowStepLayer):
             ctx.emit("agent_exists", json.dumps(record))
 
         # ── New agents ───────────────────────────────────────────────────
-        to_create = [c for c in agent_caps if not c.reuse_agent_id and c.spec]
+        to_create = [c for c in agent_caps if not c.reuse_agent_id]
+        for cap in to_create:
+            if not cap.spec:
+                # Left out, the step was saved with no agent and nothing said so.
+                from app.layers.workflow.design_layer import AgentDesignLayer
+
+                logger.warning("Step '%s' reached provisioning without a design", cap.id)
+                cap.spec = AgentDesignLayer()._minimal_spec(cap)
         if to_create:
             ctx.emit("status", f"Creating {len(to_create)} agent(s)…")
             semaphore = asyncio.Semaphore(max(1, settings.AGENT_CREATION_CONCURRENCY))

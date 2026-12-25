@@ -29,6 +29,7 @@ a cycle.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -72,6 +73,15 @@ A record is one named JSON object passed between steps, e.g. `application`,
 - Keep one type for one fact across records: an identifier that arrives as text
   in the run input (e.g. a line number "1") stays text in every record, unless a
   step's job is to convert it.
+- Rows are lists of objects with EVERY field named and typed: never JSON written
+  as text, never a list of untyped objects. A step that reads a document or a
+  file returns its rows under these field names, not under the headings printed
+  in it; put the printed heading in the field's description when you know it
+  ("HSN code as text, leading zeros kept; heading: HSN code").
+- A column the source has and a later step or table needs is in the record of
+  the step that reads the source, and in every record after it.
+- A file's or document's text is passed on whole: no length limit, no preview.
+- A date with a time is "format": "date-time"; a date alone is "format": "date".
 - Use ONE name for one fact everywhere: a field means the same thing, with the
   same name and unit, in every record that carries it.
 
@@ -86,6 +96,11 @@ whose only effect is outside the workflow.
 - A screening or validation step produces a verdict record (e.g.
   `screening_result`), not a copy of what it checked; later steps keep
   consuming the original record.
+- A step that checks data before it is written FAILS when a check fails; that
+  stops the run. Do not give its record a list of failures for a later step to
+  ignore. Only when the request wants the good rows written anyway does the
+  record list the rejected ones, with "does not stop the run" in the field's
+  description.
 - What the workflow needs from the person running it is a run-input record —
   usually one: the application, the claim, the request — with every field any
   step reads, nested where the data is nested.
@@ -99,6 +114,7 @@ whose only effect is outside the workflow.
   "capabilities": [
     {"id": "<capability id>", "consumes": ["<record>"], "produces": "<record> | null"}
   ],
+  "column_sources": {"<table>.<column>": "<record>.<field path> | fixed: … | computed: … | database: …"},
   "reasoning": "string"
 }
 """
@@ -315,13 +331,24 @@ class DataContractLayer(WorkflowDecisionLayer):
     def should_run(self, ctx: PipelineContext) -> bool:
         return super().should_run(ctx) and bool(ctx.workflow_spec.capabilities)
 
+    async def process(self, ctx: PipelineContext, next):  # noqa: A002 — the pipeline's name
+        from app.layers.workflow import written_tables
+
+        # Off the event loop: a slow platform database must not stop the server.
+        ctx.metadata[written_tables.NAMED_TABLES_KEY] = await asyncio.to_thread(
+            written_tables.find_named_tables, ctx.workflow_spec.goal)
+        return await super().process(ctx, next)
+
     def build_prompt(self, ctx: PipelineContext) -> tuple[str, str]:
+        from app.layers.workflow.written_tables import NAMED_TABLES_KEY, tables_block
+
         spec = ctx.workflow_spec
         caps = [{"id": c.id, "name": c.name, "purpose": c.purpose, "kind": c.kind,
                  "needs": c.inputs, "gives": c.outputs, "depends_on": c.depends_on}
                 for c in spec.capabilities]
         return (DATA_CONTRACT_SYSTEM_PROMPT,
-                DATA_CONTRACT_USER_PROMPT.format(goal=goal_text(spec), capabilities=json.dumps(caps, indent=2)))
+                DATA_CONTRACT_USER_PROMPT.format(goal=goal_text(spec), capabilities=json.dumps(caps, indent=2))
+                + tables_block(ctx.metadata.get(NAMED_TABLES_KEY) or {}))
 
     def apply(self, ctx: PipelineContext, data: dict) -> None:
         spec = ctx.workflow_spec
@@ -349,6 +376,9 @@ class DataContractLayer(WorkflowDecisionLayer):
                 "produces": str(produced).strip() if produced and str(produced).lower() != "null" else None,
             }
         spec.data_contract = {"records": records, "bindings": bindings}
+        sources = data.get("column_sources")
+        if isinstance(sources, dict) and sources:
+            spec.data_contract["column_sources"] = {str(k): str(v) for k, v in sources.items() if v}
         notes = _fold_extra_records(spec.capabilities, spec.data_contract)
         notes += _link_order(spec.capabilities, spec.data_contract)
         # The capabilities' loose names become the contract's records.
@@ -372,8 +402,13 @@ class DataContractLayer(WorkflowDecisionLayer):
             + (f". {len(notes)} ordering edge(s) added." if notes else ""))
 
     def postconditions(self, ctx: PipelineContext) -> list[str]:
+        from app.layers.workflow.written_tables import NAMED_TABLES_KEY, column_problems, row_problems
+
         spec = ctx.workflow_spec
-        return check_contract(spec.data_contract, spec.capabilities)
+        contract = spec.data_contract or {}
+        return (check_contract(spec.data_contract, spec.capabilities)
+                + row_problems(contract, spec.capabilities)
+                + column_problems(contract, spec.capabilities, ctx.metadata.get(NAMED_TABLES_KEY) or {}))
 
     def fallback(self, ctx: PipelineContext) -> None:
         # Without a contract the later layers work as before, from capability names.
@@ -458,13 +493,40 @@ def design_block(spec, cap) -> str:
     if consumed:
         parts.append("This agent is given these records:\n" + fit_json(
             {n: {"description": r.get("description"), "schema": r.get("schema")} for n, r in consumed.items()},
-            6000))
+            20000))
     if out:
         parts.append(f"It must answer with exactly this JSON object (the '{produced}' record):\n"
-                     + fit_json(out, 6000)
+                     + fit_json(out, 40000)
                      + "\nWrite into agent_instructions that the final answer is this JSON object, "
                        "field for field, and set output_contract_detail to the same structure.")
     return "\n".join(parts)
+
+
+def _has_rows(schema) -> bool:
+    """Whether a record holds a list of objects anywhere."""
+    if not isinstance(schema, dict):
+        return False
+    items = schema.get("items")
+    return ((isinstance(items, dict) and isinstance(items.get("properties"), dict)) or _has_rows(items)
+            or any(_has_rows(v) for v in (schema.get("properties") or {}).values()))
+
+
+#: Added to the instructions of an agent that returns rows. The o2c reader left out
+#: whole sheets and named the fields after the printed headings.
+ROW_RULES = """
+
+## Rows
+- Read every page, sheet and table you are given, to its end. Return every row, in order. Never \
+shorten, sample or summarise a list, and never write "..." for the rest.
+- Name each field as the answer's schema names it, not as the document's heading does.
+- Copy values exactly, codes and leading zeros included. Use null for a value you cannot read; never \
+guess one.
+- Before answering, count the rows of each table in the source and in your answer. They must match."""
+
+
+def row_rules(spec, cap_id: str) -> str:
+    """Rules for an agent whose record holds rows; "" for any other agent."""
+    return ROW_RULES if _has_rows(output_schema_for(spec, cap_id)) else ""
 
 
 def wiring_block(spec) -> str:

@@ -384,12 +384,16 @@ class ActivityChainCheckLayer(WorkflowStepLayer):
             if choice == "agent":
                 from app.layers.workflow.tool_gap_layer import hand_to_agent
 
+                handed = set()
                 for cid, found in failing.items():
-                    if cid in caps:
-                        hand_to_agent(ctx, caps[cid], SimpleNamespace(message=found[0]["problem"]))
+                    if cid in caps and hand_to_agent(ctx, caps[cid],
+                                                     SimpleNamespace(message=found[0]["problem"])):
+                        handed.add(cid)
                         for key in ("activity_bindings", "activity_versions", "activity_requirements"):
                             (ctx.metadata.get(key) or {}).pop(cid, None)
-                report["failures"] = []
+                kept_as_code = {cid for cid in failing if cid in caps} - handed
+                report["failures"] = [f for cid, found in _by_step(report["failures"]).items()
+                                      if cid in kept_as_code for f in found]
             break
 
         if report["failures"]:
