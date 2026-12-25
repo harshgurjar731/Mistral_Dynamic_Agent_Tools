@@ -367,6 +367,9 @@ class CapabilitySpec:
     kind: str = "agent"                 # agent | activity | connector
     mode_rationale: str = ""
     agent_needs_tools: bool = False
+    #: The user said this step is not an agent ("only step 1 is an agent"): a
+    #: build that fails is reported, never handed to an agent instead.
+    code_only: bool = False
     #: For kind "connector": the attachable connector chosen for it.
     connector_id: Optional[str] = None
 

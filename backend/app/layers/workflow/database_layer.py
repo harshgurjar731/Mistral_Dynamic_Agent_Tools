@@ -79,7 +79,12 @@ Rules:
 - "output_path" is where the result goes: for "returns": "many" the path of the list
   of records (e.g. "policy_claims.claims", or "policy_claims" when that record is
   itself a list); for "returns": "one" the path of the single record (its fields are
-  the selected columns). A write puts {{"rows_affected"}} at output_path.
+  the selected columns).
+- A write gives back only how many rows it changed ({{"rows_affected"}}; a write set also
+  one count per statement), and the later steps are built for that. The other OUTPUT
+  fields are then not expected of it: never bend a write to fill them. Only when OUTPUT
+  needs values the database makes (a new number) does a single write return them, with
+  RETURNING, each aliased to its OUTPUT field name.
 - What a write puts in each column comes from the step's INPUT: when the input
   carries a value for a column (received_at, acknowledged_by, a quantity, a note),
   write that parameter — never NOW() or a constant in its place. NOW() is only for
@@ -343,6 +348,52 @@ def tables_first(ctx: PipelineContext, cap, all_tables: dict) -> list[str]:
     return list(dict.fromkeys([*hinted, *named]))
 
 
+def settle_write_record(ctx: PipelineContext, cap_id: str, schema: dict) -> None:
+    """Make the record step ``cap_id`` produces the one its write gives back.
+
+    The contract described it before the SQL existed (a transaction id, a count per
+    table …) and a write returns row counts, so every step built for the promised
+    record failed on its input at run time. Runs before those steps are built. They are
+    also given what was written — the values the promised record would have echoed.
+    Example runs that hold the promised record no longer say what to expect from it on."""
+    from app.layers.workflow.chain_check_layer import downstream_records
+    from app.layers.workflow.data_contract_layer import contract_of
+    from app.layers.workflow.database_contract_layer import SOURCES_KEY
+    from app.layers.workflow.scenario_blueprint_layer import SCENARIO_BLUEPRINT_KEY, record_problems
+
+    spec = ctx.workflow_spec
+    contract = contract_of(spec) or {}
+    bindings = contract.get("bindings") or {}
+    writer = bindings.get(cap_id) or {}
+    record = writer.get("produces")
+    if not record or record not in contract.get("records", {}):
+        return
+    contract["records"][record]["schema"] = schema
+    (ctx.metadata.get(SOURCES_KEY) or {}).pop(record, None)
+    for reader in bindings.values():
+        if record in (reader.get("consumes") or []):
+            reader["consumes"] = list(dict.fromkeys(
+                [*reader["consumes"], *(r for r in writer.get("consumes") or [] if r != reader.get("produces"))]))
+    for run in ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or []:
+        records = run.get("records") or {}
+        value = records.get(record)
+        if record not in records or (isinstance(value, dict) and set(value) <= set(schema["properties"])
+                                     and not record_problems(spec, record, value)):
+            continue
+        for name in {record} | downstream_records(spec, record):
+            records.pop(name, None)
+
+
+def _producers(ctx: PipelineContext, steps: dict) -> dict[str, list[str]]:
+    """For each database step, the database steps whose records it reads."""
+    from app.layers.workflow.data_contract_layer import contract_of
+
+    bindings = (contract_of(ctx.workflow_spec) or {}).get("bindings") or {}
+    made_by = {(bindings.get(cid) or {}).get("produces"): cid for cid in steps}
+    return {cid: [made_by[r] for r in (bindings.get(cid) or {}).get("consumes") or []
+                  if r in made_by and made_by[r] != cid] for cid in steps}
+
+
 def field_sources(ctx: PipelineContext, cap_id: str) -> str:
     """Where each field of the step's records comes from, as agreed when the
     contract was matched to the tables (``DatabaseContractLayer``); "" without."""
@@ -386,8 +437,7 @@ class DatabaseQueryLayer(WorkflowStepLayer):
         for connection in sorted(set(steps.values())):
             await asyncio.to_thread(db_store.ensure_fresh, connection)
 
-        results = await asyncio.gather(*(self._one(ctx, by_id[cid], name) for cid, name in steps.items()),
-                                       return_exceptions=True)
+        results = await self._write_all(ctx, steps, by_id)
         bindings = ctx.metadata.setdefault("activity_bindings", {})
         bound = ctx.metadata.setdefault("database_query_bindings", {})
         catalogue = spec.inventory.setdefault("activities", [])
@@ -418,6 +468,21 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                                "sql": q["sql"], "mode": q["mode"], "returns": q["returns"],
                                "tested": result.get("tested", False)})
                 continue
+            from app.layers.codegen import v3
+
+            if cap.code_only and v3.enabled():
+                # The user said this step is not an agent: code that reaches the
+                # database through the gateway is built for it (ActivityGapLayer).
+                cap.mode_rationale = (f"Works on {connection}; no single SQL statement could be written for it "
+                                      f"({result.get('error', '')[:200]}), so it is built as code.")
+                issues.append({"severity": "warning", "code": "database.code", "step_id": cid, "field": "type",
+                               "message": f"'{cap.name}' is built as code on {connection}, not as one SQL "
+                                          f"statement: {result.get('error', 'no statement')[:300]}"})
+                emit_sublayer(ctx, self.name, f"query:{cid}", "failed", label=f"Query for {cap.name}",
+                              summary="Built as code instead", error=str(result.get("error", ""))[:300])
+                report.append({"capability": cid, "connection": connection, "built_as_code": True,
+                               "error": result.get("error", "")})
+                continue
             # No sound statement: an agent with the database tools does the step.
             cap.kind, cap.agent_needs_tools = "agent", True
             cap.mode_rationale = (f"Reads {connection}; no single SQL statement could be written "
@@ -435,14 +500,41 @@ class DatabaseQueryLayer(WorkflowStepLayer):
 
         ctx.emit("database_queries", json.dumps({"queries": report}, default=str))
         ok = sum(1 for r in report if r.get("name"))
+        to_agent = sum(1 for r in report if r.get("handed_to_agent"))
+        as_code = sum(1 for r in report if r.get("built_as_code"))
         ctx.set_layer_summary(self.name, f"{ok} database query step(s) written"
-                              + (f", {len(report) - ok} handed to an agent" if len(report) > ok else "")
+                              + (f", {to_agent} handed to an agent" if to_agent else "")
+                              + (f", {as_code} left to be built as code" if as_code else "")
                               + ".")
         return await next(ctx)
+
+    async def _write_all(self, ctx: PipelineContext, steps: dict, by_id: dict) -> list:
+        """Every step's statement, at the same time — except that a step reading another
+        database step's record waits for it, to be written for what that one returns."""
+        from app.layers.workflow.chain_check_layer import data_order
+
+        before = _producers(ctx, steps)
+        tasks: dict[str, asyncio.Task] = {}
+
+        async def one(cid: str) -> dict:
+            earlier = [tasks[p] for p in before[cid] if p in tasks]
+            if earlier:
+                await asyncio.wait(earlier)
+            result = await self._one(ctx, by_id[cid], steps[cid])
+            if result.get("write_record"):
+                settle_write_record(ctx, cid, result["write_record"])
+            return result
+
+        # In data order, so that a step only ever waits for one already started.
+        for cid in [c for c in data_order(ctx.workflow_spec) if c in steps]:
+            tasks[cid] = asyncio.create_task(one(cid))
+        done = dict(zip(tasks, await asyncio.gather(*tasks.values(), return_exceptions=True)))
+        return [done[cid] for cid in steps]
 
     async def _one(self, ctx: PipelineContext, cap, connection: str) -> dict:
         from app.core.decision import decide, parse_json
         from app.db_connections import engines, queries, store
+        from app.gateway.adapters import sql_guard
         from app.layers.workflow.data_contract_layer import input_schema_for, output_schema_for
 
         spec = ctx.workflow_spec
@@ -495,6 +587,18 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                 feedback = f"\nYOUR LAST STATEMENT WAS REJECTED: {last_error}. Fix it."
                 continue
             param_map = data.get("param_map") if isinstance(data.get("param_map"), dict) else {}
+            returns, output_path = str(data.get("returns") or "many"), ""
+            gives, write_record, returned = output_schema, None, []
+            if output_schema:
+                output_path = str(data.get("output_path") or "")
+                if kind != "read":
+                    statements = sql_guard.inspect(sql, info.get("engine_key") or "postgresql",
+                                                   allow_write_set=True, max_statements=_write_set_limit())
+                    write_record, returned = queries.write_result_schema(statements), statements[0].returned
+                if write_record:
+                    # What the write gives back, under the record's name — not what was promised.
+                    returns, output_path = "one", output_schema["required"][0]
+                    gives = {**output_schema, "properties": {output_path: write_record}}
             problems = (queries.check_param_map(sql, param_map, input_schema) if input_schema else [])
             if not problems:
                 problems = await asyncio.to_thread(_domain_problems, connection, sql)
@@ -502,11 +606,13 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                 problems = await asyncio.to_thread(_semantic_problems, connection, sql, cap, input_schema)
             tested = False
             if not problems and url:
-                draft = {"sql": sql, "connection_name": connection, "returns": str(data.get("returns") or "many"),
-                         "output_path": str(data.get("output_path") or "") if output_schema else "",
-                         "output_schema": output_schema, "param_map": param_map}
+                draft = {"sql": sql, "connection_name": connection, "returns": returns,
+                         "output_path": output_path, "output_schema": gives, "param_map": param_map}
                 problems, tested = await asyncio.to_thread(
                     _check_statement, draft, kind, url, info.get("schema_name") or "", all_tables)
+                if not problems and returned and not write_record:
+                    problems = [f"{p}; or leave RETURNING out, and the step gives its row count"
+                                for p in queries.column_problems(draft, returned)]
             if problems:
                 last_error = "; ".join(problems)
                 feedback = (f"\nYOUR LAST STATEMENT FAILED:\n{sql}\nPROBLEM: {last_error}\n"
@@ -525,19 +631,18 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                 q = await asyncio.to_thread(
                     queries.save, name_hint=cap.name, connection_name=connection, sql=sql,
                     description=str(data.get("description") or cap.purpose)[:600],
-                    input_schema=input_schema, output_schema=output_schema,
-                    returns=str(data.get("returns") or "many"),
+                    input_schema=input_schema, output_schema=gives, returns=returns,
                     workflow_name=spec.workflow_name or "", capability_id=cap.id,
                     param_map=param_map if input_schema else None,
-                    output_path=str(data.get("output_path") or "") if output_schema else "",
-                    contract_input=bool(input_schema))
+                    output_path=output_path, contract_input=bool(input_schema))
             except queries.QueryError as e:
                 last_error = str(e)
                 feedback = f"\nYOUR LAST STATEMENT COULD NOT BE SAVED: {last_error}. Fix it."
                 continue
             if probe:
                 await asyncio.to_thread(_save_probe, connection, q["name"], probe)
-            return {"query": q, "tested": tested, **({"probe": probe} if probe else {}),
+            return {"query": q, "tested": tested, "write_record": write_record,
+                    **({"probe": probe} if probe else {}),
                     "process_refs": process_knowledge.applied_refs(stage_text, data.get("process_refs"))}
         return {"error": last_error or "no statement was written"}
 

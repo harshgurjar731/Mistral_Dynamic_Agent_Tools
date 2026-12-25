@@ -69,6 +69,8 @@ class StatementInfo:
     writes: list = field(default_factory=list)  # [{"table", "action"}]
     natural: bool = False                       # repeating it has no further effect
     returning: bool = False
+    #: The statement's own RETURNING columns, by name; empty when there are none or it says ``*``.
+    returned: list = field(default_factory=list)
     parsed: bool = True                         # False: the legacy classifier decided
     reason: str = ""
 
@@ -216,6 +218,9 @@ def _from_tree(tree, sql: str) -> StatementInfo:
         info.writes = writes
         info.natural = natural
         info.returning = tree.find(exp.Returning) is not None or bool(re.search(r"\boutput\s+inserted\b", sql, re.I))
+        own = tree.args.get("returning")
+        names = [e.alias_or_name for e in own.expressions] if own is not None else []
+        info.returned = names if all(n and n != "*" for n in names) else []
         written = {w["table"] for w in writes}
         info.reads = [t for t in reads if t not in written]
         return info
@@ -229,6 +234,11 @@ def _from_tree(tree, sql: str) -> StatementInfo:
         return StatementInfo(sql=sql, kind="forbidden",
                              reason=f"{type(tree).__name__} statements are not run from a workflow")
     return info
+
+
+def written_table(info: StatementInfo) -> str:
+    """The table(s) a write statement changes, as one name ("" when not known)."""
+    return ", ".join(dict.fromkeys(w["table"] for w in info.writes if w.get("table")))
 
 
 def inspect_one(sql: str, engine: str) -> StatementInfo:

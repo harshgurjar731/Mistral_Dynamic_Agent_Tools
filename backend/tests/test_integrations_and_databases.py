@@ -133,10 +133,13 @@ def test_a_query_activity_fits_the_data_contract(dbs):
     assert out["data"] == {"policy_claims": {"claims": [{"id": 1, "amount": 120.5}]}}
     missing = json.loads(queries.execute(q["name"], {"claim_request": {}}))
     assert missing["status"] == "error" and "claim_request.policy_id" in missing["message"]
-    # The same statement again is the same activity; a parameter the input lacks is refused.
-    assert queries.save(name_hint="Open claims", connection_name="CLAIMS_DB", sql=q["sql"],
-                        input_schema=contract_in, param_map=q["param_map"],
-                        contract_input=True)["name"] == q["name"]
+    # The same statement with the same input and output is the same activity. One that puts its
+    # result elsewhere is another: reused, it would answer in a shape its step does not read.
+    again = dict(name_hint="Open claims", connection_name="CLAIMS_DB", sql=q["sql"],
+                 input_schema=contract_in, param_map=q["param_map"], contract_input=True)
+    assert queries.save(**again, output_path="policy_claims.claims")["name"] == q["name"]
+    assert queries.save(**again)["name"] == "dbq_open_claims_2"
+    # A parameter the input lacks is refused.
     with pytest.raises(queries.QueryError):
         queries.save(name_hint="bad", connection_name="CLAIMS_DB",
                      sql="SELECT * FROM claims WHERE id = :claim_id", input_schema=contract_in,

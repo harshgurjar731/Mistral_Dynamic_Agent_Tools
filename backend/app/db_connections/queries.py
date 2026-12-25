@@ -85,6 +85,37 @@ def output_schema_for(columns: list[dict], *, returns: str, mode: str) -> dict:
         "required": ["rows", "row_count"]}
 
 
+def write_result_schema(statements: list) -> Optional[dict]:
+    """The record a write gives back, from its parsed ``statements``
+    (``sql_guard.inspect``) — what ``SqlAdapter`` returns, field for field.
+    None when the statement returns rows of its own (RETURNING): those are the record."""
+    from app.gateway.adapters import sql_guard
+
+    total = {"type": "integer", "description": "Rows the write added, changed or removed, in total"}
+    if len(statements) == 1:
+        if statements[0].returning or not statements[0].writes:
+            return None
+        return {"type": "object", "properties": {"rows_affected": total}, "required": ["rows_affected"]}
+    order = "; ".join(f"s{i} {sql_guard.written_table(s) or 'write'}" for i, s in enumerate(statements, 1))
+    entry = {
+        "id": {"type": "string", "description": "The statement: s1, s2, … in the order they run"},
+        "table": {"type": "string", "description": "The table the statement writes"},
+        "rows_affected": {"type": "integer", "description": "Rows this statement added, changed or removed; "
+                                                            "a row skipped because it exists is not counted"}}
+    returned = {c: f"s{i}" for i, s in enumerate(statements, 1) for c in s.returned}
+    if returned:
+        entry["returning"] = {
+            "type": "array", "description": "The rows a statement returned; empty for one that returns none",
+            "items": {"type": "object", "properties": {
+                c: {"type": ["string", "number", "boolean", "null"], "description": f"{c}, returned by {s}"}
+                for c, s in returned.items()}}}
+    return {"type": "object", "required": ["rows_affected", "statements"], "properties": {
+        "rows_affected": total,
+        "statements": {"type": "array", "description": f"One entry per statement, in this order: {order}",
+                       "items": {"type": "object", "properties": entry,
+                                 "required": ["id", "table", "rows_affected"]}}}}
+
+
 #: ``:s1.receipt_id`` — a write set's reference to statement 1's RETURNING
 #: column, filled by the gateway, not by the step's input.
 _RETURNING_REF = re.compile(r"(?<![:\w]):s\d+\.[A-Za-z_][A-Za-z0-9_]*")
@@ -191,7 +222,8 @@ def save(*, name_hint: str, connection_name: str, sql: str, description: str = "
          workflow_name: str = "", capability_id: str = "",
          param_map: Optional[dict] = None, output_path: str = "",
          contract_input: bool = False) -> dict:
-    """Save (or reuse an identical) query activity. Raises :class:`QueryError`.
+    """Save a query activity, or reuse an identical one: the same statement with the
+    same input and output. Raises :class:`QueryError`.
 
     ``contract_input``: ``input_schema`` is the step's data-contract input (its
     records), kept as it is, and ``param_map`` says where in it each statement
@@ -222,7 +254,10 @@ def save(*, name_hint: str, connection_name: str, sql: str, description: str = "
     try:
         existing = db.query(DatabaseQuery).filter(DatabaseQuery.name.like(f"{base}%")).all()
         for row in existing:
-            if row.sql.strip() == sql.strip() and row.connection_name == conn["name"]:
+            if row.sql.strip() == sql.strip() and row.connection_name == conn["name"] and \
+                    _loads(row.input_schema) == schema_in and _loads(row.output_schema) == schema_out and \
+                    _loads(row.param_map) == param_map and \
+                    (row.output_path or "") == (output_path or "").strip()[:200]:
                 return to_dict(row)
         taken = {r.name for r in existing}
         name, n = base, 2

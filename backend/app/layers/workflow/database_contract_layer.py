@@ -147,6 +147,13 @@ For every record under RECORDS TO ALIGN, return its revised JSON Schema:
   database step PRODUCES — or, when a later step cannot do without it, keep it
   NOT required, with a description saying the database does not hold it. Never
   invent a table or column.
+- A QUERY step that only WRITES gives back how many rows it changed and nothing else:
+  the record it PRODUCES is {"rows_affected": integer} — plus, when it writes several
+  tables, "statements": a list of {"id": "s1", "table", "rows_affected"} in the order
+  they are written — with the source "computed: rows changed". Drop its other fields (a
+  transaction id, a committed flag, a log, an echoed id): the later steps are given what
+  was written as well. Only values the database makes (a new number) may stay, from
+  their columns.
 - Nested lists (an order's lines) stay nested; their item fields take the item
   table's columns.
 - Every field keeps a description (meaning and unit). The record keeps its

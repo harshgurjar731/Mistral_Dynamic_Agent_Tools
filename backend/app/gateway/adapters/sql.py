@@ -362,7 +362,8 @@ class SqlAdapter:
                         if savepoint is not None and savepoint.is_active:
                             savepoint.commit()
                         returned[f"s{index}"] = rows[0] if rows else {}
-                        outcomes.append({"id": f"s{index}", "rows_affected": count, "returning": rows[:50]})
+                        outcomes.append({"id": f"s{index}", "table": sql_guard.written_table(info),
+                                         "rows_affected": count, "returning": rows[:50]})
                         for w in info.writes or [{"table": "", "action": "write"}]:
                             keys = rows[0] if rows and len(rows[0]) <= 10 else {}
                             effects.append(Effect(entity=w.get("table") or "", action=w.get("action") or "write",
