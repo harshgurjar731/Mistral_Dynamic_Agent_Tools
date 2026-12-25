@@ -1,0 +1,1680 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "L1 process knowledge template",
+  "description": "One L1 business process: who runs it, on which systems, its stages with their tasks and decisions, the rules, controls, exceptions and risks that govern it, and where it can be improved.",
+  "type": "object",
+  "required": [
+    "template_version",
+    "process",
+    "hierarchy",
+    "classification",
+    "objective",
+    "scope",
+    "triggers",
+    "end_states",
+    "actors",
+    "systems",
+    "business_rules",
+    "stages",
+    "controls",
+    "exceptions",
+    "risks",
+    "regulations",
+    "data_entities",
+    "kpis"
+  ],
+  "properties": {
+    "template_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Template version, e.g. 1.0"
+    },
+    "process": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "level",
+        "version",
+        "owner"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+          "description": "Process id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 3,
+          "description": "Display name"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "process",
+            "subprocess"
+          ],
+          "description": "Must match where the document is filed"
+        },
+        "parent_process": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+          "description": "Parent process id"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Version of this document"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "reviewed",
+            "approved"
+          ]
+        },
+        "owner": {
+          "type": "object",
+          "required": [
+            "business_owner"
+          ],
+          "properties": {
+            "business_owner": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Accountable role"
+            },
+            "department": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Department"
+            }
+          }
+        },
+        "last_reviewed": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Date, YYYY-MM-DD",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      }
+    },
+    "hierarchy": {
+      "type": "object",
+      "required": [
+        "l0",
+        "l1"
+      ],
+      "properties": {
+        "l0": {
+          "type": "string",
+          "minLength": 1,
+          "description": "End-to-end process, e.g. Order to Cash (O2C)"
+        },
+        "l1": {
+          "type": "string",
+          "minLength": 1,
+          "description": "This process"
+        },
+        "l2": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Activities, separated by semicolons"
+        },
+        "l3": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Sub-activities, separated by semicolons"
+        },
+        "hierarchy_source": {
+          "type": "string",
+          "enum": [
+            "explicit",
+            "inferred"
+          ]
+        }
+      }
+    },
+    "reference_framework": {
+      "type": "object",
+      "required": [
+        "framework"
+      ],
+      "properties": {
+        "framework": {
+          "type": "string",
+          "minLength": 1,
+          "description": "e.g. APQC PCF v8.0 (cross-industry)"
+        },
+        "reference_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "e.g. 3.5.4"
+        },
+        "reference_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name in the framework"
+        }
+      }
+    },
+    "classification": {
+      "type": "object",
+      "required": [
+        "industry",
+        "domain"
+      ],
+      "properties": {
+        "industry": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Industry label as it appears on the Processes page"
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Domain label"
+        },
+        "subdomain": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Subdomain label"
+        },
+        "process": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Process label"
+        },
+        "subprocess": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Subprocess labels"
+        }
+      },
+      "description": "Where the process is filed"
+    },
+    "objective": {
+      "type": "string",
+      "minLength": 10,
+      "description": "What the process achieves, in one or two sentences"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "How the process works, in one paragraph"
+    },
+    "jurisdiction": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Countries in scope and the legal limits that apply"
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "in_scope",
+        "out_of_scope"
+      ],
+      "properties": {
+        "in_scope": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Something this process covers"
+          },
+          "minItems": 1
+        },
+        "out_of_scope": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Something handled elsewhere, and where"
+          }
+        }
+      }
+    },
+    "triggers": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What starts the process (type; source)"
+      },
+      "minItems": 1
+    },
+    "end_states": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The state of the work when the process ends here"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "success",
+              "rejected",
+              "escalated",
+              "cancelled"
+            ]
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "actors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Display name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "human",
+              "system",
+              "agent",
+              "external"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Role title"
+          },
+          "department": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Department"
+          },
+          "responsibilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "One responsibility"
+            }
+          },
+          "authority_limits": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What this actor may or may not decide"
+            }
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "systems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_system_of_record",
+          "integration",
+          "operations"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "System name"
+          },
+          "is_system_of_record": {
+            "type": "boolean"
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Data entity name from `data_entities`"
+            }
+          },
+          "integration": {
+            "type": "string",
+            "minLength": 1,
+            "description": "How it is reached, e.g. api, file, email"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "description",
+                "type"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                  "description": "Operation id, e.g. create_sales_order"
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "What the operation does"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "write",
+                    "execute"
+                  ]
+                },
+                "inputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Input name"
+                  }
+                },
+                "outputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Output name"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Channel, variant or jurisdiction"
+          },
+          "baseline_risk": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 1,
+            "description": "How the process differs here"
+          }
+        }
+      }
+    },
+    "document_requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "purpose",
+          "accepted_documents",
+          "mandatory"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Why the document is needed"
+          },
+          "accepted_documents": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Document type"
+            },
+            "minItems": 1
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "e.g. PDF, EDI"
+            }
+          },
+          "mandatory": {
+            "type": "boolean"
+          },
+          "max_age_days": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "null when not stated"
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Segment ids it applies to; empty for all"
+            },
+            "description": "Segment ids it applies to; empty for all"
+          }
+        }
+      }
+    },
+    "business_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "type",
+          "logic",
+          "applies_to"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "Rule id, e.g. br_1_7b_price_tolerance"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The rule in words"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "validation",
+              "eligibility",
+              "threshold",
+              "routing",
+              "scheduling",
+              "calculation"
+            ]
+          },
+          "logic": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The rule as a condition"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Named thresholds, e.g. price_tolerance_pct: 5"
+          },
+          "applies_to": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Stage or activity ids"
+            },
+            "minItems": 1,
+            "description": "Stage or activity ids"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the rule comes from"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "purpose",
+          "sequence",
+          "depends_on",
+          "actor_type",
+          "actor",
+          "inputs",
+          "outputs",
+          "activities",
+          "controls"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "Stage id, e.g. stage_1_2_2_validate_order"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "description": "Stage name"
+          },
+          "level": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Level in the hierarchy, e.g. L3"
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 5,
+            "description": "What the stage achieves"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Stage ids that must finish first"
+            },
+            "description": "Stage ids that must finish first"
+          },
+          "actor_type": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "human",
+              "system"
+            ],
+            "description": "Who performs the stage in the workflow being built"
+          },
+          "actor": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "Actor id from `actors`"
+          },
+          "is_oversight_point": {
+            "type": "boolean",
+            "description": "A person reviews here before the work continues"
+          },
+          "current_state": {
+            "type": "object",
+            "required": [
+              "actor_type",
+              "actor",
+              "automation_type"
+            ],
+            "properties": {
+              "actor_type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "human",
+                  "system"
+                ]
+              },
+              "actor": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                "description": "Actor id from `actors`"
+              },
+              "automation_type": {
+                "type": "string",
+                "enum": [
+                  "manual",
+                  "workflow_enabled",
+                  "partially_automated",
+                  "fully_system_automated"
+                ]
+              },
+              "manual_activity_type": {
+                "type": "string",
+                "enum": [
+                  "data_entry",
+                  "review",
+                  "approval",
+                  "exception_handling",
+                  "communication",
+                  "decision_making",
+                  "none"
+                ]
+              },
+              "manual_activity_description": {
+                "type": "string",
+                "minLength": 1,
+                "description": "How the work is done today"
+              },
+              "effort": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Time or FTE, or 'Not stated in source'"
+              }
+            },
+            "description": "How the stage runs today"
+          },
+          "target_state": {
+            "type": "object",
+            "required": [
+              "actor_type",
+              "actor",
+              "oversight_mode"
+            ],
+            "properties": {
+              "actor_type": {
+                "type": "string",
+                "enum": [
+                  "agent",
+                  "human",
+                  "system"
+                ]
+              },
+              "actor": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                "description": "Actor id from `actors`"
+              },
+              "oversight_mode": {
+                "type": "string",
+                "enum": [
+                  "human_in_the_loop",
+                  "human_on_the_loop",
+                  "automated"
+                ]
+              },
+              "opportunity": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                "description": "Opportunity id from `transformation_opportunities`"
+              }
+            },
+            "description": "How the stage should run"
+          },
+          "systems": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "System ids from `systems`"
+            },
+            "description": "System ids from `systems`"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Data entity name from `data_entities`"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Data entity name from `data_entities`"
+            }
+          },
+          "activities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "sequence",
+                "description",
+                "actor",
+                "automation_type"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                  "description": "Activity id, e.g. a_1_2_1_1_receive_order"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Task name"
+                },
+                "sequence": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "What is done, in one or two sentences"
+                },
+                "actor": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                  "description": "Actor id from `actors`"
+                },
+                "system_operations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                    "description": "Operation ids from `systems[].operations`"
+                  },
+                  "description": "Operation ids from `systems[].operations`"
+                },
+                "business_rules": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                    "description": "Rule ids from `business_rules`"
+                  },
+                  "description": "Rule ids from `business_rules`"
+                },
+                "automation_type": {
+                  "type": "string",
+                  "enum": [
+                    "manual",
+                    "workflow_enabled",
+                    "partially_automated",
+                    "fully_system_automated"
+                  ]
+                },
+                "manual_activity_type": {
+                  "type": "string",
+                  "enum": [
+                    "data_entry",
+                    "review",
+                    "approval",
+                    "exception_handling",
+                    "communication",
+                    "decision_making",
+                    "none"
+                  ]
+                },
+                "evidence": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Source document, section or row"
+                }
+              }
+            },
+            "minItems": 1,
+            "description": "The tasks of the stage, in order"
+          },
+          "decision": {
+            "type": "object",
+            "required": [
+              "question",
+              "outcomes"
+            ],
+            "properties": {
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The decision made at the end of the stage"
+              },
+              "decided_by": {
+                "type": "string",
+                "enum": [
+                  "human",
+                  "rule",
+                  "agent"
+                ]
+              },
+              "outcomes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "label",
+                    "condition"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Outcome name"
+                    },
+                    "condition": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "When this outcome applies, with any threshold"
+                    },
+                    "next_stage": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                      "description": "Stage id the work goes to. Leave out when the outcome ends the process"
+                    },
+                    "end_state": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                      "description": "End state id from `end_states`. Only when the outcome ends the process"
+                    }
+                  }
+                },
+                "minItems": 2
+              }
+            }
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Control ids from `controls`"
+            },
+            "description": "Control ids from `controls`"
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Exception ids from `exceptions`"
+            },
+            "description": "Exception ids from `exceptions`"
+          },
+          "kpis": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "KPI ids from `kpis`"
+            },
+            "description": "KPI ids from `kpis`"
+          },
+          "sla": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Time limit, or 'Not stated in source'"
+          },
+          "agent_design": {
+            "type": "object",
+            "required": [
+              "applicable"
+            ],
+            "properties": {
+              "applicable": {
+                "type": "boolean",
+                "description": "Whether an agent performs this stage in the target state"
+              },
+              "goal": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What the agent must achieve"
+              },
+              "instructions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "One instruction, in order"
+                }
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                  "description": "Operation ids from `systems[].operations`"
+                },
+                "description": "Operation ids from `systems[].operations`"
+              },
+              "knowledge_sources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Policy, rule or register the agent relies on"
+                }
+              },
+              "guardrails": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Something the agent must never do"
+                }
+              },
+              "confidence_threshold": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Threshold, and what happens below it"
+              },
+              "escalate_to": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                "description": "Actor id from `actors`"
+              },
+              "escalation_triggers": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "When the agent hands over to a person"
+                }
+              },
+              "output_schema": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Name of the data entity it produces"
+              }
+            }
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 1,
+            "description": "RACI, framework mapping and other remarks"
+          }
+        }
+      },
+      "minItems": 1,
+      "description": "The stages of the process, in order"
+    },
+    "controls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "mandatory",
+          "applies_to"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "Control id, e.g. ctl_duplicate_po_check"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 5,
+            "description": "What must hold"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "preventive",
+              "detective",
+              "corrective"
+            ]
+          },
+          "enforcement": {
+            "type": "string",
+            "enum": [
+              "system_enforced",
+              "manual"
+            ]
+          },
+          "mandatory": {
+            "type": "boolean",
+            "description": "true: a workflow with no step covering it is flagged"
+          },
+          "applies_to": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Stage ids from `stages`"
+            },
+            "minItems": 1,
+            "description": "Stage ids from `stages`"
+          },
+          "applies_to_activities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Activity ids where it is carried out"
+            },
+            "description": "Activity ids where it is carried out"
+          },
+          "regulation": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "Regulation id from `regulations`"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "condition",
+          "handling",
+          "applies_to"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "condition": {
+            "type": "string",
+            "minLength": 3,
+            "description": "What goes wrong"
+          },
+          "handling": {
+            "type": "string",
+            "minLength": 3,
+            "description": "What to do about it"
+          },
+          "route_to": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "Actor id from `actors`"
+          },
+          "applies_to": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Stage ids from `stages`"
+            },
+            "minItems": 1,
+            "description": "Stage ids from `stages`"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "severity",
+          "mitigation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 5,
+            "description": "What could happen"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "compliance",
+              "fraud",
+              "financial",
+              "operational",
+              "ai_model"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          },
+          "mitigation": {
+            "type": "string",
+            "minLength": 1,
+            "description": "How it is reduced"
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Control ids from `controls`"
+            },
+            "description": "Control ids from `controls`"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "regulations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "requirement"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Regulation or standard"
+          },
+          "requirement": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What it demands of this process"
+          }
+        }
+      }
+    },
+    "data_entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "fields"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "Entity name, as used in stage inputs and outputs"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the record is"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "name (type, required or optional): meaning or allowed values"
+            },
+            "minItems": 1
+          },
+          "system_of_record": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "System id from `systems`"
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "public",
+              "internal",
+              "confidential",
+              "restricted"
+            ]
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "retention": {
+      "type": "object",
+      "required": [
+        "period"
+      ],
+      "properties": {
+        "period": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How long records are kept, by type and country"
+        },
+        "basis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Legal basis"
+        }
+      }
+    },
+    "kpis": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "unit",
+          "target"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "KPI name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "cycle_time",
+              "quality",
+              "productivity",
+              "throughput",
+              "cost"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What is measured"
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1,
+            "description": "e.g. %, days"
+          },
+          "baseline": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Current value or benchmark, or 'Not stated in source'"
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Target value, or 'TBD'"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "gap_analysis": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "applies_to",
+          "gap_type",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "applies_to": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Stage or activity ids"
+            },
+            "minItems": 1,
+            "description": "Stage or activity ids"
+          },
+          "gap_type": {
+            "type": "string",
+            "minLength": 1,
+            "description": "e.g. excessive_manual_work, rework_loop, data_quality"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What falls short today"
+          },
+          "impact": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What it costs"
+          },
+          "reference_benchmark": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What good looks like"
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Source"
+          }
+        }
+      }
+    },
+    "transformation_opportunities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "applies_to",
+          "description",
+          "category"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "applies_to": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Stage or activity ids"
+            },
+            "minItems": 1,
+            "description": "Stage or activity ids"
+          },
+          "addresses_gaps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "Gap ids from `gap_analysis`"
+            },
+            "description": "Gap ids from `gap_analysis`"
+          },
+          "business_pain_point": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The problem it solves"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "description": "e.g. artificial_intelligence, intelligent_document_processing, process_mining"
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "assist",
+              "augment",
+              "automate",
+              null
+            ]
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "description": "e.g. agentic_ai_enabled, copilot_enabled"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What would change"
+          },
+          "expected_benefits": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Benefits"
+          },
+          "kpis_impacted": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "description": "KPI ids from `kpis`"
+            },
+            "description": "KPI ids from `kpis`"
+          },
+          "feasibility": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "responsible_ai_controls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "e.g. transparency, reliability"
+            }
+          },
+          "risk_tier": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "oversight_mode": {
+            "type": "string",
+            "enum": [
+              "human_in_the_loop",
+              "human_on_the_loop",
+              "automated"
+            ]
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What must be true"
+            }
+          },
+          "evidence": {
+            "type": "object",
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Source"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "explicit",
+                  "derived",
+                  "inferred"
+                ]
+              },
+              "confidence": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "subprocesses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "stage"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Subprocess name"
+          },
+          "level": {
+            "type": "string",
+            "minLength": 1,
+            "description": "e.g. L3"
+          },
+          "stage": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "Stage id it expands"
+          }
+        }
+      }
+    },
+    "related_processes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "relationship",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+            "description": "lower_snake_case identifier"
+          },
+          "relationship": {
+            "type": "string",
+            "enum": [
+              "upstream",
+              "downstream",
+              "shared_data",
+              "shared_control"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What passes between them"
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "sources"
+      ],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Source document"
+          },
+          "minItems": 1
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "confidence_explanation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why"
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "description": "An assumption made while documenting"
+      }
+    },
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "description": "A question still to be answered"
+      }
+    },
+    "glossary": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

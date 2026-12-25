@@ -56,12 +56,25 @@ def _issue(
 # ── Per-step checks ────────────────────────────────────────────────────────
 
 
+def lacks_agent(step: WorkflowStep) -> bool:
+    """True for an agent step with nothing to run: no agent, and no inline model or instructions."""
+    cfg = step.config or {}
+    return (step.type == StepType.AGENT
+            and not any(str(cfg.get(k) or "").strip() for k in ("agent_id", "model", "instructions")))
+
+
+def missing_agent_message(step_ids: list[str]) -> str:
+    """What to tell the user when these agent steps have no agent."""
+    named = ", ".join(f"'{s}'" for s in step_ids)
+    return (f"No agent is assigned to step{'s' if len(step_ids) > 1 else ''} {named}. Open the workflow "
+            f"in the builder, choose or create an agent for {'each' if len(step_ids) > 1 else 'it'}, "
+            "save, then run it again.")
+
+
 def _validate_agent_step(step: WorkflowStep) -> Iterable[ValidationIssue]:
     cfg = step.config or {}
-    agent_id = cfg.get("agent_id")
-    has_inline = cfg.get("model") or cfg.get("instructions")
 
-    if not agent_id and not has_inline:
+    if lacks_agent(step):
         yield _issue(
             "error", "agent.missing_binding",
             "Agent step must reference an existing agent, or define a model and instructions inline.",

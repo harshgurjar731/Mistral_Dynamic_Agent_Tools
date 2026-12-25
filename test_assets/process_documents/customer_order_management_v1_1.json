@@ -1,0 +1,3662 @@
+{
+  "template_version": "1.0",
+  "process": {
+    "id": "customer_and_order_management",
+    "name": "Customer & Order Management",
+    "level": "process",
+    "parent_process": "order_to_cash",
+    "version": "1.1",
+    "status": "reviewed",
+    "owner": {
+      "business_owner": "Customer Service / Order Desk Lead (co-owned with Sales Operations & Pricing and the Master-Data Lead)",
+      "department": "Customer Service / Order Management"
+    },
+    "last_reviewed": "2026-12-23"
+  },
+  "hierarchy": {
+    "l0": "Order to Cash (O2C)",
+    "l1": "Customer & Order Management (Component 1)",
+    "l2": "1.1 Customer & commercial master data; 1.2 Order capture & confirmation",
+    "l3": "1.1.1 Set up and maintain customer master; 1.1.2 Maintain pricing, contracts and payment terms; 1.2.1 Receive and enter customer orders; 1.2.2 Validate order; 1.2.3 Confirm order and manage changes",
+    "hierarchy_source": "explicit"
+  },
+  "reference_framework": {
+    "framework": "APQC PCF v8.0 (cross-industry)",
+    "reference_id": "3.5.4",
+    "reference_name": "Manage sales orders"
+  },
+  "classification": {
+    "industry": "Cross-industry (manufacturing, distribution, CPG)",
+    "domain": "Finance & Commercial Operations",
+    "subdomain": "Order to Cash",
+    "process": "Customer & Order Management",
+    "subprocess": "Customer & commercial master data; Order capture & confirmation"
+  },
+  "objective": "Decide who the customer is and on what terms the company sells, and turn each customer purchase order into a validated, acknowledged sales order released to credit check and fulfilment, keeping customer and price data accurate so that downstream billing, collections and deductions work is minimised.",
+  "description": "The component has two activities, 5 sub-activities and 20 tasks. Activity 1.1 maintains customer master records (legal entity, tax ID, bank details, partner roles, sanctions screening, maker-checker approval) and commercial master data (prices, discounts, rebates, promotions, payment terms). Activity 1.2 receives purchase orders from EDI, portals/web shops, email, PDF, phone and sales reps; keys and maps non-electronic orders; creates a draft sales order (automatically for EDI/portal); checks completeness, price vs PO, availability (ATP) and credit; resolves mismatches; sends an acknowledgement (EDI 855/ORDRSP, email, portal); releases the order to fulfilment; and handles changes, cancellations, backorders and status enquiries.",
+  "jurisdiction": "India and the European Union. India: payment terms follow MSMED Act limits (15 days, or 45 days with a written agreement, for registered micro and small enterprises); customer GSTIN is a required field for e-invoices; e-invoicing is mandatory once aggregate turnover (all GSTINs under one PAN) has exceeded ₹5 crore in any year since 2017-18 and then applies permanently; taxpayers with turnover ≥ ₹10 crore must report invoices to the government portal within 30 days; e-invoices can be cancelled only within 24 hours; sanctions screening against UN Security Council lists (India-specific lists to be confirmed with Legal). EU: B2B payment terms over 60 days only if expressly agreed and not grossly unfair; customer records must hold a valid VAT ID; ViDA (adopted 11 March 2025) introduces cross-border digital reporting from 1 July 2030 with EN 16931 invoices issued within 10 days and a central EU system replacing VIES; national e-invoicing mandates in Germany, Belgium, Poland, France and Spain start in 2026 or 2027; sanctions screening against the EU Consolidated Financial Sanctions List (includes UN listings). SOX/COSO-style internal controls, IFRS 15 and GDPR apply. US OFAC rules apply only where there is a US nexus.",
+  "scope": {
+    "in_scope": [
+      "Customer master set-up, change and approval incl. partner roles (sold-to, ship-to, bill-to, payer), tax and bank details",
+      "Legal-entity, tax ID and bank-detail validation; sanctions and export-control screening",
+      "Capture and loading of prices, discounts, rebates, promotions and payment terms as ERP conditions; approval of non-standard terms",
+      "Periodic clean-up of expired prices and agreements",
+      "Order receipt from EDI 850/ORDERS, portal/web shop, email, PDF, phone and sales reps",
+      "Extraction, keying and mapping of order data (customer part numbers, ship-to, unit of measure)",
+      "Draft sales order creation incl. duplicate-PO check",
+      "Completeness, price-vs-PO, availability (ATP) checks and trigger of the automatic credit check",
+      "Resolution of price/term mismatches with Sales/Pricing",
+      "Order acknowledgement (EDI 855/ORDRSP, email, portal) and release to fulfilment",
+      "Order changes and cancellations (EDI 860, email, phone), backorders and status enquiries",
+      "Process variants: sell from stock, make/configure-to-order, third-party/drop ship, quote/contract-based, self-service portal, intercompany, down payment, free-of-charge"
+    ],
+    "out_of_scope": [
+      "Credit decisions and credit-block handling (Component 2 – Credit Management, incl. 2.2.1)",
+      "Picking, packing and shipping (run by the warehouse; Component 3 covers the interface)",
+      "Billing and invoice issuance (Component 4)",
+      "Dispute and deduction resolution (Component 6)",
+      "Revenue accounting (Component 8)",
+      "Production and supply planning (interface only)"
+    ]
+  },
+  "triggers": [
+    "A new customer is won and a customer set-up request with supporting documents is raised (id: customer_won; type: upstream_process; source: sales_account_manager (CRM))",
+    "A change to an existing customer record (bank details, payer, terms, addresses) is requested (id: customer_master_change_requested; type: manual; source: sales_account_manager / cs_order_entry_rep)",
+    "A signed contract, quotation or price agreement is available for loading into the system (id: commercial_deal_agreed; type: upstream_process; source: cpq / clm)",
+    "Sanctions or export-control lists change, requiring re-screening of existing customers (id: sanctions_list_updated; type: event; source: third_party_data_registers)",
+    "Regular review of prices and agreements to remove expired ones (id: price_review_cycle; type: schedule; source: pricing_sales_ops)",
+    "A customer purchase order arrives via EDI 850/ORDERS, portal/web shop, email, PDF, phone or sales rep (id: purchase_order_received; type: event; source: customer)",
+    "Customer requests an order change or cancellation (EDI 860, email, phone) (id: order_change_or_cancellation_received; type: event; source: customer)",
+    "Customer asks about order or backorder status (id: order_status_enquiry_received; type: event; source: customer)"
+  ],
+  "end_states": [
+    {
+      "id": "customer_master_approved",
+      "description": "Customer record created/updated with partner roles, validated, screened and approved by a second person with audit log",
+      "type": "success"
+    },
+    {
+      "id": "customer_master_rejected",
+      "description": "Customer set-up or change rejected (failed validation, sanctions match or approver rejection)",
+      "type": "rejected"
+    },
+    {
+      "id": "commercial_conditions_active",
+      "description": "Agreed prices, discounts, rebates and payment terms loaded and active in the ERP before first order",
+      "type": "success"
+    },
+    {
+      "id": "order_released_to_fulfilment",
+      "description": "Order validated, credit-released, acknowledged to the customer and released to fulfilment (delivery-due item to Component 3)",
+      "type": "success"
+    },
+    {
+      "id": "order_credit_blocked",
+      "description": "Order blocked by the automatic credit check and handed off to Credit Management (Component 2)",
+      "type": "escalated"
+    },
+    {
+      "id": "duplicate_po_stopped",
+      "description": "Duplicate purchase order detected and stopped before a sales order is created",
+      "type": "rejected"
+    },
+    {
+      "id": "order_cancelled",
+      "description": "Order cancelled at customer request",
+      "type": "cancelled"
+    },
+    {
+      "id": "change_not_allowed",
+      "description": "Requested change not allowed (picked/staged without warehouse-lead exception, or shipped – route to returns/credit-memo process); customer informed",
+      "type": "rejected"
+    },
+    {
+      "id": "order_blocked_sanctions",
+      "description": "Customer and orders blocked on a possible/real sanctions match until the Trade/Sanctions Compliance Officer decides",
+      "type": "escalated"
+    }
+  ],
+  "actors": [
+    {
+      "id": "cs_order_entry_rep",
+      "name": "Customer service / order-entry rep",
+      "type": "human",
+      "role": "Order desk representative",
+      "department": "Customer Service / Order Desk",
+      "responsibilities": [
+        "Receives and keys orders",
+        "Extracts and maps email/PDF order data",
+        "Clears incomplete orders and price/term mismatches",
+        "Sends acknowledgements",
+        "Handles changes, cancellations, backorders and status questions",
+        "Receives customer set-up requests (with Sales)"
+      ],
+      "authority_limits": [
+        "Can change or cancel freely while the order is captured but not yet released",
+        "Changes to released (not yet picked) orders allowed with stock/credit re-check and new acknowledgement",
+        "Picked/staged orders: no change without warehouse lead exception",
+        "Shipped orders: no change; use returns/credit-memo process",
+        "R: 1.2.1, 1.2.2, 1.2.3; A: Sales Operations Head",
+        "May not approve non-standard prices or terms (Sales/Pricing/Finance)"
+      ]
+    },
+    {
+      "id": "sales_account_manager",
+      "name": "Sales / account manager",
+      "type": "human",
+      "role": "Account manager",
+      "department": "Sales",
+      "responsibilities": [
+        "Wins the customer",
+        "Negotiates prices and terms",
+        "Resolves commercial mismatches"
+      ],
+      "authority_limits": [
+        "Proposes prices and terms within delegated authority",
+        "R: 1.1.2 (deal capture); C: 1.2.2"
+      ]
+    },
+    {
+      "id": "sales_operations_head",
+      "name": "Sales Operations Head",
+      "type": "human",
+      "role": "Accountable owner for order capture & confirmation",
+      "department": "Sales Operations",
+      "responsibilities": [
+        "Accountable (A) for Activity 1.2 Order capture & confirmation (1.2.1, 1.2.2, 1.2.3)",
+        "Owns order-desk performance, exceptions and KPIs"
+      ],
+      "authority_limits": [
+        "Approves order-desk policies (price tolerance handling, change policy)",
+        "Does not approve master-data changes or non-standard payment terms"
+      ]
+    },
+    {
+      "id": "pricing_sales_ops",
+      "name": "Pricing / sales operations (incl. pricing administrator)",
+      "type": "human",
+      "role": "Pricing administrator / sales operations analyst",
+      "department": "Sales Operations & Pricing",
+      "responsibilities": [
+        "Records agreed deal terms",
+        "Loads and maintains price conditions, promotions and rebates",
+        "Cleans up expired prices and agreements"
+      ],
+      "authority_limits": [
+        "Accountable for correctness and validity of conditions",
+        "R: 1.1.2",
+        "Condition changes require second-person approval (BR-1.3)"
+      ]
+    },
+    {
+      "id": "master_data_team",
+      "name": "Master-data team (often in shared services / GBS)",
+      "type": "human",
+      "role": "Master-data specialist",
+      "department": "Master Data / Shared Services",
+      "responsibilities": [
+        "Validates legal entity, tax ID and bank details",
+        "Runs sanctions screening and duplicate checks",
+        "Creates and updates customer records and partner roles",
+        "Clears obvious sanctions false positives using written criteria and records each decision"
+      ],
+      "authority_limits": [
+        "Creates the record once checks pass",
+        "R: 1.1.1",
+        "May not approve own changes (maker-checker)",
+        "May clear only obvious false positives under written criteria; any possible or real match goes to the Trade/Sanctions Compliance Officer"
+      ]
+    },
+    {
+      "id": "master_data_lead_finance_approver",
+      "name": "Master-data lead / finance approver",
+      "type": "human",
+      "role": "Second-person approver",
+      "department": "Master Data / Finance",
+      "responsibilities": [
+        "Second-person approval of new customers and sensitive changes (bank details, payer, terms)"
+      ],
+      "authority_limits": [
+        "Approves or rejects the change",
+        "A: 1.1.1, 1.1.2"
+      ]
+    },
+    {
+      "id": "credit_commercial_finance",
+      "name": "Credit / commercial finance",
+      "type": "human",
+      "role": "Credit / commercial finance analyst",
+      "department": "Finance",
+      "responsibilities": [
+        "Reviews non-standard payment terms",
+        "Provides credit limit, risk class and terms",
+        "Consulted on order validation"
+      ],
+      "authority_limits": [
+        "Approves terms outside policy",
+        "A: 1.1.2.3; C: 1.2.2"
+      ]
+    },
+    {
+      "id": "supply_planning",
+      "name": "Supply planning (interface)",
+      "type": "human",
+      "role": "Supply planner",
+      "department": "Supply Chain Planning",
+      "responsibilities": [
+        "Confirms availability, allocations and promise dates"
+      ],
+      "authority_limits": [
+        "Decides allocation when stock is short",
+        "C: 1.2.2, 1.2.3"
+      ]
+    },
+    {
+      "id": "customer",
+      "name": "Customer",
+      "type": "external",
+      "role": "Buyer issuing purchase orders and change requests",
+      "department": "External",
+      "responsibilities": [
+        "Sends purchase orders, changes, cancellations and status enquiries",
+        "Provides set-up documents"
+      ],
+      "authority_limits": [
+        "No system access beyond portal/web shop self-service"
+      ]
+    },
+    {
+      "id": "erp_system",
+      "name": "ERP sales & order management",
+      "type": "system",
+      "role": "System of record for customers, conditions and sales orders; executes automated checks",
+      "department": "IT",
+      "responsibilities": [
+        "Automatic order creation for EDI/portal",
+        "Incompletion, pricing, ATP and credit checks",
+        "Maker-checker workflow and audit log"
+      ],
+      "authority_limits": [
+        "Rule-based only; exceptions routed to humans"
+      ]
+    },
+    {
+      "id": "edi_translator_system",
+      "name": "EDI translator",
+      "type": "system",
+      "role": "Translates EDI 850/ORDERS, 855/ORDRSP, 860 messages",
+      "department": "IT",
+      "responsibilities": [
+        "Receives EDI orders and changes",
+        "Sends EDI acknowledgements"
+      ],
+      "authority_limits": [
+        "No business decisions"
+      ]
+    },
+    {
+      "id": "customer_onboarding_agent",
+      "name": "Customer onboarding & master-data agent (target state)",
+      "type": "agent",
+      "role": "Proposed AI agent",
+      "department": "Master Data / Shared Services",
+      "responsibilities": [
+        "Extracts set-up documents, validates tax ID/legal entity/bank details, runs screening and duplicate checks, prepares customer record for approval"
+      ],
+      "authority_limits": [
+        "May prepare but never approve master-data changes",
+        "Never clears a sanctions match"
+      ]
+    },
+    {
+      "id": "contract_pricing_agent",
+      "name": "Contract-to-condition agent (target state)",
+      "type": "agent",
+      "role": "Proposed AI agent",
+      "department": "Sales Operations & Pricing",
+      "responsibilities": [
+        "Extracts prices, discounts, rebates and terms from contracts/quotes, drafts condition records, flags non-standard and revenue-relevant terms, monitors expiring conditions"
+      ],
+      "authority_limits": [
+        "May draft conditions; activation requires human approval",
+        "Never approves non-standard payment terms"
+      ]
+    },
+    {
+      "id": "order_intake_agent",
+      "name": "Order intake agent (target state)",
+      "type": "agent",
+      "role": "Proposed AI agent",
+      "department": "Customer Service / Order Desk",
+      "responsibilities": [
+        "Classifies incoming orders, extracts email/PDF orders, maps part numbers/ship-to/UoM, checks duplicates, creates draft orders"
+      ],
+      "authority_limits": [
+        "Creates draft orders only above confidence threshold",
+        "Never overrides prices"
+      ]
+    },
+    {
+      "id": "order_validation_agent",
+      "name": "Order exception resolution agent (target state)",
+      "type": "agent",
+      "role": "Proposed AI agent",
+      "department": "Customer Service / Order Desk",
+      "responsibilities": [
+        "Triages incompletion and price-mismatch items, gathers PO/contract/price history evidence, proposes resolution"
+      ],
+      "authority_limits": [
+        "Recommends; price/term corrections need Sales/Pricing approval",
+        "Never releases credit blocks"
+      ]
+    },
+    {
+      "id": "order_service_agent",
+      "name": "Order service agent (target state)",
+      "type": "agent",
+      "role": "Proposed AI agent",
+      "department": "Customer Service / Order Desk",
+      "responsibilities": [
+        "Sends acknowledgements, processes change/cancellation requests within policy, answers status enquiries, notifies backorders proactively"
+      ],
+      "authority_limits": [
+        "May apply changes only where change is allowed at the current stage and within policy",
+        "Escalates out-of-policy changes"
+      ]
+    },
+    {
+      "id": "trade_sanctions_compliance_officer",
+      "name": "Trade / Sanctions Compliance Officer",
+      "type": "human",
+      "role": "Dedicated sanctions compliance officer",
+      "department": "Legal & Compliance",
+      "responsibilities": [
+        "Reviews every possible or confirmed sanctions match escalated by the master-data team",
+        "Makes and records the final clearance decision",
+        "Owns escalation and reporting of potential matches"
+      ],
+      "authority_limits": [
+        "Final decision authority on possible/real sanctions matches",
+        "Orders stay blocked until this decision is made"
+      ]
+    },
+    {
+      "id": "warehouse_lead",
+      "name": "Warehouse lead",
+      "type": "human",
+      "role": "Warehouse / fulfilment lead (interface)",
+      "department": "Fulfilment / Warehouse",
+      "responsibilities": [
+        "Agrees or refuses exceptions for changes to orders already picked or staged"
+      ],
+      "authority_limits": [
+        "May approve change exceptions for picked/staged orders",
+        "No authority over prices, terms or credit"
+      ]
+    }
+  ],
+  "systems": [
+    {
+      "id": "crm",
+      "name": "CRM",
+      "is_system_of_record": false,
+      "records": [
+        "customer_setup_request"
+      ],
+      "integration": "api",
+      "operations": [
+        {
+          "id": "get_customer_setup_request",
+          "description": "Retrieve a customer set-up request and attached documents",
+          "type": "read",
+          "inputs": [
+            "request_id"
+          ],
+          "outputs": [
+            "customer_setup_request"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cpq_clm",
+      "name": "CPQ and contract lifecycle management (CLM) tools",
+      "is_system_of_record": true,
+      "records": [
+        "contract_terms"
+      ],
+      "integration": "api",
+      "operations": [
+        {
+          "id": "get_contract_or_quote",
+          "description": "Retrieve signed contract, quotation or price agreement",
+          "type": "read",
+          "inputs": [
+            "customer_id",
+            "contract_or_quote_id"
+          ],
+          "outputs": [
+            "contract_terms"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "erp_sd",
+      "name": "ERP sales & order management / OMS (e.g. SAP BP, Oracle TCA; pricing, ATP, credit module, cross-reference tables, workflow)",
+      "is_system_of_record": true,
+      "records": [
+        "customer_master_record",
+        "price_condition",
+        "payment_terms",
+        "sales_order",
+        "incompletion_log",
+        "master_data_change_log",
+        "order_acknowledgement"
+      ],
+      "integration": "api",
+      "operations": [
+        {
+          "id": "search_customer_duplicates",
+          "description": "Search existing customers for potential duplicates by name, tax ID and address",
+          "type": "read",
+          "inputs": [
+            "legal_name",
+            "tax_id",
+            "address"
+          ],
+          "outputs": [
+            "duplicate_candidates"
+          ]
+        },
+        {
+          "id": "upsert_customer_master",
+          "description": "Create or update customer record and partner roles (sold-to, ship-to, bill-to, payer)",
+          "type": "write",
+          "inputs": [
+            "validated_customer_data"
+          ],
+          "outputs": [
+            "customer_master_record"
+          ]
+        },
+        {
+          "id": "submit_master_data_change_for_approval",
+          "description": "Submit master-data change to maker-checker workflow",
+          "type": "execute",
+          "inputs": [
+            "customer_master_record",
+            "change_details"
+          ],
+          "outputs": [
+            "approval_task_id"
+          ]
+        },
+        {
+          "id": "approve_master_data_change",
+          "description": "Approve or reject a pending master-data change (human approver only)",
+          "type": "execute",
+          "inputs": [
+            "approval_task_id",
+            "decision"
+          ],
+          "outputs": [
+            "master_data_change_log"
+          ]
+        },
+        {
+          "id": "get_master_data_change_log",
+          "description": "Retrieve audit log of who changed what and when",
+          "type": "read",
+          "inputs": [
+            "customer_id"
+          ],
+          "outputs": [
+            "master_data_change_log"
+          ]
+        },
+        {
+          "id": "create_price_conditions",
+          "description": "Load price lists, discounts, rebates and promotions as condition records",
+          "type": "write",
+          "inputs": [
+            "price_condition"
+          ],
+          "outputs": [
+            "condition_record_ids"
+          ]
+        },
+        {
+          "id": "get_price_conditions",
+          "description": "Retrieve active price conditions for customer and material",
+          "type": "read",
+          "inputs": [
+            "customer_id",
+            "material_id",
+            "date"
+          ],
+          "outputs": [
+            "price_condition"
+          ]
+        },
+        {
+          "id": "list_expired_conditions",
+          "description": "List price conditions and agreements past validity",
+          "type": "read",
+          "inputs": [
+            "as_of_date"
+          ],
+          "outputs": [
+            "expired_condition_list"
+          ]
+        },
+        {
+          "id": "set_payment_terms",
+          "description": "Set payment terms on the customer record",
+          "type": "write",
+          "inputs": [
+            "customer_id",
+            "payment_terms"
+          ],
+          "outputs": [
+            "payment_terms"
+          ]
+        },
+        {
+          "id": "get_customer_material_xref",
+          "description": "Look up customer part number, ship-to and unit-of-measure cross-references",
+          "type": "read",
+          "inputs": [
+            "customer_id",
+            "customer_part_number",
+            "ship_to_text",
+            "uom"
+          ],
+          "outputs": [
+            "material_id",
+            "ship_to_id",
+            "uom"
+          ]
+        },
+        {
+          "id": "check_duplicate_po",
+          "description": "Check for an existing order with the same customer and PO number",
+          "type": "read",
+          "inputs": [
+            "customer_id",
+            "po_number"
+          ],
+          "outputs": [
+            "duplicate_flag"
+          ]
+        },
+        {
+          "id": "create_sales_order",
+          "description": "Create draft sales order from mapped order data",
+          "type": "write",
+          "inputs": [
+            "mapped_order_data"
+          ],
+          "outputs": [
+            "sales_order"
+          ]
+        },
+        {
+          "id": "run_incompletion_check",
+          "description": "Run completeness and master-data checks and return incompletion log",
+          "type": "execute",
+          "inputs": [
+            "sales_order_id"
+          ],
+          "outputs": [
+            "incompletion_log"
+          ]
+        },
+        {
+          "id": "determine_price",
+          "description": "Determine order price and compare with customer PO price",
+          "type": "execute",
+          "inputs": [
+            "sales_order_id"
+          ],
+          "outputs": [
+            "priced_order",
+            "price_mismatch_item"
+          ]
+        },
+        {
+          "id": "trigger_credit_check",
+          "description": "Send order for automatic credit check (Credit Management 2.2.1)",
+          "type": "execute",
+          "inputs": [
+            "sales_order_id"
+          ],
+          "outputs": [
+            "credit_check_result"
+          ]
+        },
+        {
+          "id": "update_sales_order",
+          "description": "Update, re-price or cancel a sales order and re-run checks",
+          "type": "write",
+          "inputs": [
+            "sales_order_id",
+            "change_details"
+          ],
+          "outputs": [
+            "sales_order"
+          ]
+        },
+        {
+          "id": "release_order_to_fulfilment",
+          "description": "Release validated order to fulfilment (delivery-due item)",
+          "type": "execute",
+          "inputs": [
+            "sales_order_id"
+          ],
+          "outputs": [
+            "delivery_due_item"
+          ]
+        },
+        {
+          "id": "get_order_status",
+          "description": "Retrieve order, backorder and shipment status",
+          "type": "read",
+          "inputs": [
+            "sales_order_id or po_number"
+          ],
+          "outputs": [
+            "order_status"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "planning_system",
+      "name": "ERP / planning system (ATP)",
+      "is_system_of_record": false,
+      "records": [
+        "atp_result"
+      ],
+      "integration": "api",
+      "operations": [
+        {
+          "id": "check_atp",
+          "description": "Check stock and capacity availability and return promise date",
+          "type": "read",
+          "inputs": [
+            "material_id",
+            "quantity",
+            "requested_date",
+            "plant"
+          ],
+          "outputs": [
+            "atp_result"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "edi_translator",
+      "name": "EDI translator",
+      "is_system_of_record": false,
+      "records": [],
+      "integration": "file",
+      "operations": [
+        {
+          "id": "receive_edi_order",
+          "description": "Receive and translate EDI 850/ORDERS and 860 messages",
+          "type": "read",
+          "inputs": [
+            "edi_message"
+          ],
+          "outputs": [
+            "customer_purchase_order",
+            "order_change_request"
+          ]
+        },
+        {
+          "id": "send_edi_855",
+          "description": "Send EDI 855/ORDRSP order acknowledgement",
+          "type": "execute",
+          "inputs": [
+            "order_acknowledgement"
+          ],
+          "outputs": [
+            "edi_message_id"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "customer_portal_webshop",
+      "name": "Customer portal / B2B web shop",
+      "is_system_of_record": false,
+      "records": [],
+      "integration": "api",
+      "operations": [
+        {
+          "id": "get_portal_order",
+          "description": "Retrieve an order keyed by the customer in the portal",
+          "type": "read",
+          "inputs": [
+            "portal_order_id"
+          ],
+          "outputs": [
+            "customer_purchase_order"
+          ]
+        },
+        {
+          "id": "post_portal_status",
+          "description": "Publish acknowledgement and status updates to the portal",
+          "type": "write",
+          "inputs": [
+            "order_acknowledgement or backorder_status_update"
+          ],
+          "outputs": [
+            "confirmation"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shared_email_inbox",
+      "name": "Shared email inboxes",
+      "is_system_of_record": false,
+      "records": [],
+      "integration": "email",
+      "operations": [
+        {
+          "id": "read_order_inbox",
+          "description": "Read emails and PDF attachments in the order intake inbox",
+          "type": "read",
+          "inputs": [
+            "mailbox",
+            "since"
+          ],
+          "outputs": [
+            "email_message",
+            "attachments"
+          ]
+        },
+        {
+          "id": "send_customer_email",
+          "description": "Send acknowledgement, status or change reply to the customer",
+          "type": "execute",
+          "inputs": [
+            "recipient",
+            "message"
+          ],
+          "outputs": [
+            "message_id"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "third_party_data_registers",
+      "name": "Third-party data, official tax registers and sanctions/export-control lists",
+      "is_system_of_record": false,
+      "records": [
+        "screening_result"
+      ],
+      "integration": "api",
+      "operations": [
+        {
+          "id": "validate_tax_id",
+          "description": "Validate VAT/GST/tax ID against official registers",
+          "type": "read",
+          "inputs": [
+            "tax_id",
+            "country"
+          ],
+          "outputs": [
+            "tax_id_validation_result"
+          ]
+        },
+        {
+          "id": "validate_legal_entity_and_bank",
+          "description": "Verify legal entity and bank details using third-party data",
+          "type": "read",
+          "inputs": [
+            "legal_name",
+            "registration_number",
+            "bank_details"
+          ],
+          "outputs": [
+            "validation_result"
+          ]
+        },
+        {
+          "id": "screen_sanctions",
+          "description": "Screen customer, owners and consignees against sanctions and export-control lists",
+          "type": "read",
+          "inputs": [
+            "party_names",
+            "countries"
+          ],
+          "outputs": [
+            "screening_result"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "spreadsheets",
+      "name": "Spreadsheets (offline price/agreement tracking)",
+      "is_system_of_record": false,
+      "records": [],
+      "integration": "file",
+      "operations": []
+    }
+  ],
+  "segments": [
+    {
+      "id": "channel_electronic",
+      "name": "Electronic channel orders (EDI 850/ORDERS, portal, web shop)",
+      "baseline_risk": "low",
+      "notes": "Sales order created automatically; usually touchless. ~24% of turnover for large EU firms in 2023 (EDI ~16%)."
+    },
+    {
+      "id": "channel_manual",
+      "name": "Manual channel orders (email, PDF, phone, sales rep)",
+      "baseline_risk": "high",
+      "notes": "Requires reading, keying and mapping by CS rep; main source of keying and mapping errors."
+    },
+    {
+      "id": "variant_sell_from_stock",
+      "name": "Sell from stock (standard)",
+      "baseline_risk": "low",
+      "notes": "Base flow."
+    },
+    {
+      "id": "variant_make_configure_to_order",
+      "name": "Make-to-order / configure-to-order",
+      "baseline_risk": "medium",
+      "notes": "Order creates production requirement; promise date from production planning; longer lead time; down payment common."
+    },
+    {
+      "id": "variant_third_party_drop_ship",
+      "name": "Third-party / drop ship",
+      "baseline_risk": "medium",
+      "notes": "Order creates purchase requisition; no own warehouse step; billing waits for supplier shipping notice or invoice."
+    },
+    {
+      "id": "variant_quote_contract_based",
+      "name": "Quote- or contract-based order",
+      "baseline_risk": "medium",
+      "notes": "Order references quotation or framework contract; prices from contract; contract consumption tracked."
+    },
+    {
+      "id": "variant_self_service_portal",
+      "name": "Self-service web shop / portal",
+      "baseline_risk": "low",
+      "notes": "Customer keys order; real-time checks; usually touchless."
+    },
+    {
+      "id": "variant_intercompany",
+      "name": "Intercompany sale",
+      "baseline_risk": "medium",
+      "notes": "Customer invoice plus internal invoice between entities; transfer prices apply."
+    },
+    {
+      "id": "variant_down_payment",
+      "name": "Down payment / cash in advance",
+      "baseline_risk": "high",
+      "notes": "High-risk customer or large custom order; delivery blocked until down payment received."
+    },
+    {
+      "id": "variant_free_of_charge",
+      "name": "Free-of-charge order (samples, replacements)",
+      "baseline_risk": "medium",
+      "notes": "No customer invoice; cost to marketing or warranty."
+    },
+    {
+      "id": "jurisdiction_india",
+      "name": "Customers in India",
+      "baseline_risk": "medium",
+      "notes": "GSTIN mandatory for e-invoices; MSMED payment-term limits; e-invoice cancellation only within 24 h; UN Security Council sanctions screening (India-specific lists to be confirmed with Legal)."
+    },
+    {
+      "id": "jurisdiction_eu",
+      "name": "Customers in the EU",
+      "baseline_risk": "medium",
+      "notes": "Valid VAT ID required; 60-day B2B payment-term rule; national e-invoicing mandates (DE, BE, PL, FR, ES from 2026/2027); ViDA cross-border digital reporting from 1 July 2030; EU Consolidated Financial Sanctions List."
+    }
+  ],
+  "document_requirements": [
+    {
+      "id": "customer_setup_documents",
+      "purpose": "Support creation of a new customer record",
+      "accepted_documents": [
+        "Customer set-up request form",
+        "Legal-entity / registration documents",
+        "Tax/VAT/GST ID evidence",
+        "Bank details"
+      ],
+      "formats": [
+        "Form",
+        "Email",
+        "PDF"
+      ],
+      "mandatory": true,
+      "max_age_days": null,
+      "segments": []
+    },
+    {
+      "id": "commercial_agreement",
+      "purpose": "Source of agreed prices, discounts, rebates and payment terms",
+      "accepted_documents": [
+        "Signed contract",
+        "Quotation",
+        "Price agreement"
+      ],
+      "formats": [
+        "PDF",
+        "Email",
+        "CPQ record"
+      ],
+      "mandatory": true,
+      "max_age_days": null,
+      "segments": []
+    },
+    {
+      "id": "customer_purchase_order",
+      "purpose": "Customer instruction to buy; basis for sales order",
+      "accepted_documents": [
+        "EDI 850/ORDERS",
+        "Portal/web-shop order",
+        "Email order",
+        "PDF purchase order",
+        "Phone order",
+        "Sales-rep order"
+      ],
+      "formats": [
+        "EDI",
+        "Portal record",
+        "Email",
+        "PDF",
+        "Phone"
+      ],
+      "mandatory": true,
+      "max_age_days": null,
+      "segments": []
+    },
+    {
+      "id": "order_change_request",
+      "purpose": "Customer request to change or cancel a confirmed order",
+      "accepted_documents": [
+        "EDI 860",
+        "Email",
+        "Phone request"
+      ],
+      "formats": [
+        "EDI",
+        "Email",
+        "Phone"
+      ],
+      "mandatory": false,
+      "max_age_days": null,
+      "segments": []
+    },
+    {
+      "id": "down_payment_evidence",
+      "purpose": "Release of delivery block for down-payment orders",
+      "accepted_documents": [
+        "Receipt of down payment"
+      ],
+      "formats": [
+        "ERP payment record"
+      ],
+      "mandatory": true,
+      "max_age_days": null,
+      "segments": [
+        "variant_down_payment"
+      ]
+    },
+    {
+      "id": "india_gstin_evidence",
+      "purpose": "Validate customer GSTIN for master data and e-invoicing",
+      "accepted_documents": [
+        "GST registration certificate / GSTIN"
+      ],
+      "formats": [
+        "PDF",
+        "Scanned image"
+      ],
+      "mandatory": true,
+      "max_age_days": null,
+      "segments": [
+        "jurisdiction_india"
+      ]
+    },
+    {
+      "id": "eu_vat_id_evidence",
+      "purpose": "Validate customer EU VAT ID",
+      "accepted_documents": [
+        "VAT registration evidence",
+        "VIES (later central EU system) validation result"
+      ],
+      "formats": [
+        "PDF",
+        "System validation record"
+      ],
+      "mandatory": true,
+      "max_age_days": null,
+      "segments": [
+        "jurisdiction_eu"
+      ]
+    }
+  ],
+  "business_rules": [
+    {
+      "id": "br_1_1_single_validated_customer_record",
+      "description": "Each customer must have one validated record with legal name, tax/VAT ID, addresses and partner roles sold-to, ship-to, bill-to and payer",
+      "type": "validation",
+      "logic": "legal_name AND tax_id_valid AND addresses AND partner_roles ⊇ {sold_to, ship_to, bill_to, payer} AND no duplicate record",
+      "parameters": {},
+      "applies_to": [
+        "stage_1_1_1_customer_master",
+        "a_1_1_1_2_validate_and_screen",
+        "a_1_1_1_3_create_update_customer"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.1"
+    },
+    {
+      "id": "br_1_2_sanctions_screening",
+      "description": "Customers (and where relevant owners and consignees) screened against sanctions and export-control lists at onboarding and when lists change",
+      "type": "eligibility",
+      "logic": "screening_result == 'no_match' before activation; re-screen on list change; on match → apply br_sanctions_match_clearance and block orders",
+      "parameters": {},
+      "applies_to": [
+        "a_1_1_1_2_validate_and_screen"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.2"
+    },
+    {
+      "id": "br_1_3_four_eyes_change_approval",
+      "description": "Changes to customer records, bank details, prices and payment terms must be approved by someone other than the requester and logged",
+      "type": "validation",
+      "logic": "approver_id != requester_id AND change logged (who, what, when)",
+      "parameters": {},
+      "applies_to": [
+        "a_1_1_1_4_approve_master_data_change",
+        "a_1_1_2_2_load_price_conditions",
+        "a_1_1_2_3_set_payment_terms"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.3"
+    },
+    {
+      "id": "br_1_4_conditions_before_first_order",
+      "description": "Agreed prices, discounts, rebates and terms must be in the system before the first order and kept in date",
+      "type": "validation",
+      "logic": "active_conditions_exist(customer) before first order; valid_to >= today",
+      "parameters": {},
+      "applies_to": [
+        "stage_1_1_2_pricing_terms",
+        "a_1_1_2_4_cleanup_expired_conditions"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.4"
+    },
+    {
+      "id": "br_1_5_statutory_payment_term_limits",
+      "description": "Payment terms must respect statutory limits in the in-scope markets (India and EU)",
+      "type": "threshold",
+      "logic": "If jurisdiction == EU: term_days <= 60 unless expressly agreed and not grossly unfair. If jurisdiction == India (registered micro/small enterprise context, MSMED): term_days <= 15, or <= 45 with written agreement",
+      "parameters": {
+        "eu_b2b_max_days_default": 60,
+        "india_msme_days_without_agreement": 15,
+        "india_msme_days_with_written_agreement": 45
+      },
+      "applies_to": [
+        "a_1_1_2_3_set_payment_terms"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.5; Process owner gap resolution, 2026-12-23 (Q7)"
+    },
+    {
+      "id": "br_1_5b_non_standard_terms_approval",
+      "description": "Payment terms outside standard policy must be approved by finance",
+      "type": "routing",
+      "logic": "if payment_terms not in standard_policy → route to credit_commercial_finance for approval",
+      "parameters": {
+        "standard_terms_policy": "Not stated in source"
+      },
+      "applies_to": [
+        "a_1_1_2_3_set_payment_terms"
+      ],
+      "source": "Customer & Order Management 2.xlsx, Sheet1, row 18, Task 1.1.2.3"
+    },
+    {
+      "id": "br_1_6_omnichannel_single_order",
+      "description": "Orders from every channel (EDI 850/ORDERS, portal, email/PDF, phone) are converted into one standard sales order",
+      "type": "routing",
+      "logic": "if channel in {edi, portal} → auto-create; else → manual extract, key and map",
+      "parameters": {},
+      "applies_to": [
+        "stage_1_2_1_receive_enter_orders"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.6; §2.1.5 Step 1"
+    },
+    {
+      "id": "br_1_6b_line_mapping",
+      "description": "Every order line must map to a material, ship-to and unit of measure",
+      "type": "validation",
+      "logic": "for each line: xref(customer_part_number) → material_id AND ship_to resolved AND uom resolved",
+      "parameters": {},
+      "applies_to": [
+        "a_1_2_1_3_map_order_data"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.5 Step 2"
+    },
+    {
+      "id": "br_1_7_pre_release_checks",
+      "description": "Each order checked for completeness, price vs customer PO, availability and credit before release",
+      "type": "validation",
+      "logic": "incompletion_log empty AND price_within_tolerance AND atp_ok AND credit_released",
+      "parameters": {},
+      "applies_to": [
+        "stage_1_2_2_validate_order"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.7"
+    },
+    {
+      "id": "br_1_7b_price_tolerance",
+      "description": "Order price must be within ±5% of the customer PO price",
+      "type": "threshold",
+      "logic": "abs(order_price - po_price) / po_price <= 0.05 → pass; else create price_mismatch_item",
+      "parameters": {
+        "price_tolerance_pct": 5
+      },
+      "applies_to": [
+        "a_1_2_2_2_determine_price"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.5 Step 4; Process owner gap resolution, 2026-12-23 (Q2)"
+    },
+    {
+      "id": "br_1_7c_credit_release",
+      "description": "Order released only if customer within credit limit and no overdue items",
+      "type": "eligibility",
+      "logic": "exposure + order_value <= credit_limit AND overdue_items == 0 → release; else credit block (Component 2)",
+      "parameters": {},
+      "applies_to": [
+        "a_1_2_2_4_trigger_credit_check"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.5 Step 5"
+    },
+    {
+      "id": "br_1_8_acknowledgement_sla",
+      "description": "Customers receive acknowledgement with confirmed quantities, prices and dates within agreed time; EDI customers via EDI 855/ORDRSP",
+      "type": "scheduling",
+      "logic": "ack_time <= agreed_ack_time; channel == edi → EDI 855/ORDRSP",
+      "parameters": {
+        "agreed_ack_time": "Customer-specific (benchmark median 1 business hour)"
+      },
+      "applies_to": [
+        "a_1_2_3_1_send_acknowledgement"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.8"
+    },
+    {
+      "id": "br_1_9a_duplicate_po_check",
+      "description": "Duplicate purchase orders must be caught before an order is created",
+      "type": "validation",
+      "logic": "if exists(order where customer_id == x AND po_number == y) → stop",
+      "parameters": {},
+      "applies_to": [
+        "a_1_2_1_4_create_sales_order"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.9; §2.1.5 Step 3"
+    },
+    {
+      "id": "br_1_9b_price_override_authorisation",
+      "description": "Manual price overrides must be authorised and logged",
+      "type": "validation",
+      "logic": "manual_price_override → requires authorisation by Sales/Pricing within delegated authority AND log entry",
+      "parameters": {},
+      "applies_to": [
+        "a_1_2_2_5_resolve_price_term_mismatch"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.9"
+    },
+    {
+      "id": "br_1_10_change_propagation",
+      "description": "Changes and cancellations after confirmation must update the order and reach warehouse, billing and credit",
+      "type": "routing",
+      "logic": "Apply br_change_policy_by_stage; if change allowed → update order, re-run checks, notify fulfilment/billing/credit, re-send acknowledgement; else inform customer",
+      "parameters": {},
+      "applies_to": [
+        "a_1_2_3_2_process_changes_cancellations"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.3 BR-1.10; §2.1.5 Step 8"
+    },
+    {
+      "id": "br_down_payment_block",
+      "description": "Delivery blocked until down payment is received",
+      "type": "eligibility",
+      "logic": "segment == down_payment AND down_payment_received == false → delivery block",
+      "parameters": {},
+      "applies_to": [
+        "stage_1_2_2_validate_order"
+      ],
+      "source": "Customer & Order Management Module 2.docx §2.1.6"
+    },
+    {
+      "id": "br_change_policy_by_stage",
+      "description": "Order change and cancellation policy depends on the order's fulfilment stage",
+      "type": "routing",
+      "logic": "captured_not_released → CS may change or cancel freely; released_not_picked → change allowed, stock (ATP) and credit checks re-run, acknowledgement re-sent; picked_or_staged → blocked unless warehouse lead agrees an exception; shipped → no change, route to returns / credit-memo process",
+      "parameters": {
+        "captured_not_released": "change_or_cancel_freely",
+        "released_not_picked": "change_with_atp_credit_recheck_and_reack",
+        "picked_or_staged": "blocked_unless_warehouse_lead_exception",
+        "shipped": "no_change_use_returns_or_credit_memo"
+      },
+      "applies_to": [
+        "a_1_2_3_2_process_changes_cancellations",
+        "stage_1_2_3_confirm_manage_changes"
+      ],
+      "source": "Process owner gap resolution, 2026-12-23 (Q5)"
+    },
+    {
+      "id": "br_india_gstin_required",
+      "description": "Indian customers must have a valid GSTIN on the customer record (required field on e-invoices)",
+      "type": "validation",
+      "logic": "jurisdiction == India → gstin present AND valid before activation",
+      "parameters": {
+        "e_invoice_turnover_threshold_inr": "₹5 crore aggregate turnover (all GSTINs under one PAN) in any year since 2017-18; permanent once applicable",
+        "irp_reporting_window_days_if_turnover_ge_10_crore": 30,
+        "e_invoice_cancellation_window_hours": 24
+      },
+      "applies_to": [
+        "a_1_1_1_2_validate_and_screen",
+        "a_1_1_1_3_create_update_customer"
+      ],
+      "source": "Process owner gap resolution, 2026-12-23 (Q7)"
+    },
+    {
+      "id": "br_eu_vat_id_required",
+      "description": "EU customers must have a valid VAT ID on the customer record",
+      "type": "validation",
+      "logic": "jurisdiction == EU → vat_id present AND validated (VIES today; central EU system under ViDA)",
+      "parameters": {
+        "vida_cross_border_reporting_start": "2030-07-01",
+        "cross_border_invoice_standard": "EN 16931",
+        "cross_border_invoice_issue_days": 10
+      },
+      "applies_to": [
+        "a_1_1_1_2_validate_and_screen",
+        "a_1_1_1_3_create_update_customer"
+      ],
+      "source": "Process owner gap resolution, 2026-12-23 (Q7)"
+    },
+    {
+      "id": "br_sanctions_match_clearance",
+      "description": "Two-tier sanctions match clearance; orders blocked until decision",
+      "type": "routing",
+      "logic": "obvious false positive per written criteria → master_data_team clears and records decision; possible or real match → trade_sanctions_compliance_officer decides; orders blocked until decision",
+      "parameters": {
+        "screening_lists": "India: UN Security Council lists (+ India-specific lists to be confirmed with Legal); EU: EU Consolidated Financial Sanctions List (includes UN listings)"
+      },
+      "applies_to": [
+        "a_1_1_1_2_validate_and_screen",
+        "stage_1_2_1_receive_enter_orders"
+      ],
+      "source": "Process owner gap resolution, 2026-12-23 (Q10); OFAC compliance guidance"
+    }
+  ],
+  "stages": [
+    {
+      "id": "stage_1_1_1_customer_master",
+      "name": "Set up and maintain customer master",
+      "level": "L3",
+      "purpose": "Create, change and approve customer records with their partner roles, tax and bank details",
+      "sequence": 1,
+      "depends_on": [],
+      "actor_type": "agent",
+      "actor": "customer_onboarding_agent",
+      "is_oversight_point": true,
+      "current_state": {
+        "actor_type": "human",
+        "actor": "master_data_team",
+        "automation_type": "workflow_enabled",
+        "manual_activity_type": "data_entry",
+        "manual_activity_description": "Requests arrive by form/email/PDF; master-data team manually checks legal entity, tax ID and bank details against third-party data and registers, runs sanctions screening, keys the record and partner roles in ERP; a second person approves in ERP workflow.",
+        "effort": "Not stated in source"
+      },
+      "target_state": {
+        "actor_type": "agent",
+        "actor": "customer_onboarding_agent",
+        "oversight_mode": "human_in_the_loop",
+        "opportunity": "to_customer_onboarding_agent"
+      },
+      "systems": [
+        "crm",
+        "shared_email_inbox",
+        "erp_sd",
+        "third_party_data_registers"
+      ],
+      "inputs": [
+        "customer_setup_request",
+        "screening_result"
+      ],
+      "outputs": [
+        "customer_master_record",
+        "master_data_change_log"
+      ],
+      "activities": [
+        {
+          "id": "a_1_1_1_1_receive_setup_request",
+          "name": "Receive customer set-up request and documents",
+          "sequence": 1,
+          "description": "Sales or customer service receives a request to set up a new customer with supporting documents.",
+          "actor": "sales_account_manager",
+          "system_operations": [
+            "get_customer_setup_request"
+          ],
+          "business_rules": [],
+          "automation_type": "manual",
+          "manual_activity_type": "data_entry",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 12, Task 1.1.1.1; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_1_1_2_validate_and_screen",
+          "name": "Validate legal entity, tax ID and bank details; sanctions screening",
+          "sequence": 2,
+          "description": "Master-data team checks legal entity, tax ID and bank details and screens the customer against sanctions lists.",
+          "actor": "master_data_team",
+          "system_operations": [
+            "validate_tax_id",
+            "validate_legal_entity_and_bank",
+            "screen_sanctions",
+            "search_customer_duplicates"
+          ],
+          "business_rules": [
+            "br_1_1_single_validated_customer_record",
+            "br_1_2_sanctions_screening",
+            "br_sanctions_match_clearance",
+            "br_india_gstin_required",
+            "br_eu_vat_id_required"
+          ],
+          "automation_type": "partially_automated",
+          "manual_activity_type": "review",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 13, Task 1.1.1.2; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_1_1_3_create_update_customer",
+          "name": "Create or update customer and partner roles (sold-to, ship-to, bill-to, payer)",
+          "sequence": 3,
+          "description": "Master-data team creates or updates the customer record and partner roles in ERP (SAP BP / Oracle TCA).",
+          "actor": "master_data_team",
+          "system_operations": [
+            "upsert_customer_master",
+            "submit_master_data_change_for_approval"
+          ],
+          "business_rules": [
+            "br_1_1_single_validated_customer_record",
+            "br_india_gstin_required",
+            "br_eu_vat_id_required"
+          ],
+          "automation_type": "manual",
+          "manual_activity_type": "data_entry",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 14, Task 1.1.1.3; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_1_1_4_approve_master_data_change",
+          "name": "Approve master-data change (maker-checker) and keep audit log",
+          "sequence": 4,
+          "description": "A second person approves each master-data change; the system logs who changed what and when.",
+          "actor": "master_data_lead_finance_approver",
+          "system_operations": [
+            "approve_master_data_change",
+            "get_master_data_change_log"
+          ],
+          "business_rules": [
+            "br_1_3_four_eyes_change_approval"
+          ],
+          "automation_type": "workflow_enabled",
+          "manual_activity_type": "approval",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 15, Task 1.1.1.4; Customer & Order Management Module 2.docx §2.1.4"
+        }
+      ],
+      "decision": {
+        "question": "Do validation, screening and duplicate checks pass and does the second-person approver approve the change?",
+        "decided_by": "human",
+        "outcomes": [
+          {
+            "label": "Approved",
+            "condition": "All checks pass and approver approves",
+            "next_stage": "stage_1_1_2_pricing_terms"
+          },
+          {
+            "label": "Rejected",
+            "condition": "Validation fails (e.g. missing/invalid GSTIN or VAT ID) or approver rejects",
+            "end_state": "customer_master_rejected"
+          },
+          {
+            "label": "Obvious false positive",
+            "condition": "Master-data team clears hit under written criteria and records decision",
+            "next_stage": "stage_1_1_2_pricing_terms"
+          },
+          {
+            "label": "Possible or real sanctions match",
+            "condition": "Escalated to Trade/Sanctions Compliance Officer; record and orders blocked until decision",
+            "end_state": "order_blocked_sanctions"
+          }
+        ]
+      },
+      "controls": [
+        "ctl_maker_checker_master_data",
+        "ctl_master_data_audit_log",
+        "ctl_sanctions_screening",
+        "ctl_tax_id_validation",
+        "ctl_customer_duplicate_check",
+        "ctl_sod_master_data_billing_cash",
+        "ctl_sanctions_match_escalation"
+      ],
+      "exceptions": [
+        "exc_invalid_tax_id",
+        "exc_sanctions_match",
+        "exc_duplicate_customer",
+        "exc_approval_rejected"
+      ],
+      "kpis": [
+        "kpi_customer_master_quality"
+      ],
+      "sla": "Not stated in source",
+      "agent_design": {
+        "applicable": true,
+        "goal": "Prepare a complete, validated, screened and de-duplicated customer record ready for human approval.",
+        "instructions": [
+          "Read the set-up request and extract legal name, registration, tax ID, addresses, bank details and partner roles",
+          "Validate tax ID (GSTIN for India, VAT ID for EU) and legal entity against official registers and third-party data",
+          "Screen customer, owners and consignees against UN Security Council lists (India) and the EU Consolidated Financial Sanctions List (EU); present any hit with evidence to the master-data team",
+          "Search for duplicate customers and propose merge or reuse",
+          "Draft the customer record with sold-to, ship-to, bill-to and payer roles",
+          "Submit to maker-checker workflow with an evidence summary"
+        ],
+        "tools": [
+          "get_customer_setup_request",
+          "validate_tax_id",
+          "validate_legal_entity_and_bank",
+          "screen_sanctions",
+          "search_customer_duplicates",
+          "upsert_customer_master",
+          "submit_master_data_change_for_approval"
+        ],
+        "knowledge_sources": [
+          "BR-1.1, BR-1.2, BR-1.3",
+          "Customer master data standards",
+          "Written sanctions false-positive criteria",
+          "UN Security Council sanctions lists; EU Consolidated Financial Sanctions List",
+          "GST registry (India); VIES / central EU VAT system"
+        ],
+        "guardrails": [
+          "Never approve its own or any master-data change",
+          "Never clear or override a sanctions match",
+          "Never change bank details without second-person approval",
+          "Never create a record when a probable duplicate exists without human review"
+        ],
+        "confidence_threshold": "0.95 for proposing a record without manual review; below this, escalate",
+        "escalate_to": "master_data_team",
+        "escalation_triggers": [
+          "Any sanctions hit (master-data team for obvious false positives; Trade/Sanctions Compliance Officer for possible or real matches)",
+          "GSTIN or VAT ID missing or not validated",
+          "Probable duplicate record",
+          "Bank-detail change on existing customer",
+          "Missing mandatory documents"
+        ],
+        "output_schema": "customer_master_record"
+      },
+      "notes": "Master-data team is often in shared services / GBS. RACI: R master-data team; A master-data lead / finance approver."
+    },
+    {
+      "id": "stage_1_1_2_pricing_terms",
+      "name": "Maintain pricing, contracts and payment terms",
+      "level": "L3",
+      "purpose": "Turn agreed prices, discounts, rebates and payment terms into system conditions and keep them current",
+      "sequence": 2,
+      "depends_on": [
+        "stage_1_1_1_customer_master"
+      ],
+      "actor_type": "agent",
+      "actor": "contract_pricing_agent",
+      "is_oversight_point": true,
+      "current_state": {
+        "actor_type": "human",
+        "actor": "pricing_sales_ops",
+        "automation_type": "manual",
+        "manual_activity_type": "data_entry",
+        "manual_activity_description": "Sales ops reads contracts/quotes (PDF, email, CPQ) and records terms; pricing administrator keys condition records in ERP; Sales and Finance set payment terms and approve exceptions; expired conditions are reviewed using ERP and spreadsheets.",
+        "effort": "Not stated in source"
+      },
+      "target_state": {
+        "actor_type": "agent",
+        "actor": "contract_pricing_agent",
+        "oversight_mode": "human_in_the_loop",
+        "opportunity": "to_contract_to_condition_agent"
+      },
+      "systems": [
+        "cpq_clm",
+        "shared_email_inbox",
+        "erp_sd",
+        "spreadsheets"
+      ],
+      "inputs": [
+        "contract_terms",
+        "credit_limit_risk_class_terms"
+      ],
+      "outputs": [
+        "price_condition",
+        "payment_terms",
+        "contract_terms"
+      ],
+      "activities": [
+        {
+          "id": "a_1_1_2_1_capture_deal_terms",
+          "name": "Capture agreed prices, discounts, rebates and terms from the deal",
+          "sequence": 1,
+          "description": "Sales operations records prices, discounts, rebates and payment terms agreed in the customer deal.",
+          "actor": "pricing_sales_ops",
+          "system_operations": [
+            "get_contract_or_quote"
+          ],
+          "business_rules": [
+            "br_1_4_conditions_before_first_order"
+          ],
+          "automation_type": "manual",
+          "manual_activity_type": "data_entry",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 16, Task 1.1.2.1; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_1_2_2_load_price_conditions",
+          "name": "Load price lists, discounts and promotions as condition records",
+          "sequence": 2,
+          "description": "Pricing team loads agreed price lists, discounts and promotions into ERP as pricing records.",
+          "actor": "pricing_sales_ops",
+          "system_operations": [
+            "create_price_conditions"
+          ],
+          "business_rules": [
+            "br_1_3_four_eyes_change_approval",
+            "br_1_4_conditions_before_first_order"
+          ],
+          "automation_type": "manual",
+          "manual_activity_type": "data_entry",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 17, Task 1.1.2.2; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_1_2_3_set_payment_terms",
+          "name": "Set payment terms; approve non-standard terms",
+          "sequence": 3,
+          "description": "Sales and finance set payment terms; finance approves terms outside standard policy.",
+          "actor": "credit_commercial_finance",
+          "system_operations": [
+            "set_payment_terms"
+          ],
+          "business_rules": [
+            "br_1_5_statutory_payment_term_limits",
+            "br_1_5b_non_standard_terms_approval",
+            "br_1_3_four_eyes_change_approval"
+          ],
+          "automation_type": "manual",
+          "manual_activity_type": "approval",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 18, Task 1.1.2.3; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_1_2_4_cleanup_expired_conditions",
+          "name": "Review and clean up expired prices and agreements",
+          "sequence": 4,
+          "description": "Pricing team regularly reviews prices and agreements and removes expired ones.",
+          "actor": "pricing_sales_ops",
+          "system_operations": [
+            "list_expired_conditions"
+          ],
+          "business_rules": [
+            "br_1_4_conditions_before_first_order"
+          ],
+          "automation_type": "manual",
+          "manual_activity_type": "review",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 19, Task 1.1.2.4; Customer & Order Management Module 2.docx §2.1.4"
+        }
+      ],
+      "decision": {
+        "question": "Are the payment terms within standard policy and statutory limits?",
+        "decided_by": "human",
+        "outcomes": [
+          {
+            "label": "Standard terms",
+            "condition": "Terms within policy and statutory limits",
+            "end_state": "commercial_conditions_active"
+          },
+          {
+            "label": "Non-standard terms approved",
+            "condition": "Finance approves terms outside policy (within statutory limits)",
+            "end_state": "commercial_conditions_active"
+          },
+          {
+            "label": "Non-standard terms rejected",
+            "condition": "Finance rejects or statutory limit breached",
+            "next_stage": "stage_1_1_2_pricing_terms"
+          }
+        ]
+      },
+      "controls": [
+        "ctl_maker_checker_master_data",
+        "ctl_sod_pricing",
+        "ctl_non_standard_terms_approval",
+        "ctl_contract_review_gate",
+        "ctl_expired_condition_review"
+      ],
+      "exceptions": [
+        "exc_non_standard_terms",
+        "exc_statutory_term_breach",
+        "exc_revenue_relevant_terms"
+      ],
+      "kpis": [
+        "kpi_first_time_right_order"
+      ],
+      "sla": "Conditions must be active before the first order (BR-1.4)",
+      "agent_design": {
+        "applicable": true,
+        "goal": "Convert signed commercial agreements into draft condition records and payment terms, flagging non-standard and revenue-relevant terms.",
+        "instructions": [
+          "Retrieve the signed contract/quote",
+          "Extract prices, discounts, rebates, promotions, validity dates and payment terms",
+          "Check payment terms against standard policy and statutory limits (BR-1.5)",
+          "Flag side letters, return rights, acceptance clauses for revenue accounting",
+          "Draft condition records and submit for approval",
+          "Monitor expiring conditions and propose clean-up"
+        ],
+        "tools": [
+          "get_contract_or_quote",
+          "get_price_conditions",
+          "create_price_conditions",
+          "list_expired_conditions"
+        ],
+        "knowledge_sources": [
+          "Signed contracts/quotations",
+          "Pricing policy",
+          "Standard payment-terms policy (to be provided)",
+          "EU 60-day B2B rule and India MSMED payment-term limits",
+          "IFRS 15 contract-term guidance"
+        ],
+        "guardrails": [
+          "Never activate conditions without human approval",
+          "Never approve non-standard payment terms",
+          "Never delete conditions still referenced by open orders"
+        ],
+        "confidence_threshold": "0.95 per extracted field; below this, escalate",
+        "escalate_to": "pricing_sales_ops",
+        "escalation_triggers": [
+          "Low extraction confidence",
+          "Non-standard or statutory-limit terms",
+          "Revenue-relevant clauses detected",
+          "Conflicting prices across documents"
+        ],
+        "output_schema": "price_condition"
+      },
+      "notes": "RACI: R Sales/account manager (deal capture), Pricing/sales operations; A Master-data lead / finance approver; Credit/commercial finance accountable for 1.1.2.3."
+    },
+    {
+      "id": "stage_1_2_1_receive_enter_orders",
+      "name": "Receive and enter customer orders",
+      "level": "L3",
+      "purpose": "Receive purchase orders from every channel and create a draft sales order",
+      "sequence": 3,
+      "depends_on": [
+        "stage_1_1_1_customer_master",
+        "stage_1_1_2_pricing_terms"
+      ],
+      "actor_type": "agent",
+      "actor": "order_intake_agent",
+      "is_oversight_point": false,
+      "current_state": {
+        "actor_type": "human",
+        "actor": "cs_order_entry_rep",
+        "automation_type": "partially_automated",
+        "manual_activity_type": "data_entry",
+        "manual_activity_description": "EDI/portal orders create sales orders automatically; for email/PDF/phone orders the CS rep reads the document, extracts header and lines, maps customer part numbers, ship-to and UoM using cross-reference tables, and keys the sales order.",
+        "effort": "Not stated in source"
+      },
+      "target_state": {
+        "actor_type": "agent",
+        "actor": "order_intake_agent",
+        "oversight_mode": "human_on_the_loop",
+        "opportunity": "to_order_intake_idp_agent"
+      },
+      "systems": [
+        "edi_translator",
+        "customer_portal_webshop",
+        "shared_email_inbox",
+        "erp_sd"
+      ],
+      "inputs": [
+        "customer_purchase_order"
+      ],
+      "outputs": [
+        "sales_order"
+      ],
+      "activities": [
+        {
+          "id": "a_1_2_1_1_receive_order",
+          "name": "Receive order via EDI 850/ORDERS, portal, email/PDF, phone or sales rep",
+          "sequence": 1,
+          "description": "Purchase order received through EDI, portal, email, PDF, phone or sales rep and placed in intake queue.",
+          "actor": "cs_order_entry_rep",
+          "system_operations": [
+            "receive_edi_order",
+            "get_portal_order",
+            "read_order_inbox"
+          ],
+          "business_rules": [
+            "br_1_6_omnichannel_single_order"
+          ],
+          "automation_type": "partially_automated",
+          "manual_activity_type": "review",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 20, Task 1.2.1.1; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_2_1_2_extract_order_data",
+          "name": "Read order email or PDF; extract header and lines",
+          "sequence": 2,
+          "description": "For email and PDF orders, CS rep reads the document and extracts order header and line details.",
+          "actor": "cs_order_entry_rep",
+          "system_operations": [
+            "read_order_inbox"
+          ],
+          "business_rules": [],
+          "automation_type": "manual",
+          "manual_activity_type": "data_entry",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 21, Task 1.2.1.2; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_2_1_3_map_order_data",
+          "name": "Map customer part numbers, ship-to and units to master data",
+          "sequence": 3,
+          "description": "CS rep matches customer part numbers, delivery addresses and units of measure to company master data.",
+          "actor": "cs_order_entry_rep",
+          "system_operations": [
+            "get_customer_material_xref"
+          ],
+          "business_rules": [
+            "br_1_6b_line_mapping"
+          ],
+          "automation_type": "manual",
+          "manual_activity_type": "data_entry",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 22, Task 1.2.1.3; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_2_1_4_create_sales_order",
+          "name": "Create sales order (automatic for EDI/portal; keyed for others)",
+          "sequence": 4,
+          "description": "Sales order created automatically for EDI/portal and manually for other channels, after duplicate-PO check.",
+          "actor": "erp_system",
+          "system_operations": [
+            "check_duplicate_po",
+            "create_sales_order"
+          ],
+          "business_rules": [
+            "br_1_9a_duplicate_po_check",
+            "br_1_6_omnichannel_single_order"
+          ],
+          "automation_type": "partially_automated",
+          "manual_activity_type": "data_entry",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 23, Task 1.2.1.4; Customer & Order Management Module 2.docx §2.1.4"
+        }
+      ],
+      "decision": {
+        "question": "Is the channel electronic, can every line be mapped, and is the PO a duplicate?",
+        "decided_by": "rule",
+        "outcomes": [
+          {
+            "label": "Electronic channel",
+            "condition": "EDI or portal order",
+            "next_stage": "stage_1_2_2_validate_order"
+          },
+          {
+            "label": "Manual channel mapped",
+            "condition": "Email/PDF/phone order fully extracted and mapped",
+            "next_stage": "stage_1_2_2_validate_order"
+          },
+          {
+            "label": "Unmapped line",
+            "condition": "Line cannot be mapped to material or ship-to",
+            "next_stage": "stage_1_2_1_receive_enter_orders"
+          },
+          {
+            "label": "Duplicate PO",
+            "condition": "Same customer and PO number already exists",
+            "end_state": "duplicate_po_stopped"
+          }
+        ]
+      },
+      "controls": [
+        "ctl_duplicate_po_check",
+        "ctl_sanctions_order_block"
+      ],
+      "exceptions": [
+        "exc_unmapped_order_line",
+        "exc_duplicate_po",
+        "exc_unreadable_order",
+        "exc_sanctions_match"
+      ],
+      "kpis": [
+        "kpi_touchless_order_rate",
+        "kpi_electronic_order_share",
+        "kpi_order_ack_time",
+        "kpi_cost_to_manage_sales_orders"
+      ],
+      "sla": "Contributes to acknowledgement time (benchmark median 1 business hour from PO receipt)",
+      "agent_design": {
+        "applicable": true,
+        "goal": "Turn every incoming purchase order, from any channel, into a correctly mapped draft sales order without manual keying.",
+        "instructions": [
+          "Classify incoming messages (new order, change, cancellation, enquiry, other)",
+          "Extract header and line data from email/PDF orders",
+          "Map customer part numbers, ship-to and UoM via cross-reference tables",
+          "Run duplicate-PO check on customer and PO number",
+          "Create draft sales order when all lines map with high confidence",
+          "Route low-confidence or unmapped lines to the CS rep with highlighted fields"
+        ],
+        "tools": [
+          "read_order_inbox",
+          "receive_edi_order",
+          "get_portal_order",
+          "get_customer_material_xref",
+          "check_duplicate_po",
+          "create_sales_order"
+        ],
+        "knowledge_sources": [
+          "Customer part-number cross-reference",
+          "Customer master and partner roles",
+          "Historical orders per customer",
+          "BR-1.6, BR-1.9"
+        ],
+        "guardrails": [
+          "Never create an order when a duplicate PO is detected",
+          "Never guess a material or ship-to mapping below threshold",
+          "Never change prices from the customer PO"
+        ],
+        "confidence_threshold": "0.95 per line for touchless creation; below this, escalate",
+        "escalate_to": "cs_order_entry_rep",
+        "escalation_triggers": [
+          "Unmapped or low-confidence line",
+          "Possible duplicate PO",
+          "New ship-to address not in master",
+          "Unreadable or incomplete document"
+        ],
+        "output_schema": "sales_order"
+      },
+      "notes": "RACI: R Customer service / order-entry rep; A Sales Operations Head. APQC PCF v8.0: 3.5.4.1 Accept and validate sales orders."
+    },
+    {
+      "id": "stage_1_2_2_validate_order",
+      "name": "Validate order (price, terms, availability, completeness)",
+      "level": "L3",
+      "purpose": "Check completeness, price, availability and credit; resolve mismatches",
+      "sequence": 4,
+      "depends_on": [
+        "stage_1_2_1_receive_enter_orders"
+      ],
+      "actor_type": "agent",
+      "actor": "order_validation_agent",
+      "is_oversight_point": true,
+      "current_state": {
+        "actor_type": "system",
+        "actor": "erp_system",
+        "automation_type": "partially_automated",
+        "manual_activity_type": "exception_handling",
+        "manual_activity_description": "ERP runs incompletion, pricing, ATP and credit checks; CS rep clears incompletion items and resolves price/term mismatches with Sales/Pricing via email, phone and ERP.",
+        "effort": "Not stated in source"
+      },
+      "target_state": {
+        "actor_type": "agent",
+        "actor": "order_validation_agent",
+        "oversight_mode": "human_in_the_loop",
+        "opportunity": "to_order_exception_resolution_agent"
+      },
+      "systems": [
+        "erp_sd",
+        "planning_system",
+        "shared_email_inbox"
+      ],
+      "inputs": [
+        "sales_order",
+        "price_condition",
+        "atp_result",
+        "credit_limit_risk_class_terms"
+      ],
+      "outputs": [
+        "sales_order",
+        "incompletion_log",
+        "price_mismatch_item",
+        "credit_check_result"
+      ],
+      "activities": [
+        {
+          "id": "a_1_2_2_1_completeness_check",
+          "name": "Run completeness and master-data checks (incompletion log)",
+          "sequence": 1,
+          "description": "System checks completeness and master-data validity and lists missing information for CS to fix.",
+          "actor": "erp_system",
+          "system_operations": [
+            "run_incompletion_check"
+          ],
+          "business_rules": [
+            "br_1_7_pre_release_checks"
+          ],
+          "automation_type": "partially_automated",
+          "manual_activity_type": "exception_handling",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 24, Task 1.2.2.1; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_2_2_2_determine_price",
+          "name": "Determine price; compare with customer PO price",
+          "sequence": 2,
+          "description": "System calculates order price and compares it with the PO price.",
+          "actor": "erp_system",
+          "system_operations": [
+            "determine_price",
+            "get_price_conditions"
+          ],
+          "business_rules": [
+            "br_1_7b_price_tolerance"
+          ],
+          "automation_type": "partially_automated",
+          "manual_activity_type": "exception_handling",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 25, Task 1.2.2.2; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_2_2_3_check_atp",
+          "name": "Check availability (ATP) and set promise date",
+          "sequence": 3,
+          "description": "System checks stock/capacity and sets the promise date.",
+          "actor": "erp_system",
+          "system_operations": [
+            "check_atp"
+          ],
+          "business_rules": [
+            "br_1_7_pre_release_checks"
+          ],
+          "automation_type": "fully_system_automated",
+          "manual_activity_type": "none",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 26, Task 1.2.2.3; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_2_2_4_trigger_credit_check",
+          "name": "Trigger automatic credit check (hand-off to 2.2.1)",
+          "sequence": 4,
+          "description": "System sends the order for an automatic credit check handled in Credit Management (2.2.1).",
+          "actor": "erp_system",
+          "system_operations": [
+            "trigger_credit_check"
+          ],
+          "business_rules": [
+            "br_1_7c_credit_release",
+            "br_down_payment_block"
+          ],
+          "automation_type": "fully_system_automated",
+          "manual_activity_type": "none",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 27, Task 1.2.2.4; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_2_2_5_resolve_price_term_mismatch",
+          "name": "Resolve price or term mismatch with Sales / Pricing",
+          "sequence": 5,
+          "description": "CS works with Sales or Pricing to resolve differences between order price/terms and customer expectation.",
+          "actor": "cs_order_entry_rep",
+          "system_operations": [
+            "get_price_conditions",
+            "get_contract_or_quote",
+            "update_sales_order"
+          ],
+          "business_rules": [
+            "br_1_9b_price_override_authorisation"
+          ],
+          "automation_type": "manual",
+          "manual_activity_type": "exception_handling",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 28, Task 1.2.2.5; Customer & Order Management Module 2.docx §2.1.4"
+        }
+      ],
+      "decision": {
+        "question": "Is the order complete, price within ±5% of the PO, stock available and credit OK?",
+        "decided_by": "rule",
+        "outcomes": [
+          {
+            "label": "All checks pass",
+            "condition": "Complete, price within tolerance, ATP OK, credit released",
+            "next_stage": "stage_1_2_3_confirm_manage_changes"
+          },
+          {
+            "label": "Incomplete or price mismatch",
+            "condition": "Incompletion log not empty or price outside ±5% of PO price",
+            "next_stage": "stage_1_2_2_validate_order"
+          },
+          {
+            "label": "Stock not available",
+            "condition": "ATP cannot meet requested date/quantity → agree partial delivery, backorder or new date with CS/planning",
+            "next_stage": "stage_1_2_3_confirm_manage_changes"
+          },
+          {
+            "label": "Credit blocked",
+            "condition": "Exposure over limit or overdue items",
+            "end_state": "order_credit_blocked"
+          }
+        ]
+      },
+      "controls": [
+        "ctl_incompletion_log",
+        "ctl_price_override_authorisation",
+        "ctl_automatic_credit_check",
+        "ctl_contract_review_gate"
+      ],
+      "exceptions": [
+        "exc_incomplete_order",
+        "exc_price_mismatch",
+        "exc_stock_unavailable",
+        "exc_credit_block"
+      ],
+      "kpis": [
+        "kpi_first_time_right_order",
+        "kpi_perfect_order_rate",
+        "kpi_order_ack_time",
+        "kpi_cost_to_manage_sales_orders"
+      ],
+      "sla": "Not stated in source",
+      "agent_design": {
+        "applicable": true,
+        "goal": "Clear incompletion and price/term mismatch items quickly with evidence-backed resolution proposals.",
+        "instructions": [
+          "Read the incompletion log or price-mismatch item",
+          "Gather PO, contract, active conditions and price history",
+          "Determine likely root cause (expired condition, missing promotion, customer PO error, UoM)",
+          "Propose a correction or customer clarification with evidence",
+          "Route to Sales/Pricing for approval of any price or term change",
+          "After approval, update the order and re-run checks"
+        ],
+        "tools": [
+          "run_incompletion_check",
+          "determine_price",
+          "get_price_conditions",
+          "get_contract_or_quote",
+          "check_atp",
+          "update_sales_order"
+        ],
+        "knowledge_sources": [
+          "Contracts and condition records",
+          "Price history",
+          "Pricing tolerance policy (±5% of PO price)",
+          "Root causes of disputes from Disputes & Deductions (6)"
+        ],
+        "guardrails": [
+          "Never apply a manual price override without Sales/Pricing authorisation",
+          "Never release or bypass a credit block",
+          "Never promise dates not supported by ATP"
+        ],
+        "confidence_threshold": "0.90 for proposing a resolution; any price change always needs human approval",
+        "escalate_to": "cs_order_entry_rep",
+        "escalation_triggers": [
+          "Any price or term change",
+          "Mismatch beyond ±5% tolerance",
+          "Credit block",
+          "Stock shortage requiring allocation"
+        ],
+        "output_schema": "sales_order"
+      },
+      "notes": "RACI: R CS/order-entry rep; A Sales Operations Head; C Sales/account manager, Credit/commercial finance, Supply planning. APQC PCF v8.0: 3.5.4.1 Accept and validate sales orders; task 1.2.2.3 → 3.5.4.3 Determine availability."
+    },
+    {
+      "id": "stage_1_2_3_confirm_manage_changes",
+      "name": "Confirm order and manage changes",
+      "level": "L3",
+      "purpose": "Acknowledge the order, release to fulfilment and handle changes, cancellations, backorders and status questions",
+      "sequence": 5,
+      "depends_on": [
+        "stage_1_2_2_validate_order"
+      ],
+      "actor_type": "agent",
+      "actor": "order_service_agent",
+      "is_oversight_point": false,
+      "current_state": {
+        "actor_type": "human",
+        "actor": "cs_order_entry_rep",
+        "automation_type": "partially_automated",
+        "manual_activity_type": "communication",
+        "manual_activity_description": "Acknowledgement sent by system (EDI 855) or CS (email); CS rep manually processes changes/cancellations from EDI 860 or email, re-runs checks, manages backorders and answers status enquiries by email and phone.",
+        "effort": "Not stated in source"
+      },
+      "target_state": {
+        "actor_type": "agent",
+        "actor": "order_service_agent",
+        "oversight_mode": "human_on_the_loop",
+        "opportunity": "to_order_service_agent"
+      },
+      "systems": [
+        "erp_sd",
+        "edi_translator",
+        "shared_email_inbox",
+        "customer_portal_webshop"
+      ],
+      "inputs": [
+        "sales_order",
+        "order_change_request"
+      ],
+      "outputs": [
+        "order_acknowledgement",
+        "backorder_status_update",
+        "delivery_due_item"
+      ],
+      "activities": [
+        {
+          "id": "a_1_2_3_1_send_acknowledgement",
+          "name": "Send order acknowledgement (EDI 855/ORDRSP, email, portal)",
+          "sequence": 1,
+          "description": "System or CS sends acknowledgement confirming quantities, prices and delivery dates; validated order then released to fulfilment.",
+          "actor": "erp_system",
+          "system_operations": [
+            "send_edi_855",
+            "send_customer_email",
+            "post_portal_status",
+            "release_order_to_fulfilment"
+          ],
+          "business_rules": [
+            "br_1_8_acknowledgement_sla"
+          ],
+          "automation_type": "partially_automated",
+          "manual_activity_type": "communication",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 29, Task 1.2.3.1; Customer & Order Management Module 2.docx §2.1.4; §2.1.5 Steps 6–7"
+        },
+        {
+          "id": "a_1_2_3_2_process_changes_cancellations",
+          "name": "Process order changes and cancellations (EDI 860, email)",
+          "sequence": 2,
+          "description": "CS updates or cancels the order per the stage-based change policy; stock and credit checks re-run and acknowledgement re-sent where required; reply sent.",
+          "actor": "cs_order_entry_rep",
+          "system_operations": [
+            "receive_edi_order",
+            "update_sales_order",
+            "send_customer_email"
+          ],
+          "business_rules": [
+            "br_1_10_change_propagation",
+            "br_change_policy_by_stage"
+          ],
+          "automation_type": "manual",
+          "manual_activity_type": "decision_making",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 30, Task 1.2.3.2; Customer & Order Management Module 2.docx §2.1.4"
+        },
+        {
+          "id": "a_1_2_3_3_manage_backorders_status",
+          "name": "Manage backorders and order-status inquiries",
+          "sequence": 3,
+          "description": "CS manages orders waiting for stock and answers customer status questions.",
+          "actor": "cs_order_entry_rep",
+          "system_operations": [
+            "get_order_status",
+            "check_atp",
+            "send_customer_email",
+            "post_portal_status"
+          ],
+          "business_rules": [],
+          "automation_type": "manual",
+          "manual_activity_type": "communication",
+          "evidence": "Customer & Order Management 2.xlsx, Sheet1, row 31, Task 1.2.3.3; Customer & Order Management Module 2.docx §2.1.4"
+        }
+      ],
+      "decision": {
+        "question": "Is the order confirmed, and is a requested change allowed under the stage-based change policy?",
+        "decided_by": "rule",
+        "outcomes": [
+          {
+            "label": "Confirmed and released",
+            "condition": "Acknowledgement sent; order released",
+            "end_state": "order_released_to_fulfilment"
+          },
+          {
+            "label": "Captured, not yet released",
+            "condition": "CS may change or cancel freely",
+            "next_stage": "stage_1_2_2_validate_order"
+          },
+          {
+            "label": "Cancelled before release",
+            "condition": "Cancellation requested while order captured, not yet released",
+            "end_state": "order_cancelled"
+          },
+          {
+            "label": "Released, not yet picked",
+            "condition": "Change allowed; ATP and credit checks re-run; acknowledgement re-sent",
+            "next_stage": "stage_1_2_2_validate_order"
+          },
+          {
+            "label": "Picked or staged – exception agreed",
+            "condition": "Warehouse lead agrees an exception",
+            "next_stage": "stage_1_2_2_validate_order"
+          },
+          {
+            "label": "Picked or staged – no exception",
+            "condition": "Warehouse lead does not agree",
+            "end_state": "change_not_allowed"
+          },
+          {
+            "label": "Shipped",
+            "condition": "No change; route to returns or credit-memo process",
+            "end_state": "change_not_allowed"
+          }
+        ]
+      },
+      "controls": [
+        "ctl_change_propagation",
+        "ctl_change_policy_enforcement"
+      ],
+      "exceptions": [
+        "exc_change_after_pick",
+        "exc_change_not_allowed",
+        "exc_stock_unavailable"
+      ],
+      "kpis": [
+        "kpi_order_ack_time",
+        "kpi_otif",
+        "kpi_order_cycle_time",
+        "kpi_perfect_order_rate"
+      ],
+      "sla": "Acknowledgement ≤ 1 business hour from PO receipt (target); acknowledgement re-sent after any change to a released order",
+      "agent_design": {
+        "applicable": true,
+        "goal": "Keep customers informed and orders current: acknowledge on time, apply permitted changes and answer status questions.",
+        "instructions": [
+          "Send acknowledgement via the customer's channel (EDI 855 for EDI customers)",
+          "Classify change/cancellation requests and apply the stage-based change policy (captured / released / picked-staged / shipped)",
+          "Apply permitted changes, re-run checks and notify fulfilment, billing and credit",
+          "Proactively notify customers of backorders and new promise dates",
+          "Answer status enquiries from ERP order and shipment status"
+        ],
+        "tools": [
+          "send_edi_855",
+          "send_customer_email",
+          "post_portal_status",
+          "update_sales_order",
+          "get_order_status",
+          "check_atp",
+          "release_order_to_fulfilment"
+        ],
+        "knowledge_sources": [
+          "Stage-based change policy (br_change_policy_by_stage)",
+          "Customer acknowledgement SLAs",
+          "BR-1.8, BR-1.10"
+        ],
+        "guardrails": [
+          "Never change a picked/staged order without a recorded warehouse-lead exception",
+          "Never change a shipped order; route to returns/credit-memo process",
+          "Never commit dates not backed by ATP",
+          "Always re-run ATP and credit checks and re-send acknowledgement after changing a released order"
+        ],
+        "confidence_threshold": "0.90 for autonomous replies; below this, escalate",
+        "escalate_to": "cs_order_entry_rep",
+        "escalation_triggers": [
+          "Change requested on picked/staged order (to warehouse lead via CS)",
+          "Change requested on shipped order",
+          "Customer complaint or escalation",
+          "Allocation decision needed when stock is short"
+        ],
+        "output_schema": "order_acknowledgement"
+      },
+      "notes": "RACI: R CS/order-entry rep; A Sales Operations Head; C Supply planning. APQC PCF v8.0: tasks 1.2.3.2 and 1.2.3.3 → 3.5.4.5 Process back orders and updates; task 1.2.3.3 → 3.5.4.6 Handle sales order inquiries. Release to fulfilment (flow Step 7) is a system step; output is a delivery-due item to Component 3."
+    }
+  ],
+  "controls": [
+    {
+      "id": "ctl_maker_checker_master_data",
+      "description": "Second-person approval of customer, bank-detail, price and payment-term changes",
+      "type": "preventive",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_1_customer_master",
+        "stage_1_1_2_pricing_terms"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_1_1_4_approve_master_data_change",
+        "a_1_1_2_2_load_price_conditions",
+        "a_1_1_2_3_set_payment_terms"
+      ]
+    },
+    {
+      "id": "ctl_master_data_audit_log",
+      "description": "System log of who changed what and when",
+      "type": "detective",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_1_customer_master"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_1_1_4_approve_master_data_change"
+      ]
+    },
+    {
+      "id": "ctl_sanctions_screening",
+      "description": "Screen at onboarding and when lists change against UN Security Council lists (India) and EU Consolidated Financial Sanctions List (EU); block orders on match until cleared",
+      "type": "preventive",
+      "enforcement": "manual",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_1_customer_master"
+      ],
+      "regulation": "eu_consolidated_financial_sanctions_list",
+      "applies_to_activities": [
+        "a_1_1_1_2_validate_and_screen"
+      ]
+    },
+    {
+      "id": "ctl_sanctions_order_block",
+      "description": "Orders for a customer with an open sanctions match are blocked until cleared",
+      "type": "preventive",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_2_1_receive_enter_orders"
+      ],
+      "regulation": "eu_consolidated_financial_sanctions_list"
+    },
+    {
+      "id": "ctl_tax_id_validation",
+      "description": "Validate GSTIN (India) and VAT ID (EU, VIES / central EU system) against official registers at set-up and on change",
+      "type": "preventive",
+      "enforcement": "manual",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_1_customer_master"
+      ],
+      "regulation": "vat_invoice_requirements",
+      "applies_to_activities": [
+        "a_1_1_1_2_validate_and_screen",
+        "a_1_1_1_3_create_update_customer"
+      ]
+    },
+    {
+      "id": "ctl_customer_duplicate_check",
+      "description": "Duplicate check before creating a customer record",
+      "type": "preventive",
+      "enforcement": "manual",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_1_customer_master"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_1_1_2_validate_and_screen",
+        "a_1_1_1_3_create_update_customer"
+      ]
+    },
+    {
+      "id": "ctl_sod_master_data_billing_cash",
+      "description": "Segregation between master data, billing and cash",
+      "type": "preventive",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_1_customer_master"
+      ],
+      "regulation": "sox_coso"
+    },
+    {
+      "id": "ctl_sod_pricing",
+      "description": "Segregation of duties on pricing condition maintenance",
+      "type": "preventive",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_2_pricing_terms"
+      ],
+      "regulation": "sox_coso"
+    },
+    {
+      "id": "ctl_non_standard_terms_approval",
+      "description": "Finance approval of payment terms outside standard policy and statutory limit check",
+      "type": "preventive",
+      "enforcement": "manual",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_2_pricing_terms"
+      ],
+      "regulation": "eu_late_payment_directive",
+      "applies_to_activities": [
+        "a_1_1_2_3_set_payment_terms"
+      ]
+    },
+    {
+      "id": "ctl_contract_review_gate",
+      "description": "Contract review gate; flag non-standard / revenue-relevant terms in the order",
+      "type": "detective",
+      "enforcement": "manual",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_2_pricing_terms",
+        "stage_1_2_2_validate_order"
+      ],
+      "regulation": "ifrs_15",
+      "applies_to_activities": [
+        "a_1_1_2_1_capture_deal_terms"
+      ]
+    },
+    {
+      "id": "ctl_expired_condition_review",
+      "description": "Regular review and removal of expired prices and agreements",
+      "type": "detective",
+      "enforcement": "manual",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_2_pricing_terms"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_1_2_4_cleanup_expired_conditions"
+      ]
+    },
+    {
+      "id": "ctl_duplicate_po_check",
+      "description": "Duplicate-PO check on customer and PO number before order creation",
+      "type": "preventive",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_2_1_receive_enter_orders"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_2_1_4_create_sales_order"
+      ]
+    },
+    {
+      "id": "ctl_incompletion_log",
+      "description": "Order cannot proceed until incompletion log is cleared",
+      "type": "preventive",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_2_2_validate_order"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_2_2_1_completeness_check"
+      ]
+    },
+    {
+      "id": "ctl_price_override_authorisation",
+      "description": "Manual price overrides authorised and logged",
+      "type": "preventive",
+      "enforcement": "manual",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_2_2_validate_order"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_2_2_5_resolve_price_term_mismatch"
+      ]
+    },
+    {
+      "id": "ctl_automatic_credit_check",
+      "description": "Automatic credit check before release; blocked orders go to Credit Management",
+      "type": "preventive",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_2_2_validate_order"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_2_2_4_trigger_credit_check"
+      ]
+    },
+    {
+      "id": "ctl_change_propagation",
+      "description": "Changes/cancellations after confirmation update the order and are communicated to warehouse, billing and credit",
+      "type": "corrective",
+      "enforcement": "manual",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_2_3_confirm_manage_changes"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_2_3_2_process_changes_cancellations"
+      ]
+    },
+    {
+      "id": "ctl_sanctions_match_escalation",
+      "description": "Two-tier clearance: master-data team clears obvious false positives under written criteria and records each decision; possible/real matches escalated to Trade/Sanctions Compliance Officer for final decision; orders blocked until decided",
+      "type": "preventive",
+      "enforcement": "manual",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_1_customer_master",
+        "stage_1_2_1_receive_enter_orders"
+      ],
+      "regulation": "ofac_sanctions_compliance",
+      "applies_to_activities": [
+        "a_1_1_1_2_validate_and_screen"
+      ]
+    },
+    {
+      "id": "ctl_change_policy_enforcement",
+      "description": "Stage-based change policy enforced: free change before release; re-check and re-acknowledge after release; warehouse-lead exception for picked/staged; no change after shipment",
+      "type": "preventive",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_2_3_confirm_manage_changes"
+      ],
+      "regulation": "sox_coso",
+      "applies_to_activities": [
+        "a_1_2_3_2_process_changes_cancellations"
+      ]
+    },
+    {
+      "id": "ctl_record_retention",
+      "description": "Retention schedule applied to screening evidence, change logs, orders and confirmations; personal data deleted at end of period",
+      "type": "preventive",
+      "enforcement": "system_enforced",
+      "mandatory": true,
+      "applies_to": [
+        "stage_1_1_1_customer_master",
+        "stage_1_2_3_confirm_manage_changes"
+      ],
+      "regulation": "record_retention_india_germany"
+    }
+  ],
+  "exceptions": [
+    {
+      "id": "exc_invalid_tax_id",
+      "condition": "GSTIN (India) or VAT ID (EU) missing, invalid or not found in official register",
+      "handling": "Request corrected ID from customer via Sales; do not activate record",
+      "route_to": "master_data_team",
+      "applies_to": [
+        "stage_1_1_1_customer_master"
+      ]
+    },
+    {
+      "id": "exc_sanctions_match",
+      "condition": "Sanctions hit on UN / EU consolidated lists",
+      "handling": "Master-data team clears obvious false positives under written criteria and records decision; possible/real matches escalated; customer and orders blocked until final decision",
+      "route_to": "trade_sanctions_compliance_officer",
+      "applies_to": [
+        "stage_1_1_1_customer_master",
+        "stage_1_2_1_receive_enter_orders"
+      ]
+    },
+    {
+      "id": "exc_duplicate_customer",
+      "condition": "Probable duplicate customer record",
+      "handling": "Reuse or merge existing record instead of creating new",
+      "route_to": "master_data_team",
+      "applies_to": [
+        "stage_1_1_1_customer_master"
+      ]
+    },
+    {
+      "id": "exc_approval_rejected",
+      "condition": "Second-person approver rejects master-data change",
+      "handling": "Return to requester with reason",
+      "route_to": "master_data_team",
+      "applies_to": [
+        "stage_1_1_1_customer_master"
+      ]
+    },
+    {
+      "id": "exc_non_standard_terms",
+      "condition": "Payment terms outside standard policy",
+      "handling": "Route to Credit / commercial finance for approval",
+      "route_to": "credit_commercial_finance",
+      "applies_to": [
+        "stage_1_1_2_pricing_terms"
+      ]
+    },
+    {
+      "id": "exc_statutory_term_breach",
+      "condition": "Payment terms breach statutory limits of the market",
+      "handling": "Reject and renegotiate terms",
+      "route_to": "sales_account_manager",
+      "applies_to": [
+        "stage_1_1_2_pricing_terms"
+      ]
+    },
+    {
+      "id": "exc_revenue_relevant_terms",
+      "condition": "Side letters, return rights or acceptance clauses detected",
+      "handling": "Flag and pass to Revenue accounting (8)",
+      "route_to": "credit_commercial_finance",
+      "applies_to": [
+        "stage_1_1_2_pricing_terms"
+      ]
+    },
+    {
+      "id": "exc_unreadable_order",
+      "condition": "Email/PDF order cannot be read or is missing key data",
+      "handling": "Contact customer for clarification",
+      "route_to": "cs_order_entry_rep",
+      "applies_to": [
+        "stage_1_2_1_receive_enter_orders"
+      ]
+    },
+    {
+      "id": "exc_unmapped_order_line",
+      "condition": "Order line cannot be mapped to material or ship-to",
+      "handling": "CS rep clears mapping; update cross-reference",
+      "route_to": "cs_order_entry_rep",
+      "applies_to": [
+        "stage_1_2_1_receive_enter_orders"
+      ]
+    },
+    {
+      "id": "exc_duplicate_po",
+      "condition": "Same customer and PO number already exists (e.g. received via two channels)",
+      "handling": "Stop before order creation; confirm with customer if needed",
+      "route_to": "cs_order_entry_rep",
+      "applies_to": [
+        "stage_1_2_1_receive_enter_orders"
+      ]
+    },
+    {
+      "id": "exc_incomplete_order",
+      "condition": "Incompletion log lists missing information",
+      "handling": "CS rep completes data and re-runs checks",
+      "route_to": "cs_order_entry_rep",
+      "applies_to": [
+        "stage_1_2_2_validate_order"
+      ]
+    },
+    {
+      "id": "exc_price_mismatch",
+      "condition": "Order price outside ±5% of PO price or terms differ",
+      "handling": "CS resolves with Sales/Pricing using PO, contract and price history",
+      "route_to": "sales_account_manager",
+      "applies_to": [
+        "stage_1_2_2_validate_order"
+      ]
+    },
+    {
+      "id": "exc_stock_unavailable",
+      "condition": "ATP cannot meet requested quantity/date",
+      "handling": "Agree partial delivery, backorder or new date with CS and supply planning",
+      "route_to": "supply_planning",
+      "applies_to": [
+        "stage_1_2_2_validate_order",
+        "stage_1_2_3_confirm_manage_changes"
+      ]
+    },
+    {
+      "id": "exc_credit_block",
+      "condition": "Order exceeds credit limit or customer has overdue items",
+      "handling": "Hand off to Credit Management (Component 2)",
+      "route_to": "credit_commercial_finance",
+      "applies_to": [
+        "stage_1_2_2_validate_order"
+      ]
+    },
+    {
+      "id": "exc_change_not_allowed",
+      "condition": "Order shipped, or picked/staged without warehouse-lead exception",
+      "handling": "Inform customer; for shipped orders route to returns or credit-memo process",
+      "route_to": "cs_order_entry_rep",
+      "applies_to": [
+        "stage_1_2_3_confirm_manage_changes"
+      ]
+    },
+    {
+      "id": "exc_change_after_pick",
+      "condition": "Change or cancellation requested for an order already picked or staged",
+      "handling": "Blocked unless warehouse lead agrees an exception; if agreed, update order and re-run checks",
+      "route_to": "warehouse_lead",
+      "applies_to": [
+        "stage_1_2_3_confirm_manage_changes"
+      ]
+    }
+  ],
+  "risks": [
+    {
+      "id": "risk_sanctioned_party",
+      "description": "Selling to a sanctioned or restricted party (screening only at onboarding, or owners/consignees not checked)",
+      "category": "compliance",
+      "severity": "critical",
+      "mitigation": "Screen at onboarding and on list change (UN / EU lists); two-tier clearance with final decision by Trade/Sanctions Compliance Officer; block orders until cleared",
+      "controls": [
+        "ctl_sanctions_screening",
+        "ctl_sanctions_order_block",
+        "ctl_sanctions_match_escalation"
+      ]
+    },
+    {
+      "id": "risk_unauthorised_price",
+      "description": "Unauthorised price or discount via manual overrides or unapproved condition changes",
+      "category": "fraud",
+      "severity": "high",
+      "mitigation": "Override authorisation and log; segregation of duties on pricing",
+      "controls": [
+        "ctl_price_override_authorisation",
+        "ctl_sod_pricing",
+        "ctl_maker_checker_master_data"
+      ]
+    },
+    {
+      "id": "risk_fictitious_customer",
+      "description": "Fictitious or manipulated customer record (same person can create a customer and post credits/refunds)",
+      "category": "fraud",
+      "severity": "high",
+      "mitigation": "Maker-checker on master data; segregation between master data, billing and cash",
+      "controls": [
+        "ctl_maker_checker_master_data",
+        "ctl_sod_master_data_billing_cash",
+        "ctl_master_data_audit_log"
+      ]
+    },
+    {
+      "id": "risk_wrong_tax_data",
+      "description": "Missing/invalid GSTIN (India) or VAT ID (EU) gives invalid invoice or failed e-invoice; buyer cannot claim input tax",
+      "category": "compliance",
+      "severity": "high",
+      "mitigation": "Validate tax IDs against official registers at set-up and on change",
+      "controls": [
+        "ctl_tax_id_validation"
+      ]
+    },
+    {
+      "id": "risk_revenue_terms_not_captured",
+      "description": "Revenue-relevant terms (side letters, return rights, acceptance clauses) not passed to revenue accounting",
+      "category": "financial",
+      "severity": "high",
+      "mitigation": "Contract review gate; flag non-standard terms in the order",
+      "controls": [
+        "ctl_contract_review_gate"
+      ]
+    },
+    {
+      "id": "risk_duplicate_order_shipped",
+      "description": "Duplicate order shipped when the same PO arrives through two channels",
+      "category": "operational",
+      "severity": "medium",
+      "mitigation": "Duplicate-PO check on customer and PO number",
+      "controls": [
+        "ctl_duplicate_po_check"
+      ]
+    },
+    {
+      "id": "risk_ai_extraction_error",
+      "description": "(Target state, inferred) AI agent mis-extracts or mis-maps order/contract data leading to wrong orders or conditions",
+      "category": "ai_model",
+      "severity": "medium",
+      "mitigation": "Confidence thresholds, human review below threshold, human approval for prices and master data",
+      "controls": [
+        "ctl_maker_checker_master_data",
+        "ctl_incompletion_log",
+        "ctl_price_override_authorisation"
+      ]
+    }
+  ],
+  "regulations": [
+    {
+      "id": "sox_coso",
+      "name": "SOX / COSO internal control (segregation of duties, change control, revenue-cycle controls)",
+      "requirement": "Changes to customer records, bank details, prices and terms approved by someone other than requester and logged; duplicate POs caught; manual price overrides authorised and logged (BR-1.3, BR-1.9; sources S53, S54)"
+    },
+    {
+      "id": "vat_invoice_requirements",
+      "name": "EU VAT ID requirement",
+      "requirement": "EU customer records must hold a valid VAT ID (validated via VIES today; central EU system under ViDA)"
+    },
+    {
+      "id": "ifrs_15",
+      "name": "IFRS 15 Revenue from Contracts with Customers",
+      "requirement": "Complete contract terms captured and revenue-relevant terms passed to revenue accounting (BR-1.4; S49, S51)"
+    },
+    {
+      "id": "eu_late_payment_directive",
+      "name": "EU 60-day B2B payment-term rule",
+      "requirement": "B2B terms over 60 days only if expressly agreed and not grossly unfair (BR-1.5; S64)"
+    },
+    {
+      "id": "india_msme_payment_terms",
+      "name": "India MSMED payment-term limits",
+      "requirement": "Buyers must pay registered micro and small suppliers within 15 days, or 45 days with a written agreement (BR-1.5; S67)"
+    },
+    {
+      "id": "un_security_council_sanctions",
+      "name": "UN Security Council sanctions lists",
+      "requirement": "Screen Indian customers against UN Security Council lists; India-specific lists to be confirmed with Legal"
+    },
+    {
+      "id": "eu_consolidated_financial_sanctions_list",
+      "name": "EU Consolidated Financial Sanctions List",
+      "requirement": "Screen EU customers against the EU consolidated list (includes UN listings)"
+    },
+    {
+      "id": "ofac_sanctions_compliance",
+      "name": "US OFAC sanctions compliance guidance and record-keeping",
+      "requirement": "Compliance function with real authority, dedicated sanctions compliance officer, clear escalation and reporting of potential matches; 10-year retention of screening evidence (strictly required only with a US nexus)"
+    },
+    {
+      "id": "india_gst_e_invoicing",
+      "name": "India GST e-invoicing",
+      "requirement": "GSTIN required on e-invoices; mandatory once aggregate turnover > ₹5 crore in any year since 2017-18 (permanent); turnover ≥ ₹10 crore must report within 30 days; cancellation only within 24 hours; signed JSON, IRN and QR code kept 72 months"
+    },
+    {
+      "id": "eu_vida",
+      "name": "EU VAT in the Digital Age (ViDA)",
+      "requirement": "Adopted 11 March 2025; from 1 July 2030 cross-border B2B digital reporting, EN 16931 invoices issued within 10 days; central EU system replaces VIES"
+    },
+    {
+      "id": "eu_member_state_e_invoicing",
+      "name": "National e-invoicing mandates (Germany, Belgium, Poland, France, Spain)",
+      "requirement": "Domestic e-invoicing mandates starting in 2026 or 2027; customer master must hold data needed for e-invoice routing"
+    },
+    {
+      "id": "record_retention_india_germany",
+      "name": "India and Germany record-retention rules",
+      "requirement": "India: master-data change logs, invoices and vouchers 8 financial years; GST records incl. orders 72 months. Germany: accounting records/logs 10 years, invoices and vouchers 8 years, business letters incl. orders and confirmations 6 years"
+    },
+    {
+      "id": "gdpr",
+      "name": "EU General Data Protection Regulation (GDPR)",
+      "requirement": "Delete personal data once retention periods end"
+    }
+  ],
+  "data_entities": [
+    {
+      "name": "customer_setup_request",
+      "description": "Request to create a new customer with supporting documents",
+      "fields": [
+        "request_id (string, required): Request identifier",
+        "requested_by (string, required): Sales/CS requester",
+        "legal_name (string, required): Customer legal name",
+        "tax_id (string, required): VAT/GST/tax ID",
+        "addresses (list, required): Sold-to, ship-to, bill-to addresses",
+        "bank_details (object, optional): Customer bank details",
+        "documents (list, required): Supporting documents"
+      ],
+      "system_of_record": "crm",
+      "classification": "confidential"
+    },
+    {
+      "name": "customer_master_record",
+      "description": "Validated customer record with partner roles, tax and bank details",
+      "fields": [
+        "customer_id (string, required): ERP customer / business partner ID",
+        "legal_name (string, required): Legal name",
+        "tax_id (string, required): Validated tax ID (GSTIN for India, VAT ID for EU)",
+        "e_invoice_id (string, optional): E-invoice routing ID",
+        "partner_roles (object, required): sold_to, ship_to, bill_to, payer",
+        "bank_details (object, optional): Bank details",
+        "payment_terms (string, required): Payment terms key",
+        "screening_status (enum, required): cleared | match | pending",
+        "status (enum, required): pending_approval | active | blocked",
+        "jurisdiction (enum, required): india | eu",
+        "gstin (string, optional): Required when jurisdiction == india (mandatory on e-invoices)",
+        "eu_vat_id (string, optional): Required when jurisdiction == eu"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "confidential"
+    },
+    {
+      "name": "screening_result",
+      "description": "Sanctions/export-control screening outcome",
+      "fields": [
+        "party (string, required): Screened party",
+        "lists_checked (list, required): Lists screened",
+        "result (enum, required): no_match | potential_match | confirmed_match",
+        "screened_at (date, required): Screening date",
+        "decision (enum, optional): false_positive_cleared | escalated | cleared_by_compliance | confirmed_match",
+        "decided_by (string, optional): Master-data team (obvious false positives) or Trade/Sanctions Compliance Officer",
+        "decision_rationale (string, optional): Written criteria applied / reasoning; retained 10 years"
+      ],
+      "system_of_record": "third_party_data_registers",
+      "classification": "restricted"
+    },
+    {
+      "name": "master_data_change_log",
+      "description": "Audit log of master-data changes",
+      "fields": [
+        "change_id (string, required): Change ID",
+        "object (string, required): Customer/price/terms",
+        "field_changes (list, required): Old and new values",
+        "requested_by (string, required): Maker",
+        "approved_by (string, required): Checker",
+        "timestamp (date, required): When"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "restricted"
+    },
+    {
+      "name": "contract_terms",
+      "description": "Agreed commercial terms from contract, quotation or price agreement",
+      "fields": [
+        "contract_id (string, required): Contract/quote ID",
+        "customer_id (string, required): Customer",
+        "prices_discounts_rebates (list, required): Agreed prices, discounts, rebates",
+        "payment_terms (string, required): Agreed terms",
+        "validity (object, required): Valid from/to",
+        "revenue_relevant_flags (list, optional): Side letters, return rights, acceptance clauses"
+      ],
+      "system_of_record": "cpq_clm",
+      "classification": "confidential"
+    },
+    {
+      "name": "price_condition",
+      "description": "Price, discount, rebate or promotion condition record",
+      "fields": [
+        "condition_id (string, required): Condition record ID",
+        "condition_type (enum, required): price | discount | rebate | promotion",
+        "customer_id (string, optional): Customer",
+        "material_id (string, optional): Material",
+        "amount (number, required): Value",
+        "currency (string, required): Currency",
+        "valid_from (date, required): Start",
+        "valid_to (date, required): End"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "confidential"
+    },
+    {
+      "name": "payment_terms",
+      "description": "Payment terms on customer record",
+      "fields": [
+        "terms_key (string, required): Terms code",
+        "days (number, required): Net days",
+        "is_non_standard (boolean, required): Outside standard policy",
+        "approved_by (string, optional): Finance approver for non-standard terms"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "confidential"
+    },
+    {
+      "name": "credit_limit_risk_class_terms",
+      "description": "Credit limit, risk class and terms from Credit Management (2)",
+      "fields": [
+        "customer_id (string, required): Customer",
+        "credit_limit (number, required): Limit",
+        "risk_class (string, required): Risk class",
+        "exposure (number, optional): Current exposure"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "confidential"
+    },
+    {
+      "name": "customer_purchase_order",
+      "description": "Customer PO from any channel",
+      "fields": [
+        "po_number (string, required): Customer PO number",
+        "customer_id (string, required): Sold-to",
+        "channel (enum, required): edi | portal | email | pdf | phone | sales_rep",
+        "ship_to (string, required): Delivery address",
+        "lines (list, required): Customer part number, quantity, UoM, price, requested date",
+        "source_document (file, optional): Original email/PDF"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "confidential"
+    },
+    {
+      "name": "sales_order",
+      "description": "Standard sales order (draft → validated → released)",
+      "fields": [
+        "sales_order_id (string, required): ERP order number",
+        "po_number (string, required): Customer PO reference",
+        "customer_id (string, required): Sold-to",
+        "lines (list, required): Material, quantity, UoM, price, promise date",
+        "status (enum, required): draft | incomplete | price_mismatch | credit_blocked | validated | acknowledged | released | cancelled",
+        "order_variant (enum, optional): Segment/variant id",
+        "fulfilment_stage (enum, required): captured_not_released | released_not_picked | picked_or_staged | shipped (drives change policy)"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "confidential"
+    },
+    {
+      "name": "incompletion_log",
+      "description": "List of missing information on an order",
+      "fields": [
+        "sales_order_id (string, required): Order",
+        "missing_fields (list, required): Missing data"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "internal"
+    },
+    {
+      "name": "price_mismatch_item",
+      "description": "Difference between system price and PO price",
+      "fields": [
+        "sales_order_id (string, required): Order",
+        "line (number, required): Line",
+        "system_price (number, required): Determined price",
+        "po_price (number, required): PO price",
+        "variance_pct (number, required): Variance"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "internal"
+    },
+    {
+      "name": "atp_result",
+      "description": "Stock and capacity availability with promise date",
+      "fields": [
+        "material_id (string, required): Material",
+        "available_qty (number, required): Available quantity",
+        "promise_date (date, required): Promise date"
+      ],
+      "system_of_record": "planning_system",
+      "classification": "internal"
+    },
+    {
+      "name": "credit_check_result",
+      "description": "Outcome of automatic credit check",
+      "fields": [
+        "sales_order_id (string, required): Order",
+        "result (enum, required): released | blocked",
+        "reason (string, optional): Block reason"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "confidential"
+    },
+    {
+      "name": "order_acknowledgement",
+      "description": "Confirmation of quantities, prices and dates sent to customer",
+      "fields": [
+        "sales_order_id (string, required): Order",
+        "channel (enum, required): edi_855 | email | portal",
+        "confirmed_lines (list, required): Confirmed quantities, prices, dates",
+        "sent_at (date, required): Timestamp"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "confidential"
+    },
+    {
+      "name": "order_change_request",
+      "description": "Customer change or cancellation request",
+      "fields": [
+        "po_number (string, required): PO reference",
+        "channel (enum, required): edi_860 | email | phone",
+        "change_type (enum, required): change | cancellation",
+        "details (object, required): Requested changes"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "confidential"
+    },
+    {
+      "name": "backorder_status_update",
+      "description": "Backorder and status information to customer and Sales",
+      "fields": [
+        "sales_order_id (string, required): Order",
+        "status (string, required): Status",
+        "new_promise_date (date, optional): Revised date"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "internal"
+    },
+    {
+      "name": "delivery_due_item",
+      "description": "Released order item handed to Fulfilment (3)",
+      "fields": [
+        "sales_order_id (string, required): Order",
+        "release_date (date, required): Release date"
+      ],
+      "system_of_record": "erp_sd",
+      "classification": "internal"
+    }
+  ],
+  "retention": {
+    "period": "Sanctions screening evidence and match decisions: 10 years. Master-data change logs: 8 financial years (India); 10 years in Germany where part of accounting books. Invoices and accounting vouchers: 8 years (Germany), 8 financial years (India). Orders, quotations and order confirmations: 6 years (Germany, business letters); 72 months (India, GST records). Indian e-invoices (digitally signed JSON, IRN, QR code): 72 months. After expiry, personal data deleted under GDPR.",
+    "basis": "10-year screening retention mirrors the US OFAC rule (conservative; strictly required only with a US nexus); India accounting audit-trail and GST record-keeping rules; German commercial/tax record-keeping rules; GDPR storage limitation. Source: Process owner gap resolution, 2026-12-23 (Q8)"
+  },
+  "kpis": [
+    {
+      "id": "kpi_order_ack_time",
+      "name": "Order acknowledgement time",
+      "category": "cycle_time",
+      "description": "Business hours from PO receipt to acknowledgement",
+      "unit": "business hours",
+      "baseline": "Not stated in source (benchmark 0.75 / 1.0 / 1.3 h at 25th / median / 75th percentile, S19)",
+      "target": "≤ 1 business hour"
+    },
+    {
+      "id": "kpi_order_cycle_time",
+      "name": "Customer order cycle time",
+      "category": "cycle_time",
+      "description": "Days from PO receipt to delivery",
+      "unit": "days",
+      "baseline": "Not stated in source (benchmark 10 / 15 / 24 days, S19)",
+      "target": "≤ 12 days"
+    },
+    {
+      "id": "kpi_otif",
+      "name": "On time in full (OTIF)",
+      "category": "quality",
+      "description": "% of orders delivered complete by the promised date",
+      "unit": "%",
+      "baseline": "Not stated in source (benchmark 85 / 90 / 95%, S19)",
+      "target": "≥ 95%"
+    },
+    {
+      "id": "kpi_perfect_order_rate",
+      "name": "Perfect order rate",
+      "category": "quality",
+      "description": "% of orders on time, complete, undamaged, with correct documents and invoice",
+      "unit": "%",
+      "baseline": "Not stated in source (80–85% 2026 survey; median ~90%, top quartile ≥95% older APQC data; S19, S20)",
+      "target": "≥ 93%"
+    },
+    {
+      "id": "kpi_touchless_order_rate",
+      "name": "Touchless order rate",
+      "category": "productivity",
+      "description": "% of orders created without manual keying",
+      "unit": "%",
+      "baseline": "Not stated in source (no public benchmark; most-touchless firms ~2-day vs ~8-day order cycles, S21)",
+      "target": "≥ 90%"
+    },
+    {
+      "id": "kpi_electronic_order_share",
+      "name": "Electronic order share",
+      "category": "throughput",
+      "description": "% of turnover received via EDI or web",
+      "unit": "%",
+      "baseline": "Not stated in source (~24% of turnover for large EU firms, EDI ~16%, 2023, S34)",
+      "target": "TBD"
+    },
+    {
+      "id": "kpi_first_time_right_order",
+      "name": "First-time-right order",
+      "category": "quality",
+      "description": "% of orders needing no correction after creation",
+      "unit": "%",
+      "baseline": "Not stated in source (no public benchmark; proxy 92% invoice lines error-free first time, CPG median, S18)",
+      "target": "≥ 98% (process owner recommendation)"
+    },
+    {
+      "id": "kpi_customer_master_quality",
+      "name": "Customer master quality",
+      "category": "quality",
+      "description": "Duplicate rate; % of records complete (tax ID, e-invoice ID, payer)",
+      "unit": "%",
+      "baseline": "Not stated in source (no public benchmark)",
+      "target": "Duplicates < 1%; tax ID (GSTIN / VAT ID) 100% complete (process owner recommendation)"
+    },
+    {
+      "id": "kpi_cost_to_manage_sales_orders",
+      "name": "Cost to manage sales orders",
+      "category": "cost",
+      "description": "Total cost of the sales-order management process per USD 1,000 revenue",
+      "unit": "USD per USD 1,000 revenue",
+      "baseline": "Not measured (APQC benchmark: $1.64 per $1,000 revenue without automation vs $1.11 with automation)",
+      "target": "≤ $1.11 per $1,000 revenue"
+    }
+  ],
+  "gap_analysis": [
+    {
+      "id": "gap_manual_order_keying",
+      "applies_to": [
+        "a_1_2_1_2_extract_order_data",
+        "a_1_2_1_3_map_order_data"
+      ],
+      "gap_type": "excessive_manual_work",
+      "description": "Email/PDF/phone orders are read, keyed and mapped manually by CS reps; most order value still arrives via channels needing human handling",
+      "impact": "Slower acknowledgement and order cycle; keying/mapping errors flow into pricing disputes and deductions",
+      "reference_benchmark": "Touchless order rate; most-touchless firms ~2-day vs ~8-day order cycles (S21); EDI/web ~24% of turnover (S34)",
+      "evidence": "Customer & Order Management 2.xlsx, Sheet1 rows 21–22; Customer & Order Management Module 2.docx §2.1.1, §2.1.9"
+    },
+    {
+      "id": "gap_price_mismatch_rework",
+      "applies_to": [
+        "a_1_2_2_2_determine_price",
+        "a_1_2_2_5_resolve_price_term_mismatch"
+      ],
+      "gap_type": "rework_loop",
+      "description": "Price/term mismatches are resolved manually by CS with Sales/Pricing via email and phone",
+      "impact": "Rework, delayed confirmation; wrong price becomes disputed invoice and short payment",
+      "reference_benchmark": "First-time-right order; 92% invoice lines error-free (proxy, S18)",
+      "evidence": "Customer & Order Management 2.xlsx, Sheet1 row 28; Customer & Order Management Module 2.docx §2.1.1, BR-1.4"
+    },
+    {
+      "id": "gap_unstructured_deal_capture",
+      "applies_to": [
+        "a_1_1_2_1_capture_deal_terms",
+        "a_1_1_2_2_load_price_conditions"
+      ],
+      "gap_type": "human_error_risk",
+      "description": "Deal terms captured from PDFs/emails and re-keyed as condition records",
+      "impact": "Wrong/missing conditions cause order price mismatches and revenue-term gaps",
+      "reference_benchmark": "BR-1.4: conditions in system before first order; IFRS 15 completeness",
+      "evidence": "Customer & Order Management 2.xlsx, Sheet1 rows 16–17 (Task type Capture, Unstructured input)"
+    },
+    {
+      "id": "gap_spreadsheet_condition_cleanup",
+      "applies_to": [
+        "a_1_1_2_4_cleanup_expired_conditions"
+      ],
+      "gap_type": "non_standard_practice",
+      "description": "Expired prices/agreements reviewed in ERP and spreadsheets",
+      "impact": "Stale conditions lead to incorrect pricing",
+      "reference_benchmark": "BR-1.4 keep conditions in date",
+      "evidence": "Customer & Order Management 2.xlsx, Sheet1 row 19"
+    },
+    {
+      "id": "gap_manual_customer_validation",
+      "applies_to": [
+        "a_1_1_1_2_validate_and_screen",
+        "a_1_1_1_3_create_update_customer"
+      ],
+      "gap_type": "data_quality",
+      "description": "Legal-entity, tax-ID, bank and duplicate checks are largely manual across multiple sources",
+      "impact": "Duplicate records split credit exposure and confuse cash application; invalid tax IDs break e-invoices",
+      "reference_benchmark": "Customer master quality KPI; BR-1.1",
+      "evidence": "Customer & Order Management 2.xlsx, Sheet1 rows 13–14; Customer & Order Management Module 2.docx §2.1.1, §2.1.10"
+    },
+    {
+      "id": "gap_screening_only_at_onboarding",
+      "applies_to": [
+        "a_1_1_1_2_validate_and_screen"
+      ],
+      "gap_type": "visibility_gap",
+      "description": "Risk that screening occurs only at onboarding and owners/consignees are not checked",
+      "impact": "Potential sales to sanctioned parties",
+      "reference_benchmark": "BR-1.2 re-screen on list change; OFAC compliance guidance (dedicated compliance officer, clear escalation)",
+      "evidence": "Customer & Order Management Module 2.docx §2.1.10"
+    },
+    {
+      "id": "gap_manual_change_and_status_handling",
+      "applies_to": [
+        "a_1_2_3_2_process_changes_cancellations",
+        "a_1_2_3_3_manage_backorders_status"
+      ],
+      "gap_type": "excessive_manual_work",
+      "description": "Changes, cancellations, backorders and status enquiries handled manually by email/phone",
+      "impact": "CS capacity consumed; risk changes do not reach warehouse, billing and credit",
+      "reference_benchmark": "BR-1.10 change propagation",
+      "evidence": "Customer & Order Management 2.xlsx, Sheet1 rows 30–31"
+    }
+  ],
+  "transformation_opportunities": [
+    {
+      "id": "to_order_intake_idp_agent",
+      "applies_to": [
+        "stage_1_2_1_receive_enter_orders"
+      ],
+      "addresses_gaps": [
+        "gap_manual_order_keying"
+      ],
+      "business_pain_point": "Manual reading, keying and mapping of email/PDF orders",
+      "category": "intelligent_document_processing",
+      "mode": "automate",
+      "type": "agentic_ai_enabled",
+      "description": "Order intake agent classifies inbox messages, extracts PO header/lines, maps part numbers/ship-to/UoM, checks duplicates and creates draft orders; low-confidence lines routed to CS",
+      "expected_benefits": "Higher touchless rate, faster acknowledgement and cycle time, fewer keying errors",
+      "kpis_impacted": [
+        "kpi_touchless_order_rate",
+        "kpi_order_ack_time",
+        "kpi_order_cycle_time",
+        "kpi_first_time_right_order",
+        "kpi_cost_to_manage_sales_orders"
+      ],
+      "feasibility": "high",
+      "priority": "high",
+      "responsible_ai_controls": [
+        "reliability",
+        "transparency",
+        "accountability",
+        "security"
+      ],
+      "risk_tier": "medium",
+      "oversight_mode": "human_on_the_loop",
+      "assumptions": [
+        "ERP APIs available for order creation and cross-reference lookup",
+        "Sufficient historical orders for mapping"
+      ],
+      "evidence": {
+        "source": "Customer & Order Management 2.xlsx, Sheet1 rows 20–23; Customer & Order Management Module 2.docx §2.1.1, §2.1.9",
+        "type": "derived",
+        "confidence": "high"
+      }
+    },
+    {
+      "id": "to_customer_onboarding_agent",
+      "applies_to": [
+        "stage_1_1_1_customer_master"
+      ],
+      "addresses_gaps": [
+        "gap_manual_customer_validation",
+        "gap_screening_only_at_onboarding"
+      ],
+      "business_pain_point": "Manual multi-source validation, screening and duplicate checks",
+      "category": "artificial_intelligence",
+      "mode": "augment",
+      "type": "agentic_ai_enabled",
+      "description": "Agent extracts set-up documents, validates tax ID/legal entity/bank details, screens sanctions (incl. continuous re-screening), detects duplicates and prepares the record for maker-checker approval",
+      "expected_benefits": "Better master-data quality, fewer duplicates and invalid tax IDs, continuous sanctions compliance",
+      "kpis_impacted": [
+        "kpi_customer_master_quality"
+      ],
+      "feasibility": "medium",
+      "priority": "high",
+      "responsible_ai_controls": [
+        "fairness",
+        "transparency",
+        "accountability",
+        "privacy",
+        "security"
+      ],
+      "risk_tier": "high",
+      "oversight_mode": "human_in_the_loop",
+      "assumptions": [
+        "Access to tax registers and screening-list APIs",
+        "Approval remains human"
+      ],
+      "evidence": {
+        "source": "Customer & Order Management 2.xlsx, Sheet1 rows 12–15; Customer & Order Management Module 2.docx BR-1.1–1.3, §2.1.10",
+        "type": "derived",
+        "confidence": "medium"
+      }
+    },
+    {
+      "id": "to_contract_to_condition_agent",
+      "applies_to": [
+        "stage_1_1_2_pricing_terms"
+      ],
+      "addresses_gaps": [
+        "gap_unstructured_deal_capture",
+        "gap_spreadsheet_condition_cleanup"
+      ],
+      "business_pain_point": "Re-keying of deal terms; stale conditions",
+      "category": "intelligent_document_processing",
+      "mode": "augment",
+      "type": "intelligent_validation",
+      "description": "Agent extracts prices, rebates and terms from contracts/quotes, drafts condition records, checks terms against policy/statutory limits, flags revenue-relevant clauses and monitors expiring conditions",
+      "expected_benefits": "Conditions correct and in place before first order; fewer price disputes; IFRS 15 completeness",
+      "kpis_impacted": [
+        "kpi_first_time_right_order",
+        "kpi_perfect_order_rate"
+      ],
+      "feasibility": "medium",
+      "priority": "medium",
+      "responsible_ai_controls": [
+        "transparency",
+        "reliability",
+        "accountability"
+      ],
+      "risk_tier": "medium",
+      "oversight_mode": "human_in_the_loop",
+      "assumptions": [
+        "Contracts available digitally in CPQ/CLM"
+      ],
+      "evidence": {
+        "source": "Customer & Order Management 2.xlsx, Sheet1 rows 16–19; Customer & Order Management Module 2.docx BR-1.4, BR-1.5",
+        "type": "derived",
+        "confidence": "medium"
+      }
+    },
+    {
+      "id": "to_order_exception_resolution_agent",
+      "applies_to": [
+        "stage_1_2_2_validate_order"
+      ],
+      "addresses_gaps": [
+        "gap_price_mismatch_rework"
+      ],
+      "business_pain_point": "Manual investigation of incompletion and price mismatches",
+      "category": "artificial_intelligence",
+      "mode": "assist",
+      "type": "copilot_enabled",
+      "description": "Copilot for CS reps assembles PO, contract, condition and price-history evidence, suggests root cause and resolution, and drafts Sales/Pricing approval requests",
+      "expected_benefits": "Faster mismatch resolution, fewer disputes and deductions downstream",
+      "kpis_impacted": [
+        "kpi_first_time_right_order",
+        "kpi_order_ack_time",
+        "kpi_perfect_order_rate",
+        "kpi_cost_to_manage_sales_orders"
+      ],
+      "feasibility": "high",
+      "priority": "high",
+      "responsible_ai_controls": [
+        "transparency",
+        "accountability",
+        "reliability"
+      ],
+      "risk_tier": "medium",
+      "oversight_mode": "human_in_the_loop",
+      "assumptions": [
+        "Price history and contract data accessible"
+      ],
+      "evidence": {
+        "source": "Customer & Order Management 2.xlsx, Sheet1 rows 24–28; Customer & Order Management Module 2.docx §2.1.5 Step 4",
+        "type": "derived",
+        "confidence": "medium"
+      }
+    },
+    {
+      "id": "to_order_service_agent",
+      "applies_to": [
+        "stage_1_2_3_confirm_manage_changes"
+      ],
+      "addresses_gaps": [
+        "gap_manual_change_and_status_handling"
+      ],
+      "business_pain_point": "Manual handling of changes, cancellations, backorders and status enquiries",
+      "category": "artificial_intelligence",
+      "mode": "automate",
+      "type": "agentic_ai_enabled",
+      "description": "Agent sends acknowledgements, applies permitted changes with re-checks and propagation, proactively notifies backorders and answers status queries",
+      "expected_benefits": "Lower CS effort, faster responses, reliable change propagation",
+      "kpis_impacted": [
+        "kpi_order_ack_time",
+        "kpi_otif",
+        "kpi_perfect_order_rate",
+        "kpi_cost_to_manage_sales_orders"
+      ],
+      "feasibility": "high",
+      "priority": "medium",
+      "responsible_ai_controls": [
+        "reliability",
+        "transparency",
+        "accountability"
+      ],
+      "risk_tier": "medium",
+      "oversight_mode": "human_on_the_loop",
+      "assumptions": [
+        "Change policy by order stage is documented"
+      ],
+      "evidence": {
+        "source": "Customer & Order Management 2.xlsx, Sheet1 rows 29–31; Customer & Order Management Module 2.docx §2.1.5 Steps 6–8",
+        "type": "derived",
+        "confidence": "medium"
+      }
+    },
+    {
+      "id": "to_channel_shift_edi_portal",
+      "applies_to": [
+        "a_1_2_1_1_receive_order"
+      ],
+      "addresses_gaps": [
+        "gap_manual_order_keying"
+      ],
+      "business_pain_point": "Low share of electronic orders",
+      "category": "system_integration",
+      "mode": null,
+      "type": "edi_portal_onboarding",
+      "description": "Onboard high-volume manual-channel customers to EDI 850/855/860 or the self-service portal",
+      "expected_benefits": "Higher touchless and electronic order share",
+      "kpis_impacted": [
+        "kpi_electronic_order_share",
+        "kpi_touchless_order_rate",
+        "kpi_cost_to_manage_sales_orders"
+      ],
+      "feasibility": "medium",
+      "priority": "medium",
+      "responsible_ai_controls": [],
+      "risk_tier": "low",
+      "oversight_mode": "automated",
+      "assumptions": [
+        "Customers willing and able to adopt EDI/portal"
+      ],
+      "evidence": {
+        "source": "Customer & Order Management Module 2.docx §2.1.1, §2.1.6",
+        "type": "inferred",
+        "confidence": "medium"
+      }
+    },
+    {
+      "id": "to_order_process_mining",
+      "applies_to": [
+        "stage_1_2_1_receive_enter_orders",
+        "stage_1_2_2_validate_order",
+        "stage_1_2_3_confirm_manage_changes"
+      ],
+      "addresses_gaps": [
+        "gap_price_mismatch_rework",
+        "gap_manual_order_keying"
+      ],
+      "business_pain_point": "Limited visibility of touch rates, rework loops and root causes",
+      "category": "process_mining",
+      "mode": null,
+      "type": "process_mining_and_kpi_dashboard",
+      "description": "Mine ERP order event logs to measure touchless rate, rework loops and link dispute root causes from Component 6 back to order data",
+      "expected_benefits": "Fact-based baseline for KPIs (currently not stated) and targeted improvements",
+      "kpis_impacted": [
+        "kpi_touchless_order_rate",
+        "kpi_first_time_right_order",
+        "kpi_order_cycle_time",
+        "kpi_cost_to_manage_sales_orders"
+      ],
+      "feasibility": "high",
+      "priority": "medium",
+      "responsible_ai_controls": [],
+      "risk_tier": "low",
+      "oversight_mode": "automated",
+      "assumptions": [
+        "ERP event logs accessible"
+      ],
+      "evidence": {
+        "source": "Customer & Order Management Module 2.docx §2.1.7 (dispute root-cause input), §2.1.9",
+        "type": "inferred",
+        "confidence": "medium"
+      }
+    }
+  ],
+  "subprocesses": [
+    {
+      "id": "customer_master_setup_maintenance",
+      "name": "Set up and maintain customer master",
+      "level": "L3",
+      "stage": "stage_1_1_1_customer_master"
+    },
+    {
+      "id": "pricing_contracts_payment_terms",
+      "name": "Maintain pricing, contracts and payment terms",
+      "level": "L3",
+      "stage": "stage_1_1_2_pricing_terms"
+    },
+    {
+      "id": "receive_enter_customer_orders",
+      "name": "Receive and enter customer orders",
+      "level": "L3",
+      "stage": "stage_1_2_1_receive_enter_orders"
+    },
+    {
+      "id": "validate_order",
+      "name": "Validate order (price, terms, availability, completeness)",
+      "level": "L3",
+      "stage": "stage_1_2_2_validate_order"
+    },
+    {
+      "id": "confirm_order_manage_changes",
+      "name": "Confirm order and manage changes",
+      "level": "L3",
+      "stage": "stage_1_2_3_confirm_manage_changes"
+    }
+  ],
+  "related_processes": [
+    {
+      "id": "credit_management",
+      "relationship": "downstream",
+      "description": "Component 2: receives order value for automatic credit check (2.2.1); supplies credit limit, risk class and terms; handles credit-blocked orders"
+    },
+    {
+      "id": "fulfilment",
+      "relationship": "downstream",
+      "description": "Component 3: receives released order (delivery-due item); warehouse runs picking and shipping"
+    },
+    {
+      "id": "billing",
+      "relationship": "shared_data",
+      "description": "Component 4: uses prices, payment terms and customer master; receives order changes/cancellations"
+    },
+    {
+      "id": "disputes_and_deductions",
+      "relationship": "upstream",
+      "description": "Component 6: feeds root causes of disputes (wrong prices, master data) back to this component"
+    },
+    {
+      "id": "revenue_accounting",
+      "relationship": "downstream",
+      "description": "Component 8: receives contract terms that affect revenue (contract copy, flags)"
+    },
+    {
+      "id": "receivables_and_cash_application",
+      "relationship": "shared_data",
+      "description": "Use the customer master record with partner roles (payer)"
+    },
+    {
+      "id": "supply_planning",
+      "relationship": "shared_control",
+      "description": "Interface: provides ATP, allocations and promise dates"
+    },
+    {
+      "id": "returns_and_credit_memo",
+      "relationship": "downstream",
+      "description": "Handles customer changes requested after shipment (no order change allowed once shipped)"
+    }
+  ],
+  "evidence": {
+    "sources": [
+      "Customer & Order Management Module 2.docx (§2.1.1–2.1.10 and plain-text narrative)",
+      "Customer & Order Management 2.xlsx (Sheet1: component at a glance; 20-task decomposition with inputs, outputs, roles, systems, task type, decision logic and RACI)",
+      "Process owner gap resolution, 2026-12-23: accountable role, ±5% price tolerance, KPI targets, stage-based change policy, India/EU scope, retention schedule, APQC PCF v8.0 mapping, sanctions clearance model (sources cited by process owner: taxguru, sschandak, europa, pwc, deloitte, sanctionslookup, ecfr, incorpx, csp-sw, vertexinc, apqc)"
+    ],
+    "confidence": "high",
+    "confidence_explanation": "Process structure is explicit in both source documents; open gaps were resolved by the process owner on 2026-12-23. Inferred items (agents, target states, gaps, opportunities, segment risk ratings) were accepted by the process owner."
+  },
+  "assumptions": [
+    "Component 1 of Order to Cash is modelled as L1; activities 1.1/1.2 as L2; sub-activities as L3 stages; tasks as L4 activities",
+    "Release to fulfilment (flow Step 7) is modelled within stage 1.2.3 alongside acknowledgement",
+    "Activity automation types are derived from the 'Performed by' and 'Task type' columns",
+    "Inferred items (agent actors, target states, gap analysis, transformation opportunities, segment risk ratings, process owner) accepted by the process owner on 2026-12-23",
+    "10-year sanctions-evidence retention adopted as a conservative choice for India/EU scope",
+    "max_age_days for documents set to null because not stated in source"
+  ],
+  "open_questions": [
+    "What is the standard payment-terms policy and delegated pricing authority per role? (to be addressed later)",
+    "Which ERP (SAP S/4HANA, Oracle, other) and which EDI/portal platforms are in scope; are APIs available? (to be addressed later)",
+    "Which India-specific sanctions lists apply in addition to UN Security Council lists? (confirm with Legal)"
+  ],
+  "glossary": {
+    "ATP": "Available-to-promise: stock/capacity check that sets a promise date",
+    "EDI 850 / ORDERS": "X12 / EDIFACT purchase order message",
+    "EDI 855 / ORDRSP": "X12 / EDIFACT purchase order acknowledgement / response",
+    "EDI 860": "X12 purchase order change request",
+    "CPQ": "Configure, price, quote tool",
+    "CLM": "Contract lifecycle management tool",
+    "OMS": "Order management system",
+    "GBS": "Global business services (shared services)",
+    "Sold-to / ship-to / bill-to / payer": "Customer partner roles: who orders, where goods go, who is invoiced, who pays",
+    "Maker-checker": "Second-person approval of a change made by someone else",
+    "Incompletion log": "System list of missing information on an order",
+    "OTIF": "On time in full",
+    "Perfect order": "Order on time, complete, undamaged, with correct documents and invoice",
+    "Touchless order": "Order created without manual keying",
+    "SAP BP / Oracle TCA": "SAP Business Partner / Oracle Trading Community Architecture customer-master models",
+    "IFRS 15": "Revenue from Contracts with Customers accounting standard",
+    "Drop ship": "Supplier ships directly to the customer",
+    "GSTIN": "Goods and Services Tax Identification Number (India)",
+    "IRN": "Invoice Reference Number assigned to Indian e-invoices",
+    "ViDA": "EU VAT in the Digital Age reform",
+    "EN 16931": "European standard for electronic invoices",
+    "VIES": "EU VAT Information Exchange System for VAT-number validation",
+    "MSMED": "India Micro, Small and Medium Enterprises Development Act",
+    "False positive (sanctions)": "Screening hit that, under written criteria, clearly does not refer to the customer"
+  }
+}

@@ -528,6 +528,28 @@ async def _execute_workflow(
             logger.info("Workflow '%s' refused before its first step: %s", workflow_name, refusal)
             return run
 
+        # An agent step with no agent cannot do its work. Said before the first
+        # step, so nothing has been read, written or paid for. Runs started from
+        # the run page are refused earlier still (prerequisites); this also
+        # covers the builder's test runs and every other caller.
+        from app.services.workflow_engine.validation import lacks_agent, missing_agent_message
+
+        unbound = [s.id for s in workflow.steps if lacks_agent(s)]
+        if unbound:
+            message = missing_agent_message(unbound)
+            now = datetime.now(timezone.utc)
+            run.step_results = [
+                StepResult(step_id=s, status="failed", error=missing_agent_message([s]),
+                           duration_ms=0.0, started_at_ms=now.timestamp() * 1000)
+                for s in unbound
+            ]
+            run.status = WorkflowStatus.FAILED
+            run.result = {"error": message, "failed_step": unbound[0], "unbound_steps": unbound}
+            run.end_time = now
+            _execution_store[exec_id] = run
+            logger.error("Workflow '%s' stopped before its first step: %s", workflow_name, message)
+            return run
+
         while current_step_id and len(visited) < max_steps:
             # Honour a cancel/terminate between steps. Checked here rather than
             # inside run_step so a stop can never leave a half-applied step.

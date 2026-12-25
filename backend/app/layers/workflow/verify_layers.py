@@ -809,6 +809,8 @@ async def run_scenario(ctx: PipelineContext, workflow_name: str, scenario: dict)
             outcome["inconclusive"] = True
         return outcome
 
+    if isinstance(run.result, dict) and run.result.get("unbound_steps"):
+        outcome["unbound_steps"] = list(run.result["unbound_steps"])
     for result in run.step_results:
         step = steps.get(result.step_id)
         agent_id = (step.config or {}).get("agent_id") if step else None
@@ -1485,6 +1487,13 @@ async def run_verification(ctx: PipelineContext, parent: str) -> dict:
             # is nothing in the workflow to repair.
             entry["note"] = ("Not repaired: the remaining scenario(s) could not be completed because "
                              "the model service did not answer — not a fault of the workflow.")
+            break
+        unbound = sorted({s for o in failed for s in o.get("unbound_steps") or []})
+        if unbound:
+            # Only a person (or the agent build) can supply an agent; editing the
+            # rest of the workflow would change steps that are not at fault.
+            entry["note"] = ("Not repaired: no agent is assigned to " + ", ".join(unbound)
+                             + ". Choose or create one in the builder.")
             break
         relaxed = await relax_blocking_guardrails(ctx, parent, round_no + 1, to_fix)
         if relaxed:

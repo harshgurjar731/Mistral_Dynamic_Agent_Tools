@@ -1286,9 +1286,20 @@ async def run_agent_step(step: WorkflowStep, variables: dict) -> StepResult:
     Priority:
       1. If step.config has an agent_id → call that agent directly via
          the Mistral conversations API (fast, no new agent created).
-      2. Fallback → orchestrate() which creates a dynamic agent (slow).
+      2. Inline model or instructions, no agent → orchestrate(), which creates
+         a dynamic agent (slow).
+      3. Neither → the step fails: there is no agent to run.
     """
     start = time.time()
+    # The local engine refuses such a run before its first step; a published
+    # workflow runs its steps one by one on the worker, so it is checked here too.
+    from app.services.workflow_engine.validation import lacks_agent, missing_agent_message
+
+    if lacks_agent(step):
+        message = missing_agent_message([step.id])
+        logger.error("Agent step '%s' not run: %s", step.id, message)
+        return StepResult(step_id=step.id, status="failed", error=message, duration_ms=0.0)
+
     # Set inside the agent branch below; reset in the finally so a leaked scope
     # can never make the *next* step search the wrong industry.
     agent_token = None

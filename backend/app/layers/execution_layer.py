@@ -220,11 +220,33 @@ async def _agent_for_conversation(client, conversation_id: Optional[str]) -> Opt
         return None
 
 
+def _kept_locally(conversation_id: Optional[str]) -> bool:
+    """A conversation this backend stores: a failed turn left nothing in it, so the
+    turn can be sent again. One stored on Mistral may already hold the entries."""
+    from app.services import local_conversations
+
+    return bool(conversation_id) and local_conversations.is_local(conversation_id)
+
+
+async def _conversation_call(fn, *, retry: bool, **kwargs):
+    """One Conversations API call; with ``retry``, sent again after a transient failure."""
+    if not retry:
+        return await mistral_async.call(fn, **kwargs)
+    from app.services.workflow_engine.agent_call import with_transient_retry
+
+    return await with_transient_retry(lambda: mistral_async.call(fn, **kwargs),
+                                      "temporary agent", "the conversation call")
+
+
 async def _process_tool_calls_parallel(
     client, conv_result, conversation_id: str, max_rounds: int = 5,
     stats: Optional[dict] = None,
+    retry: bool = False,
 ):
     """Loop to process tool calls — executes all calls in a round concurrently.
+
+    ``retry``: send the tool results again after a transient failure (a
+    temporary agent). The tools themselves are never run twice.
 
     ``max_rounds`` comes from the agent's guardrail envelope. Bounding the loop
     is what makes that part of the envelope real: instructions can be ignored
@@ -269,8 +291,9 @@ async def _process_tool_calls_parallel(
         tool_results = list(tool_results)
 
         logger.info("Submitting %d tool results", len(tool_results))
-        current_result = await mistral_async.call(
+        current_result = await _conversation_call(
             client.beta.conversations.append,
+            retry=retry and _kept_locally(conversation_id),
             conversation_id=conversation_id,
             inputs=tool_results,
         )
@@ -473,9 +496,12 @@ class ExecutionLayer(Layer):
             ctx.set_error("No agent_id available for execution")
             return
 
-        # New conversation
-        conv_result = await mistral_async.call(
-            client.beta.conversations.start, agent_id=agent_id, inputs=inputs
+        # New conversation. A temporary agent (made for this request, deleted
+        # after it) has no fallback model, so a passing error on Mistral's side
+        # — a 5xx, a moderation check that could not run — is tried once more.
+        temporary = bool(ctx.cleanup_agent and ctx.created_agent_id)
+        conv_result = await _conversation_call(
+            client.beta.conversations.start, retry=temporary, agent_id=agent_id, inputs=inputs
         )
 
         conversation_id = (
@@ -484,7 +510,7 @@ class ExecutionLayer(Layer):
         )
         _remember_conversation(conversation_id, agent_id)
         conv_result = await _process_tool_calls_parallel(
-            client, conv_result, conversation_id, max_rounds, stats
+            client, conv_result, conversation_id, max_rounds, stats, retry=temporary
         )
         ctx.conversation_id = conversation_id
         ctx.response_text = self._apply_answer_rules(ctx, _extract_response(conv_result))

@@ -3,7 +3,8 @@
  * going whichever page is open:
  *
  * - polls every watched run until it ends, then says it completed or failed
- *   (with the step it failed at), with a button back to the run;
+ *   (with the step it failed at), with a button back to the run; a run the
+ *   server no longer has is dropped;
  * - polls the review inbox and announces each new review a run is waiting on,
  *   with a button that opens the review window on the run's page;
  * - raises a desktop notification too when the tab is in the background and
@@ -12,6 +13,7 @@
 import { useEffect, useRef } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AxiosError } from "axios";
 import { toast } from "@/lib/notify";
 import { executionsApi, QK, reviewsApi } from "@/api";
 import type { HumanReview } from "@/api/knowledge";
@@ -22,6 +24,11 @@ import type { ExecutionDetail } from "@/types";
 
 const FAILED = new Set(["FAILED", "TIMED_OUT", "TERMINATED", "CANCELED", "CANCELLED"]);
 const TERMINAL = new Set([...FAILED, "COMPLETED", "CONTINUED_AS_NEW"]);
+
+/** A run this new may not be readable yet: "not found" is not believed until it is older. */
+const NEW_RUN_MS = 2 * 60_000;
+
+const isNotFound = (err: unknown) => (err as AxiosError)?.response?.status === 404;
 
 /** A desktop notification, only when the page is not in front. */
 export function desktopNotify(title: string, body: string, onClick?: () => void) {
@@ -95,6 +102,22 @@ export function ExecutionWatcher() {
       retry: 1,
     })),
   });
+
+  // Runs the server answered "not found" for (after the retry above): deleted,
+  // expired or from another workspace. Without this they were polled forever,
+  // because the list is kept in the browser and such a run never ends.
+  const gone = running
+    .filter((w, i) => isNotFound(results[i]?.error) && Date.now() - w.started_at > NEW_RUN_MS)
+    .map((w) => w.execution_id)
+    .join("|");
+  useEffect(() => {
+    if (!gone) return;
+    const store = useExecutionWatch.getState();
+    for (const id of gone.split("|")) {
+      store.unwatch(id);
+      qc.removeQueries({ queryKey: ["execution-watch", id] });
+    }
+  }, [gone, qc]);
 
   const signature = results.map((r) => `${r.data?.execution_id}:${r.data?.status}`).join("|");
   useEffect(() => {

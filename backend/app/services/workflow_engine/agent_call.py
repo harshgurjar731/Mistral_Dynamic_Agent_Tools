@@ -52,6 +52,8 @@ _lock = threading.Lock()
 #: Rate-limit retries per model, and the first wait between them (seconds).
 RATE_LIMIT_ATTEMPTS = 5
 RATE_LIMIT_BASE = 2.0
+#: The pause before the one more try after any other transient failure (seconds).
+TRANSIENT_WAIT = 2.0
 
 
 def _is_rate_limit(exc: BaseException) -> bool:
@@ -186,6 +188,23 @@ async def _with_rate_limit_backoff(call, step_id: str, label: str):
                            step_id, label, attempt + 1, RATE_LIMIT_ATTEMPTS, wait)
             await asyncio.sleep(wait)
             delay *= 2
+
+
+async def with_transient_retry(call, step_id: str, label: str):
+    """``call()``, waiting out rate limits, and once more after any other transient failure.
+
+    For calls that have no other model to fall back on: a temporary agent's
+    conversation. ``call`` must be safe to send again. A refusal — a guardrail
+    that found something, a bad request — is raised at once.
+    """
+    try:
+        return await _with_rate_limit_backoff(call, step_id, label)
+    except Exception as e:
+        if not is_transient(e) or _is_rate_limit(e):
+            raise
+        logger.warning("'%s' — %s failed in transit (%s); trying once more", step_id, label, str(e)[:300])
+        await asyncio.sleep(TRANSIENT_WAIT)
+        return await _with_rate_limit_backoff(call, step_id, label)
 
 
 def _quiet(task: "asyncio.Future") -> None:
