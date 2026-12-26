@@ -1,0 +1,174 @@
+{
+  "registry_lookups": {
+    "company_registry": [
+      {
+        "cin": "U15490GJ2011PTC064318",
+        "status": "Active",
+        "name": "NARMADA AGRO FOODS PVT. LTD.",
+        "pan": "AAFCN5127M"
+      }
+    ],
+    "gst_registry": [
+      {
+        "gstin": "24AAFCN5127M1ZB",
+        "status": "Active",
+        "taxpayer_name": "NARMADA AGRO FOODS PVT. LTD.",
+        "state_code": "24"
+      }
+    ],
+    "bank_account_verification": [
+      {
+        "account_number": "50200041873216",
+        "ifsc": "IMBL0000412",
+        "status": "VALID",
+        "account_holder_name": "NARMADA AGRO FOODS PVT. LTD."
+      }
+    ]
+  },
+  "processed_at": "2026-11-04T05:30:00.000Z",
+  "existing_request_numbers": [
+    "CSR-2026-0310"
+  ],
+  "existing_cins": [
+    "U29120MH2014PTC254318"
+  ],
+  "existing_pans": [
+    "AAKCA4821K"
+  ],
+  "watchlist_entries": [
+    {
+      "entry_id": "SL-0001",
+      "list_source": "Export-control – Entity list",
+      "names": [
+        "Orion Maritime Trading FZE",
+        "Orion Marine Trading"
+      ]
+    },
+    {
+      "entry_id": "SL-0002",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Volkhov Precision Components LLC"
+      ]
+    },
+    {
+      "entry_id": "SL-0003",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Tarsk Industrial Supply Co.",
+        "Tarsk Supply"
+      ]
+    },
+    {
+      "entry_id": "SL-0004",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Al-Mansur General Trading LLC"
+      ]
+    },
+    {
+      "entry_id": "SL-0005",
+      "list_source": "Export-control – Entity list",
+      "names": [
+        "Kestrel Dual-Use Technologies Ltd",
+        "Kestrel DUT"
+      ]
+    },
+    {
+      "entry_id": "SL-0006",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Pyongan Machinery Export Corp."
+      ]
+    },
+    {
+      "entry_id": "SL-0007",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Zarafshan Chemical Holding"
+      ]
+    },
+    {
+      "entry_id": "SL-0008",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Black Sea Logistic Partners OOO",
+        "BSLP"
+      ]
+    },
+    {
+      "entry_id": "SL-0009",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Northern Star Shipping Inc."
+      ]
+    },
+    {
+      "entry_id": "SL-0010",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Mikhail Gorshenev",
+        "M. Gorshenev"
+      ]
+    },
+    {
+      "entry_id": "SL-0011",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Farid Al-Naqib",
+        "F. Naqib"
+      ]
+    },
+    {
+      "entry_id": "SL-0012",
+      "list_source": "Export-control – Denied persons",
+      "names": [
+        "Chen Wei-Long"
+      ]
+    },
+    {
+      "entry_id": "SL-0013",
+      "list_source": "Export-control – Entity list",
+      "names": [
+        "Sirocco Valve & Pump Trading FZCO",
+        "Sirocco Trading"
+      ]
+    },
+    {
+      "entry_id": "SL-0014",
+      "list_source": "Sanctions – consolidated list",
+      "names": [
+        "Daryan Petrochemical Equipment Co."
+      ]
+    },
+    {
+      "entry_id": "SL-0015",
+      "list_source": "Export-control – Entity list",
+      "names": [
+        "Halden Defence Electronics GmbH"
+      ]
+    }
+  ],
+  "highest_existing_keys": {
+    "doc_seq": 0,
+    "account_key": "ACC-000100",
+    "change_request_no": "CR-2026-00510",
+    "business_partner_key": 1000100,
+    "screening_seq": 0
+  },
+  "staged_crm_keys": {
+    "setup_request_no": "CSR-2026-0311",
+    "case_id": "CS-2026-00001",
+    "inbound_message_id": "<179802229541.1550.3464097583035715639@narmadaagro.example>",
+    "crm_account_id": "ACC-000101",
+    "crm_contact_id": "1000101-C1"
+  },
+  "staged_address_keys": "{\"SP\": \"1000101-A1\", \"SH\": \"1000101-A2\", \"BP\": \"1000101-A3\", \"PY\": \"1000101-A4\"}",
+  "staged_tax_number_keys": "{\"IN0\": \"AAFCN5127M\", \"IN3\": \"24AAFCN5127M1ZB\", \"IN4\": \"VADN12731A\"}",
+  "staged_contact_keys": "[\"1000101-C1\", \"1000101-C2\", \"1000101-C3\"]",
+  "erp_bp_number": "1000101",
+  "closed_request_keys": {
+    "request_id": "CSR-2026-0311",
+    "audit_entry_id": "CR-2026-00511-A1"
+  }
+}
