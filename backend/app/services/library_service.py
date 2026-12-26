@@ -62,7 +62,6 @@ async def create_library(name: str, description: str = "") -> dict:
             resp = client.post(
                 "/v1/libraries",
                 json=body,
-                headers={**_HEADERS, "Content-Type": "application/json"},
             )
             resp.raise_for_status()
             lib = resp.json()
@@ -219,7 +218,6 @@ async def update_library(library_id: str, name: Optional[str] = None, descriptio
             resp = client.put(
                 f"/v1/libraries/{library_id}",
                 json=body,
-                headers={**_HEADERS, "Content-Type": "application/json"},
             )
             resp.raise_for_status()
             lib = resp.json()

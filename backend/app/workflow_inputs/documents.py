@@ -134,10 +134,17 @@ def _document_row(document_id: str) -> Optional[dict]:
 
 
 def _record_document(**values) -> None:
+    """Record an upload. A file already in the library can come back under the id it
+    has there, so its row is brought up to date rather than added a second time."""
     with _session() as db:
         if db is None:
             return
-        db.add(WorkflowInputDocument(**values))
+        row = db.query(WorkflowInputDocument).filter_by(document_id=values["document_id"]).first()
+        if row is None:
+            db.add(WorkflowInputDocument(**values))
+        else:
+            for name, value in values.items():
+                setattr(row, name, value)
         db.commit()
 
 
@@ -276,6 +283,13 @@ async def ensure_all(definition) -> list[dict]:
 # ── Upload ──────────────────────────────────────────────────────────────────
 
 
+def _reason(error: Exception) -> str:
+    """What went wrong, with Mistral's own answer when it gave one."""
+    response = getattr(error, "response", None)
+    answer = " ".join(str(getattr(response, "text", "") or "").split())[:300]
+    return f"{error} — {answer}" if answer else str(error)
+
+
 async def _wait_for_text(client, library_id: str, document_id: str) -> str:
     """Wait for Mistral to finish reading the document, then return its text."""
     from app.config import settings
@@ -343,14 +357,21 @@ async def upload(definition, field_name: str, filename: str, content: bytes,
     if stored and stored["kind"] == attachments.AUDIO:
         return await _upload_recording(definition, field_name, filename, content, content_type, stored)
 
-    library = await ensure_library(definition, field_name)
+    try:
+        library = await ensure_library(definition, field_name)
+    except DocumentInputError:
+        raise
+    except Exception as e:
+        logger.exception("Input library for %s.%s not ready", definition.name, field_name)
+        raise DocumentInputError(
+            f"Could not prepare the library that holds this input's documents: {_reason(e)}", 502)
     library_id = library["library_id"]
     try:
         doc = await library_service.upload_document(
             library_id=library_id, filename=filename, file_content=content,
             content_type=content_type or "application/octet-stream")
     except Exception as e:
-        raise DocumentInputError(f"Could not store '{filename}' in the input library: {e}", 502)
+        raise DocumentInputError(f"Could not store '{filename}' in the input library: {_reason(e)}", 502)
     document_id = doc.get("id")
     if not document_id:
         raise DocumentInputError("The library did not return an id for the document.", 502)

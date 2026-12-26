@@ -1,8 +1,10 @@
 """Workflow run inputs: the strict schema, the run-input check and document inputs — no Mistral."""
 
 import asyncio
+import json
 from unittest import mock
 
+import httpx
 import pytest
 
 from app.services.workflow_engine.models import WorkflowDefinition
@@ -112,3 +114,83 @@ def test_materialise_replaces_references_with_document_text(monkeypatch):
     assert out["claim_form"] == "[Document: claim.pdf]\nClaim 42."
     assert variables["claim_form"] is REF  # the run's own variables keep the reference
     assert asyncio.run(documents.materialise({"n": 1})) == {"n": 1}
+
+
+# ── Uploading a document ────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def mistral(monkeypatch, tmp_path):
+    """Uploads against a throwaway database, with Mistral's HTTP API answered here."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.services import attachments, library_service
+    from app.workflow_inputs.models import WorkflowInputDocument, WorkflowInputLibrary
+
+    engine = create_engine(f"sqlite:///{tmp_path}/inputs.db")
+    for table in (WorkflowInputDocument, WorkflowInputLibrary):
+        table.__table__.create(engine)
+    monkeypatch.setattr(documents, "SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr(documents, "_client", lambda: None)
+    monkeypatch.setattr(documents, "_locks", {})
+    monkeypatch.setattr(attachments, "UPLOAD_DIR", str(tmp_path))
+
+    async def read(*_):
+        return "Claim 42."
+
+    async def no_agent(*_):
+        return None
+
+    monkeypatch.setattr(documents, "_wait_for_text", read)
+    monkeypatch.setattr(documents, "_real_agent_id", no_agent)
+
+    calls, answers = [], {}
+
+    def answer(request):
+        calls.append(request)
+        key = "documents" if request.url.path.endswith("/documents") else "libraries"
+        default = {"documents": (200, {"id": "doc1"}), "libraries": (201, {"id": "lib1", "name": "n"})}
+        status, body = answers.get(key, default[key])
+        return httpx.Response(status, json=body)
+
+    monkeypatch.setattr(library_service, "_http_client", lambda: httpx.Client(
+        base_url="https://mistral.test", transport=httpx.MockTransport(answer)))
+    return mock.Mock(calls=calls, answers=answers)
+
+
+def _upload():
+    return asyncio.run(documents.upload(
+        _definition(), "claim_form", "claim.pdf", b"%PDF", "application/pdf"))
+
+
+def test_first_upload_creates_the_inputs_library(mistral):
+    out = _upload()
+    assert out["ref"]["$document"]["library_id"] == "lib1" and out["chars"] == 9
+    created = mistral.calls[0]
+    assert created.url.path == "/v1/libraries"
+    assert created.headers["content-type"] == "application/json"
+    assert "claim_check inputs" in json.loads(created.content)["name"]
+
+
+def test_uploading_the_same_file_again_works(mistral):
+    first, second = _upload(), _upload()
+    assert first["ref"]["$document"]["document_id"] == second["ref"]["$document"]["document_id"]
+    assert documents.check_refs("claim_check", "claim_form", [second["ref"]["$document"]]) == []
+    assert sum(c.url.path == "/v1/libraries" for c in mistral.calls) == 1
+
+
+@pytest.mark.parametrize("what", ["libraries", "documents"])
+def test_a_refusal_by_mistral_is_reported_with_its_reason(mistral, what):
+    mistral.answers[what] = (403, {"message": "Library limit reached"})
+    with pytest.raises(documents.DocumentInputError) as e:
+        _upload()
+    assert e.value.status_code == 502 and "Library limit reached" in str(e.value)
+
+
+def test_a_library_can_be_renamed(mistral):
+    from app.services import library_service
+
+    asyncio.run(library_service.update_library("lib1", name="Claims"))
+    assert mistral.calls[0].method == "PUT"
+    assert json.loads(mistral.calls[0].content) == {"name": "Claims"}
