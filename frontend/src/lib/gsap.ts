@@ -71,6 +71,10 @@ export function usePageTransition(ref: RefObject<HTMLElement | null>, routeKey: 
 /**
  * The sign-in screens: the brand panel's headline reveals word by word, its
  * points follow, the form rises in, and the background glow drifts slowly.
+ *
+ * Each entrance clears its inline styles at the end. An element with a CSS
+ * transition on opacity can be measured mid-fade, and would otherwise keep
+ * "hidden" as its final state — as the sign-in button did.
  */
 export function useAuthIntro(ref: RefObject<HTMLElement | null>) {
   useGSAP(
@@ -81,6 +85,7 @@ export function useAuthIntro(ref: RefObject<HTMLElement | null>) {
       if (reducedMotion()) return;
       const q = (s: string) => Array.from(root.querySelectorAll<HTMLElement>(s));
       const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
+      const clearProps = "transform,opacity,visibility";
 
       const title = root.querySelector<HTMLElement>("[data-auth='title']");
       if (title) {
@@ -103,14 +108,18 @@ export function useAuthIntro(ref: RefObject<HTMLElement | null>) {
       }
       const points = q("[data-auth='point']");
       if (points.length) {
-        tl.from(points, { autoAlpha: 0, x: -24, duration: 0.6, stagger: 0.1 }, 0.5);
+        tl.from(points, { autoAlpha: 0, x: -24, duration: 0.6, stagger: 0.1, clearProps }, 0.5);
       }
       const form = q("[data-auth='form']");
       if (form.length) {
-        tl.from(form, { autoAlpha: 0, y: 24, scale: 0.98, duration: 0.7, ease: "expo.out" }, 0.1);
+        tl.from(
+          form,
+          { autoAlpha: 0, y: 24, scale: 0.98, duration: 0.7, ease: "expo.out", clearProps },
+          0.1,
+        );
         const fields = q("[data-auth='form'] form > *");
         if (fields.length) {
-          tl.from(fields, { autoAlpha: 0, y: 10, duration: 0.4, stagger: 0.05 }, 0.3);
+          tl.from(fields, { autoAlpha: 0, y: 10, duration: 0.4, stagger: 0.05, clearProps }, 0.3);
         }
       }
       for (const glow of q("[data-auth='glow']")) {

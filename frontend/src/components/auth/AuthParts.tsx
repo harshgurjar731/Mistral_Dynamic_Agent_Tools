@@ -223,7 +223,7 @@ export function SubmitButton({
     <button
       type="submit"
       disabled={loading || disabled}
-      className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground shadow-sm transition hover:bg-primary/88 disabled:cursor-not-allowed disabled:opacity-60"
+      className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/88 disabled:cursor-not-allowed disabled:opacity-60"
     >
       {loading ? <Loader2 className="size-4 animate-spin" /> : null}
       {children}
