@@ -14,6 +14,7 @@ import base64
 
 from typing import Any, Optional
 from app.services.workflow_engine.models import WorkflowStep, StepResult, StepType
+from app.services.workflow_engine.review_output import goes_on_when_rejected, step_output as review_step_output
 
 # NOTE: every other import in this module is deliberately deferred into the
 # function that needs it.
@@ -748,6 +749,26 @@ def _resolve_arguments(template: dict, variables: dict, param_types: dict) -> tu
     return resolved, missing
 
 
+def _without_absent(config: dict, variables: dict) -> dict:
+    """The step's arguments, less the optional ones this run has no value for.
+
+    ``optional_arguments`` names the records made on a branch the run may not have
+    taken: after a duplicate customer the final step has no review decision, and is
+    called without one rather than failed for a missing reference.
+    """
+    arguments = config.get("arguments") or {}
+    optional = set(config.get("optional_arguments") or [])
+    out = {}
+    for key, raw in arguments.items():
+        if key in optional:
+            gone: list = []
+            value = _resolve_value(raw, variables, gone)
+            if gone or value is None:
+                continue
+        out[key] = raw
+    return out
+
+
 def _wrapped_collection(value):
     """The inner list when ``value`` is one record wrapping one list of records.
 
@@ -958,7 +979,8 @@ async def _agent_complete_with_backoff(client, base_kwargs: dict, messages: list
 
     return await agent_call.complete(client, base_kwargs["agent_id"], messages, step_id,
                                      extra=base_kwargs, trace=trace,
-                                     agent_version=base_kwargs.get("agent_version"))
+                                     agent_version=base_kwargs.get("agent_version"),
+                                     definition=base_kwargs.get("definition"))
 
 
 def input_records_block(records: Any, variables: dict, missing: Optional[list] = None) -> str:
@@ -1069,10 +1091,7 @@ def open_mistral_review(step: WorkflowStep, variables: dict) -> dict:
     config = step.config or {}
     info = tracing.temporal_activity_info() or {}
     execution_id = info.get("execution_id") or "unknown"
-    review_of = config.get("review_of")
-    payload = variables.get(f"step_{review_of}_output") if review_of else None
-    if payload is None:
-        payload = {k: v for k, v in variables.items() if k.startswith("step_") and k.endswith("_output")}
+    payload = _review_payload(config, variables)
     sla = int(config.get("sla_seconds") or settings.HUMAN_REVIEW_TIMEOUT_SECONDS)
     if _sampled_out(config):
         return {"skip": True, "sla_seconds": sla, "on_timeout": "approve"}
@@ -1083,6 +1102,30 @@ def open_mistral_review(step: WorkflowStep, variables: dict) -> dict:
         payload=payload, editable=config.get("editable") or [], sla_seconds=sla)
     return {"review_id": review["id"], "sla_seconds": sla,
             "on_timeout": config.get("on_timeout") or "fail"}
+
+
+def _now_iso() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _review_payload(config: dict, variables: dict) -> Any:
+    """What the reviewer is shown: the records the plan gives the approval, else the
+    output of the step it reviews, else every step's output."""
+    shown = {}
+    for name, ref in (config.get("input_records") or {}).items():
+        whole = _WHOLE_TEMPLATE.match(str(ref or "").strip())
+        value = lookup_filtered(whole.group(1), variables) if whole else _MISSING
+        if value is not _MISSING and value is not None:
+            shown[name] = value
+    if shown:
+        return shown
+    review_of = config.get("review_of")
+    payload = variables.get(f"step_{review_of}_output") if review_of else None
+    if payload is None:
+        payload = {k: v for k, v in variables.items() if k.startswith("step_") and k.endswith("_output")}
+    return payload
 
 
 async def run_human_review_step(step: WorkflowStep, variables: dict) -> StepResult:
@@ -1100,14 +1143,12 @@ async def run_human_review_step(step: WorkflowStep, variables: dict) -> StepResu
     if not execution_id:
         return StepResult(step_id=step.id, status="failed",
                           error="A human review needs a running execution to wait in.")
-    review_of = config.get("review_of")
-    payload = variables.get(f"step_{review_of}_output") if review_of else None
-    if payload is None:
-        payload = {k: v for k, v in variables.items() if k.startswith("step_") and k.endswith("_output")}
+    payload = _review_payload(config, variables)
     sla = int(config.get("sla_seconds") or settings.HUMAN_REVIEW_TIMEOUT_SECONDS)
     if _sampled_out(config):
         return StepResult(step_id=step.id, status="completed", duration_ms=(time.time() - start) * 1000,
-                          output={"review": {"decision": "not_sampled"}},
+                          output=review_step_output("not_sampled", record=config.get("output_record"),
+                                                    decided_at=_now_iso()),
                           output_preview="Not sampled for review")
     review = reviews.open_review(
         execution_id=execution_id, step_id=step.id, workflow_name=config.get("workflow_name"),
@@ -1132,10 +1173,13 @@ async def run_human_review_step(step: WorkflowStep, variables: dict) -> StepResu
             return StepResult(step_id=step.id, status="failed", duration_ms=duration,
                               output={"review": decision},
                               error=f"No review decision within {sla}s{note}")
-    if status == "rejected":
+    if status == "rejected" and not goes_on_when_rejected(config):
         return StepResult(step_id=step.id, status="failed", duration_ms=duration, output={"review": decision},
                           error=f"Rejected by the reviewer: {settled.get('comment') or 'no reason given'}")
-    output = {"review": {**decision, "decision": status}, **(settled.get("edits") or {})}
+    output = review_step_output(
+        status, record=config.get("output_record"), decided_by=settled.get("decided_by"),
+        comment=settled.get("comment"), decided_at=_now_iso(), edits=settled.get("edits"),
+        details={"review_id": review["id"]})
     return StepResult(step_id=step.id, status="completed", output=output, duration_ms=duration,
                       output_preview=f"{status} by {settled.get('decided_by') or 'reviewer'}")
 
@@ -1220,6 +1264,34 @@ def needs_conversations(exc: Exception) -> bool:
         "invalid_tools" in text and ("connector" in text or "not supported" in text))
 
 
+def _without_input_libraries(agent_id: str, version: Optional[int], variables: dict) -> Optional[dict]:
+    """The agent's definition without the document-input libraries this run has no use for.
+
+    None when it has none of those, or needs Mistral's agent runtime regardless.
+    """
+    from app.services.workflow_engine import agent_call
+    from app.workflow_inputs import documents as input_documents
+
+    prof = agent_call.profile(agent_id, version)
+    attached = agent_call.library_ids(prof)
+    if not attached:
+        return None
+    return agent_call.without_libraries(prof, input_documents.unneeded_libraries(attached, variables))
+
+
+def _can_search_documents(step: WorkflowStep, variables: dict) -> bool:
+    """Whether this agent can still get at a document whose text is missing here:
+    it has the document's library, or is handed the file itself."""
+    from app.services.workflow_engine import agent_call
+    from app.workflow_inputs import documents as input_documents
+
+    if variables.get(NATIVE_ATTACHMENTS_KEY):
+        return True
+    attached = agent_call.library_ids(agent_call.profile(str(step.config.get("agent_id") or "")))
+    state = variables.get(input_documents.DOCUMENT_STATE_KEY) or {}
+    return any(s["unread"] and attached & set(s["library_ids"]) for s in state.values())
+
+
 async def run_with_handoffs(client: Any, agent_id: str, query: str, step_id: str,
                             max_rounds: int) -> tuple[str, int, bool, list[str]]:
     """Run an agent that delegates to sub-agents, through the Conversations API.
@@ -1227,16 +1299,36 @@ async def run_with_handoffs(client: Any, agent_id: str, query: str, step_id: str
     Mistral executes handoffs server-side; function tools are still ours, so
     their calls come back here, run through the tool router, and are appended.
     Returns ``(answer, last_round, hit_limit, agents_seen)``.
+
+    Each call has the agent time limit of Settings. The opening call is made once
+    more when the service did not answer — on the fallback model when the agent
+    runs from its stored definition — unless the agent holds a connector that may
+    already have acted on another system.
     """
+    from app.agents_runtime import serving
     from app.services import local_conversations
     from app.services.tool_registry import execute_tool
+    from app.services.workflow_engine import agent_call
 
     # An agent that is not served runs as a local conversation (stateless
     # Mistral calls with its stored definition); the step's transcript is not
     # kept afterwards.
     client = local_conversations.wrap(client)
-    response = await mistral_async.call(
-        client.beta.conversations.start, agent_id=agent_id, inputs=query, handoff_execution="server")
+    prof = await asyncio.to_thread(agent_call.profile, agent_id)
+
+    async def start(**other):
+        return await mistral_async.call(
+            client.beta.conversations.start, agent_id=agent_id, inputs=query,
+            handoff_execution="server", timeout_ms=agent_call.call_timeout_ms(), **other)
+
+    if agent_call.repeatable(prof):
+        local = await asyncio.to_thread(serving.runs_locally, agent_id)
+        other_model = agent_call.fallback_model(prof.get("model") or "") if local else None
+        response = await agent_call.with_transient_retry(
+            start, step_id, "the agent's conversation",
+            again=(lambda: start(model=other_model)) if other_model else None)
+    else:
+        response = await start()
     try:
         return await _handoff_rounds(client, response, step_id, max_rounds, execute_tool)
     finally:
@@ -1247,6 +1339,8 @@ async def run_with_handoffs(client: Any, agent_id: str, query: str, step_id: str
 
 async def _handoff_rounds(client: Any, response: Any, step_id: str, max_rounds: int,
                           execute_tool) -> tuple[str, int, bool, list[str]]:
+    from app.services.workflow_engine import agent_call
+
     answer, seen = "", []
     for round_num in range(max(1, max_rounds)):
         calls = []
@@ -1275,7 +1369,7 @@ async def _handoff_rounds(client: Any, response: Any, step_id: str, max_rounds: 
                             "result": result if isinstance(result, str) else json.dumps(result, default=str)})
         response = await mistral_async.call(
             client.beta.conversations.append, conversation_id=response.conversation_id,
-            inputs=results, handoff_execution="server")
+            inputs=results, handoff_execution="server", timeout_ms=agent_call.call_timeout_ms())
     return answer, max(0, max_rounds - 1), True, [s for s in dict.fromkeys(seen) if s]
 
 
@@ -1327,6 +1421,8 @@ async def run_agent_step(step: WorkflowStep, variables: dict) -> StepResult:
         # The records the data contract says this step reads, in full.
         _missing_records: list = []
         query += input_records_block(config.get("input_records"), variables, _missing_records)
+        _expected_absent = set(config.get("optional_arguments") or [])
+        _missing_records = [m for m in _missing_records if m.partition(" ")[0] not in _expected_absent]
         if _missing_records:
             logger.warning("Step '%s' — input record(s) not produced by an earlier step: %s",
                            step.id, ", ".join(_missing_records))
@@ -1412,7 +1508,16 @@ async def run_agent_step(step: WorkflowStep, variables: dict) -> StepResult:
             handoff_agents: list[str] = []
             # A multi-agent step (Mistral routes sub-tasks to its sub-agents), or
             # an agent whose built-in connectors only the Conversations API runs.
-            conversational = bool(archetype.get("handoffs")) or resolved_id in CONVERSATION_ONLY_AGENTS
+            # The library of a document this prompt already carries in full is no
+            # such connector: the agent runs without it.
+            light = None if archetype.get("handoffs") else await asyncio.to_thread(
+                _without_input_libraries, resolved_id, pinned_version, variables)
+            if light is not None:
+                base_kwargs["definition"] = light
+                logger.info("Step '%s' — its prompt holds the documents in full; agent %s runs "
+                            "without their library", step.id, resolved_id)
+            conversational = bool(archetype.get("handoffs")) or (
+                light is None and resolved_id in CONVERSATION_ONLY_AGENTS)
             if conversational:
                 result_text, round_num, hit_tool_limit, handoff_agents = await run_with_handoffs(
                     client, resolved_id, query, step.id, MAX_TOOL_ROUNDS)
@@ -1914,7 +2019,7 @@ async def run_tool_step(step: WorkflowStep, variables: dict) -> StepResult:
         parameters = await _tool_parameters(tool_name)
         param_types = _param_types(parameters)
         arguments, unresolved = _resolve_arguments(
-            config.get("arguments", {}), variables, param_types
+            _without_absent(config, variables), variables, param_types
         )
         # Then shape every nested value to the schema too: an upstream model
         # that grouped a list into an object ({"Aisha": {"high": [...]}}) or
@@ -2394,12 +2499,20 @@ async def run_step(step: WorkflowStep, variables: dict) -> StepResult:
             # so traces carry the reference rather than the document.
             from app.workflow_inputs import documents as input_documents
 
-            step_variables = await input_documents.materialise(variables)
+            step_variables = await input_documents.materialise(variables, step)
+            unread = input_documents.unread_documents(step, step_variables)
             if step.type == StepType.AGENT:
                 native = input_documents.native_attachments(step, variables)
                 if native:
                     step_variables = {**step_variables, NATIVE_ATTACHMENTS_KEY: native}
-            result = await runner(step, step_variables)
+            if unread and not (step.type == StepType.AGENT and await asyncio.to_thread(
+                    _can_search_documents, step, step_variables)):
+                # Going on would have the step work from a document it never saw.
+                result = StepResult(step_id=step.id, status="failed", error=(
+                    "Mistral did not return the text of " + "; ".join(unread)
+                    + ". Run the workflow again, or upload the document again."))
+            else:
+                result = await runner(step, step_variables)
 
         tracing.set_attrs(span, {
             "app.step.status": result.status,

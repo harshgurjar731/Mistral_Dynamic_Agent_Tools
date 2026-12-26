@@ -159,7 +159,7 @@ export const PLANNER_CARD_EVENTS = new Set<string>(Object.keys(PLANNER_CARD_OWNE
 
 /* ── Payload shapes ────────────────────────────────────────────────────── */
 
-type Kind = "agent" | "activity" | "connector";
+type Kind = "agent" | "activity" | "connector" | "human_review";
 
 interface CapabilitiesData {
   description?: string;
@@ -344,6 +344,7 @@ const KIND_BLOCK: Record<Kind, BuildingBlock> = {
   agent: "agent",
   activity: "activity",
   connector: "integration",
+  human_review: "approval",
 };
 
 const KIND_STYLE: Record<
@@ -353,6 +354,7 @@ const KIND_STYLE: Record<
   agent: BLOCK.agent,
   activity: BLOCK.activity,
   connector: BLOCK.integration,
+  human_review: BLOCK.approval,
 };
 
 /** A labelled reason line — "Why an activity: …". */
@@ -584,7 +586,7 @@ function ExecutionModesCard({ data }: { data: ExecutionModesData }) {
                   ) : null}
                 </div>
                 <Why
-                  label={`Why ${d.mode === "activity" ? "an activity" : d.mode === "connector" ? "an integration" : "an agent"}:`}
+                  label={`Why ${d.mode === "activity" ? "an activity" : d.mode === "connector" ? "an integration" : d.mode === "human_review" ? "an approval" : "an agent"}:`}
                   text={d.rationale}
                 />
               </div>

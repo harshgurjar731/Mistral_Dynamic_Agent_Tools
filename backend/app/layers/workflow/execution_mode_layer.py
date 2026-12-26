@@ -31,7 +31,7 @@ from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
 
-_VALID_MODES = {"agent", "activity", "connector"}
+_VALID_MODES = {"agent", "activity", "connector", "human_review"}
 
 #: Why a step may be an agent. Anything else is work a function does.
 AGENT_REASONS = ("reads_documents", "judgement", "writes_text", "interprets_text", "user_asked")
@@ -158,7 +158,7 @@ class ExecutionModeLayer(WorkflowDecisionLayer):
                 connector_id = ""
 
             rationale = str(raw.get("rationale") or "")
-            cap.code_only = rule is not None and cap.id not in rule["agents"]
+            cap.code_only = rule is not None and cap.id not in rule["agents"] and mode != "human_review"
             if cap.code_only and mode == "agent":
                 logger.info("Capability '%s' is code: the user wrote \"%s\"", cap.id, rule["quote"])
                 mode = "activity"

@@ -28,6 +28,8 @@ from typing import Any, Iterable, Optional
 
 _WHOLE = re.compile(r"^\s*\{\{\s*([^{}]+?)\s*\}\}\s*$")
 _ANY = re.compile(r"\{\{\s*[^{}]+?\s*\}\}")
+#: "{{status}} == 'PASS'": a comparison written where a value belongs.
+_COMPARES = re.compile(r"^\s*(?:not\s+)?\{\{[^{}]+\}\}\s*(?:==|!=|<=|>=|<|>|\bnot in\b|\bin\b)\s*\S.*$", re.S)
 _STEP_OUT = re.compile(r"^step_(.+)_output$")
 
 
@@ -209,6 +211,10 @@ class _Checker:
             whole = _WHOLE.match(value)
             if whole:
                 self.reference(whole.group(1), schema, path)
+            elif _COMPARES.match(value) and (expected != "string" or re.search(r"\}\}\s*[!=]=", value)):
+                self.report(path, "compares values, but an argument is passed as text and never worked out: "
+                                  f"the activity would get the words \"{value.strip()[:80]}\". Pass the value "
+                                  "itself and compare it inside the step, or in a condition.")
             elif _ANY.search(value) and expected in ("object", "array"):
                 self.report(path, f"is text with references inside it, but the activity expects "
                                   f"{_describe(schema)}. Pass one reference to the whole value instead.")

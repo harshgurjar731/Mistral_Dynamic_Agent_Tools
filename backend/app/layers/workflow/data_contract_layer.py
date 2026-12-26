@@ -30,6 +30,7 @@ a cycle.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -37,8 +38,10 @@ from typing import Any, Optional
 
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS, fit_json
+from app.layers.workflow import approvals, run_inputs
 from app.layers.workflow.base import WorkflowDecisionLayer
 from app.requirements.ledger import goal_text
+from app.workflow_inputs.listed import listed_inputs
 
 logger = logging.getLogger(__name__)
 
@@ -100,15 +103,42 @@ whose only effect is outside the workflow.
   stops the run. Do not give its record a list of failures for a later step to
   ignore. Only when the request wants the good rows written anyway does the
   record list the rejected ones, with "does not stop the run" in the field's
-  description.
+  description. When the request wants a failed check to end the run with a result
+  (the reason returned, nothing written) or every check recorded, the step returns
+  its checks and an overall status field instead, and a branch after it decides.
 - What the workflow needs from the person running it is a run-input record —
   usually one: the application, the claim, the request — with every field any
   step reads, nested where the data is nested.
+
+## Run inputs
+- When the request lists its inputs, the run-input records are exactly those, with
+  those names. Never add another.
+- A document the person uploads is its own record with "input": {"type": "file",
+  "accept": ["pdf", "image", …], "multiple": true|false} and "schema": {"type":
+  "string"}: a step reading it gets the full text. A step that needs the files'
+  names or the text of each file separately also consumes "run_documents", which the
+  platform provides: run_documents.<input>.file_name and
+  run_documents.<input>.files[] (file_name, mime, text). Do not define that record.
+- A single date, number or text is its own record too, with a plain schema.
+- A person never types what the workflow can look up: existing records, watchlists,
+  price lists, the highest number used so far. The step that reads the database
+  returns them. A new number or key is worked out by a step from what was read.
+
+## Approvals and branches
+- A capability of kind "human_review" is a person's decision. It consumes what the
+  reviewer must see and produces one record whose fields are fixed by the platform:
+  decision (approved | rejected), approved (true/false), edited (true/false),
+  approver_user, approved_at, reasons. Name the record; leave its schema empty.
+  Every step that needs who decided, when or why consumes that record.
+- A step that also runs when an earlier branch was skipped (a final report after a
+  duplicate or a rejection) consumes the records of both branches; those of the
+  branch not taken are absent.
 
 ## Output
 {
   "records": [
     {"name": "string", "description": "string", "origin": "run_input | <capability id>",
+     "input": {"type": "file|object|array|string|number|integer|boolean", "required": true} (run inputs only),
      "schema": {"type": "object", "properties": {}, "required": []}}
   ],
   "capabilities": [
@@ -127,6 +157,28 @@ CAPABILITIES (in dependency order):
 {capabilities}
 
 Define the data contract.
+"""
+
+#: Records whose fields are decided at the same time, when the contract is made in parts.
+PARTS_AT_ONCE = 4
+
+PART_ONE = """
+
+## ANSWER IN PARTS — PART 1
+The whole contract is too long for one answer. Return the same JSON object, but give every
+record "fields" — the names of its fields, nested ones as "parent.child", list items as
+"rows[].field" — instead of "schema". Use one name for one fact in every record.
+"""
+
+PART_TWO = """
+
+## ANSWER IN PARTS — PART 2
+These records and their readers are decided:
+{outline}
+
+Return only {{"schema": <the full JSON Schema of the record '{name}'>}}, following every rule
+above. Use the field names listed for it, and give a field that another record also has the
+same meaning, type and unit.
 """
 
 
@@ -218,7 +270,7 @@ def check_contract(contract: Optional[dict], capabilities: list) -> list[str]:
                 problems.append(f"'{produced}' is produced by both '{producers[produced]}' and '{cap.id}'")
             else:
                 producers[produced] = cap.id
-        elif cap.kind in ("agent", "activity"):
+        elif cap.kind in ("agent", "activity", approvals.KIND):
             problems.append(f"'{cap.id}' ({cap.kind}) produces no record — every agent and activity "
                             "returns one")
         for consumed in b.get("consumes") or []:
@@ -366,6 +418,8 @@ class DataContractLayer(WorkflowDecisionLayer):
                 "origin": origin,
                 "schema": _clean_schema(raw.get("schema")) or raw.get("schema"),
             }
+            if origin == RUN_INPUT and isinstance(raw.get("input"), dict):
+                records[name]["input"] = raw["input"]
         bindings: dict[str, dict] = {}
         for raw in data.get("capabilities") or []:
             if not isinstance(raw, dict) or raw.get("id") not in cap_ids:
@@ -375,6 +429,9 @@ class DataContractLayer(WorkflowDecisionLayer):
                 "consumes": [str(r) for r in raw.get("consumes") or [] if str(r).strip()],
                 "produces": str(produced).strip() if produced and str(produced).lower() != "null" else None,
             }
+        run_inputs.settle(records, listed_inputs(spec.goal))
+        run_inputs.add_documents(records, bindings)
+        _settle_approvals(spec.capabilities, records, bindings)
         spec.data_contract = {"records": records, "bindings": bindings}
         sources = data.get("column_sources")
         if isinstance(sources, dict) and sources:
@@ -407,13 +464,235 @@ class DataContractLayer(WorkflowDecisionLayer):
         spec = ctx.workflow_spec
         contract = spec.data_contract or {}
         return (check_contract(spec.data_contract, spec.capabilities)
+                + run_inputs.problems(contract, listed_inputs(spec.goal),
+                                      ctx.metadata.get(NAMED_TABLES_KEY) or {}, spec.goal)
                 + row_problems(contract, spec.capabilities)
                 + column_problems(contract, spec.capabilities, ctx.metadata.get(NAMED_TABLES_KEY) or {}))
 
     def fallback(self, ctx: PipelineContext) -> None:
-        # Without a contract the later layers work as before, from capability names.
+        # ``_decide_once`` goes on from here: the contract before a repair, or in parts.
         ctx.workflow_spec.data_contract = None
-        logger.warning("Data contract could not be decided — later layers infer the shapes")
+
+    async def _decide_once(self, ctx: PipelineContext) -> str:
+        """The decision; in parts when one answer cannot carry it; never without a result.
+
+        o2c_customer_onboarding has some fourteen steps and twenty-five tables. Its
+        contract was one very long answer that could not be used, and planning went on
+        without one: every later step was built from guessed names, and three of them
+        refused their own input. A large contract is now decided in parts, and a plan
+        with none is stopped.
+        """
+        spec = ctx.workflow_spec
+        before = copy.deepcopy(spec.data_contract)
+        loose = {c.id: (list(c.inputs), list(c.outputs), list(c.depends_on)) for c in spec.capabilities}
+        outcome = await super()._decide_once(ctx)
+        if outcome == "fallback":
+            for cap in spec.capabilities:
+                cap.inputs, cap.outputs, cap.depends_on = (list(x) for x in loose[cap.id])
+            if _holds_records(before):
+                # Sent back by a later check: the contract it had is better than none.
+                spec.data_contract = before
+                ctx.set_layer_summary(self.name, "Could not be changed — the earlier data contract is kept.")
+                return "ok"
+            outcome = await self._decide_in_parts(ctx)
+        if outcome == "ok":
+            extra = run_inputs.unlisted(spec.data_contract, listed_inputs(spec.goal))
+            if extra:
+                return self._stop(ctx, "The plan would ask the person running the workflow for "
+                                  f"{', '.join(extra)}, which your request does not list as inputs. Say in the "
+                                  "request which step reads or creates them, then plan it again.")
+        return outcome
+
+    def _stop(self, ctx: PipelineContext, message: str) -> str:
+        logger.error("Data contract: %s", message)
+        ctx.set_layer_summary(self.name, message)
+        ctx.emit("fatal_error", json.dumps({"error": message, "reason": "no_data_contract"}))
+        ctx.set_error(message)
+        return "stopped"
+
+    async def _decide_in_parts(self, ctx: PipelineContext) -> str:
+        """First which records exist and who reads them, then each record's fields."""
+        from app.core import decision
+
+        spec = ctx.workflow_spec
+        ctx.emit("status", "The data contract is large — defining it record by record…")
+        system, user = self.build_prompt(ctx)
+        user += (self.process_block(ctx) + self.guidance_block(ctx) + self.industry_block(ctx)
+                 + self.requirements_block(ctx))
+        gate = asyncio.Semaphore(PARTS_AT_ONCE)
+
+        async def ask(prompt: str) -> dict:
+            async with gate:
+                for attempt in range(2):
+                    try:
+                        raw = await decision.decide(
+                            ctx.client, model=self.model_for(ctx), route=self.route, system=system, user=prompt,
+                            phase=self.phase, timeout_ms=self.timeout_ms, temperature=self.temperature,
+                            tier=self.tier)
+                        data = decision.parse_json(raw, None)
+                        if isinstance(data, dict):
+                            return data
+                        problem: Exception = ValueError("the answer was not one JSON object")
+                    except (decision.DecisionAccessDenied, asyncio.CancelledError):
+                        raise
+                    except Exception as e:  # noqa: BLE001 — asked once more
+                        if decision.server_unreachable(e):
+                            raise
+                        problem = e
+                    logger.warning("Data contract, one part (attempt %d): %s", attempt + 1, problem)
+                raise problem
+
+        async def fields_of(rec: dict, outline: dict, issues: Optional[list[str]] = None) -> dict:
+            answer = await ask(
+                user + PART_TWO.format(outline=json.dumps(outline, indent=1), name=rec["name"])
+                + (("\n\nYour previous schema:\n" + json.dumps(rec.get("schema")) + "\nFix these problems:\n- "
+                    + "\n- ".join(issues)) if issues else ""))
+            schema = answer.get("schema") if isinstance(answer.get("schema"), dict) else answer
+            return {**rec, "schema": schema}
+
+        try:
+            outline = await ask(user + PART_ONE)
+            issues = self._outline_problems(ctx, outline)
+            if issues:
+                outline = await ask(user + PART_ONE + "\n\nYour previous answer:\n" + json.dumps(outline)
+                                    + "\nFix these problems:\n- " + "\n- ".join(issues))
+                issues = self._outline_problems(ctx, outline)
+                if issues:
+                    raise ValueError("; ".join(issues[:4]))
+            records = [r for r in outline.get("records") or [] if isinstance(r, dict) and r.get("name")]
+            fixed = {c.id for c in spec.capabilities if c.kind == approvals.KIND}
+            listed = listed_inputs(spec.goal)
+
+            def given(rec: dict) -> bool:
+                """Its schema is not the model's to write."""
+                kind = (listed.get(rec["name"]) or rec.get("input") or {}).get("type")
+                return rec.get("origin") in fixed or (rec.get("origin") == RUN_INPUT and kind not in
+                                                      (None, "object", "array"))
+
+            records = list(await asyncio.gather(*[
+                _same(r) if given(r) else fields_of(r, outline) for r in records]))
+            self.apply(ctx, {**outline, "records": copy.deepcopy(records)})
+            issues = await self.apostconditions(ctx)
+            wrong = {r["name"]: [i for i in issues if re.search(rf"'{re.escape(r['name'])}[.']", i)]
+                     for r in records if not given(r)}
+            if any(wrong.values()):
+                records = list(await asyncio.gather(*[
+                    fields_of(r, outline, wrong[r["name"]]) if wrong.get(r["name"]) else _same(r)
+                    for r in records]))
+                self.apply(ctx, {**outline, "records": copy.deepcopy(records)})
+                issues = await self.apostconditions(ctx)
+            if issues:
+                ctx.metadata.setdefault("unresolved_postconditions", {})[self.name] = issues
+                logger.warning("Data contract in parts still fails %d check(s): %s", len(issues), issues[:5])
+            return "ok"
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            spec.data_contract = None
+            unreachable = decision.server_unreachable(e)
+            if unreachable:
+                ctx.metadata["_unreachable_reason"] = unreachable
+                return "unreachable"
+            logger.error("Data contract in parts failed: %s", e, exc_info=True)
+            return self._stop(ctx, "The data passed between the steps could not be defined "
+                              f"({str(e)[:300] or type(e).__name__}). The plan was stopped, because steps built "
+                              "without it do not fit together. Plan it again, or split the request into smaller "
+                              "workflows.")
+
+    def _outline_problems(self, ctx: PipelineContext, outline: dict) -> list[str]:
+        """What is wrong with the names, origins and readers, before any field is written."""
+        spec = ctx.workflow_spec
+        listed = listed_inputs(spec.goal)
+        records = {}
+        for raw in outline.get("records") or []:
+            if isinstance(raw, dict) and raw.get("name"):
+                records[str(raw["name"])] = {
+                    "origin": raw.get("origin"), "description": raw.get("description") or "", "input": raw.get("input"),
+                    "schema": {"type": (listed.get(raw["name"]) or {}).get("type") or "object",
+                               "items": {"type": "object"},
+                               "properties": {"x": {"type": "string", "description": "x"}}}}
+        bindings = {c["id"]: {"consumes": list(c.get("consumes") or []), "produces": c.get("produces")}
+                    for c in outline.get("capabilities") or [] if isinstance(c, dict) and c.get("id")}
+        run_inputs.settle(records, listed)
+        run_inputs.add_documents(records, bindings)
+        _settle_approvals(spec.capabilities, records, bindings)
+        contract = {"records": records, "bindings": bindings}
+        _fold_extra_records(spec.capabilities, contract)
+        return check_contract(contract, spec.capabilities) + run_inputs.problems(contract, listed, {}, spec.goal)
+
+
+async def _same(value: Any) -> Any:
+    return value
+
+
+def _holds_records(contract: Any) -> bool:
+    return isinstance(contract, dict) and bool(contract.get("records"))
+
+
+def _settle_approvals(capabilities: list, records: dict, bindings: dict) -> None:
+    """Every approval produces one record, of the platform's fixed shape."""
+    for cap in capabilities:
+        if cap.kind != approvals.KIND or cap.id not in bindings:
+            continue
+        b = bindings[cap.id]
+        name = b.get("produces")
+        if not name:
+            claimed = [n for n, r in records.items() if r.get("origin") == cap.id]
+            name = claimed[0] if claimed else f"{cap.id}_decision"
+            b["produces"] = name
+        rec = records.setdefault(name, {"description": "", "origin": cap.id})
+        if rec.get("origin") == cap.id:
+            rec["schema"] = approvals.record_schema()
+            rec["description"] = rec.get("description") or f"The reviewer's decision at '{cap.name}'"
+
+
+def mark_optional(spec, steps: list[dict], entry: Optional[str]) -> dict[str, list[str]]:
+    """Which consumed records a step may have to do without, from the planned graph.
+
+    A record is optional for a step when the run can reach the step without its
+    producer having run (another branch was taken), or when the run input need not be
+    given. Kept in the contract, where the step's parameters are read from.
+    """
+    contract = contract_of(spec)
+    if not contract:
+        return {}
+    by_id = {s["id"]: s for s in steps}
+
+    def reached_without(step_id: str) -> set[str]:
+        group = by_id[step_id].get("parallel_group")
+        gone = {s["id"] for s in steps if group and s.get("parallel_group") == group} | {step_id}
+        seen: set[str] = set()
+        todo = [entry]
+        while todo:
+            current = todo.pop()
+            if current in seen or current in gone or current not in by_id:
+                continue
+            seen.add(current)
+            step = by_id[current]
+            config = step.get("config") or {}
+            todo += [*(step.get("next_steps") or []), config.get("true_step"), config.get("false_step")]
+            if step.get("parallel_group"):
+                todo += [s["id"] for s in steps if s.get("parallel_group") == step["parallel_group"]]
+        return seen
+
+    skipped = {s["id"]: reached_without(s["id"]) for s in steps}
+    found: dict[str, list[str]] = {}
+    for cap_id, binding in contract["bindings"].items():
+        binding.pop("optional", None)
+        if cap_id not in by_id:
+            continue
+        optional = []
+        for name in binding.get("consumes") or []:
+            rec = contract["records"].get(name) or {}
+            origin = rec.get("origin")
+            if origin == RUN_INPUT:
+                if (rec.get("input") or {}).get("required", True) is False:
+                    optional.append(name)
+            elif origin in by_id and cap_id in skipped[origin]:
+                optional.append(name)
+        if optional:
+            binding["optional"] = found[cap_id] = optional
+    return found
 
 
 # ── What the later layers read ─────────────────────────────────────────────
@@ -456,15 +735,24 @@ def input_schema_for(spec, cap_id: str) -> Optional[dict]:
     """The parameters an activity for this capability takes: one per consumed record."""
     c = contract_of(spec)
     consumed = ((c or {}).get("bindings", {}).get(cap_id) or {}).get("consumes") or []
+    optional = optional_records(spec, cap_id)
     props = {}
     for name in consumed:
         schema = record_schema(spec, name)
         if schema:
             props[name] = {**schema, "description": (c["records"][name].get("description")
                                                      or schema.get("description") or name)}
+            if name in optional:
+                props[name]["description"] += (". Absent when the run did not make it (another branch was "
+                                               "taken, or it was not given): handle that case")
     if not props:
         return None
-    return {"type": "object", "properties": props, "required": list(props)}
+    return {"type": "object", "properties": props, "required": [n for n in props if n not in optional]}
+
+
+def optional_records(spec, cap_id: str) -> list[str]:
+    """The records this step may have to do without (``mark_optional``)."""
+    return list((((contract_of(spec) or {}).get("bindings") or {}).get(cap_id) or {}).get("optional") or [])
 
 
 def run_input_fields(spec) -> list[dict]:
@@ -472,11 +760,8 @@ def run_input_fields(spec) -> list[dict]:
     c = contract_of(spec)
     out = []
     for name, rec in ((c or {}).get("records") or {}).items():
-        if rec.get("origin") == RUN_INPUT and isinstance(rec.get("schema"), dict):
-            out.append({"name": name, "type": "object", "required": True,
-                        "label": name.replace("_", " ").capitalize(),
-                        "description": rec.get("description") or f"The {name.replace('_', ' ')}.",
-                        "schema": rec["schema"]})
+        if rec.get("origin") == RUN_INPUT and isinstance(rec.get("schema"), dict) and name != run_inputs.DOCUMENTS:
+            out.append(run_inputs.form_field(name, rec))
     return out
 
 

@@ -364,7 +364,7 @@ class CapabilitySpec:
 
     # Filled by ExecutionModeLayer. Decomposition states the work; this says
     # how it runs, judged against the platform's inventory and against cost.
-    kind: str = "agent"                 # agent | activity | connector
+    kind: str = "agent"                 # agent | activity | connector | human_review
     mode_rationale: str = ""
     agent_needs_tools: bool = False
     #: The user said this step is not an agent ("only step 1 is an agent"): a

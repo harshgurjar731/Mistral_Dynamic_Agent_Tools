@@ -42,7 +42,7 @@ def select(*, capability_kind: str, step_type: Optional[str] = None, database: O
     if unlinked_system:
         return KindChoice("blocked", "K0", f"It uses {unlinked_system}, which is not connected yet — "
                                            "connect or link it; it is never reached from code with a credential.")
-    if step_type == "human_review":
+    if step_type == "human_review" or capability_kind == "human_review":
         return KindChoice("human_review", "K1", "A person approves or corrects the result here.")
     if step_type in ("condition", "transform"):
         return KindChoice(step_type, "graph", f"Planned as a {step_type} step.")

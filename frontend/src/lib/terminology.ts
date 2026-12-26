@@ -4,9 +4,9 @@
  * called a "function" in one place and a "tool" in another, and an agent tool
  * is never drawn in an activity's colour.
  */
-import { Cpu, Server, Wrench, Zap, type LucideIcon } from "lucide-react";
+import { Cpu, Server, UserCheck, Wrench, Zap, type LucideIcon } from "lucide-react";
 
-export type BuildingBlock = "activity" | "agent_tool" | "agent" | "integration";
+export type BuildingBlock = "activity" | "agent_tool" | "agent" | "integration" | "approval";
 
 export interface BuildingBlockMeta {
   label: string;
@@ -63,6 +63,16 @@ export const BLOCK: Record<BuildingBlock, BuildingBlockMeta> = {
     definition: "Reads from or writes to a connected third-party system.",
     placement: "Runs as its own step in the workflow graph.",
   },
+  approval: {
+    label: "Approval",
+    plural: "Approvals",
+    icon: UserCheck,
+    text: "text-amber",
+    chip: "border-amber/25 bg-amber/10 text-amber",
+    box: "border-amber/20 bg-amber/5",
+    definition: "The run waits for a person to approve, correct or reject.",
+    placement: "Runs as its own step in the workflow graph.",
+  },
 };
 
 /** Execution modes and DAG step types, mapped onto the words above. */
@@ -75,6 +85,8 @@ export function blockForMode(mode: string | undefined | null): BuildingBlock | n
       return "agent";
     case "connector":
       return "integration";
+    case "human_review":
+      return "approval";
     default:
       return null;
   }

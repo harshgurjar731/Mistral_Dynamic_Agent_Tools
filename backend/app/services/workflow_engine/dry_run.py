@@ -55,8 +55,17 @@ def stub_result(step, variables: dict):
 
         # A verification scenario says what the reviewer decides (design §11.3).
         decision = verification.review_decision(step.id)
-        output: Any = {"review": {"decision": decision, "comment": f"dry run — {decision} automatically",
-                                  "decided_by": "dry-run", "dry_run": True}}
+        from app.services.workflow_engine.review_output import goes_on_when_rejected, step_output
+        from app.services.workflow_engine.step_runners import _now_iso
+
+        config = step.config or {}
+        comment = f"dry run — {decision} automatically"
+        output: Any = step_output(decision, record=config.get("output_record"), decided_by="dry-run",
+                                  comment=comment, decided_at=_now_iso(), details={"dry_run": True})
+        if output["review_decision"] == "rejected" and not goes_on_when_rejected(config):
+            return StepResult(step_id=step.id, status="failed", output=output,
+                              error=f"Rejected by the reviewer: {comment}",
+                              duration_ms=(time.time() - started) * 1000)
         preview = f"Dry run: {decision} automatically"
     else:
         from app.services.workflow_engine.step_runners import resolve_connector_arguments

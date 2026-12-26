@@ -441,13 +441,18 @@ def _sdk_answer(prof: dict, agent_id: str, summary: Optional[str], past: list[di
     return outcome.text
 
 
-def local_turn(real: Any, owner: Any, conversation: dict, new_inputs: Any) -> Any:
+def local_turn(real: Any, owner: Any, conversation: dict, new_inputs: Any, *,
+               timeout_ms: Optional[int] = None, model: Optional[str] = None) -> Any:
     """Run one turn of a local conversation; store and return its outputs.
 
     ``real``: Mistral's ``beta.conversations``; ``owner``: the client (summaries).
+    ``timeout_ms``: this turn's time limit instead of the client's. ``model``: run
+    the turn on this Mistral model instead of the agent's own.
     """
     agent_id = conversation["agent_id"]
     prof = _profile(agent_id)
+    if model and not _uses_sdk(prof):
+        prof = {**prof, "model": model}
     new = normalise_inputs(new_inputs)
     summary, past = history(owner, conversation, prof.get("model") or "")
     if _uses_sdk(prof):
@@ -455,7 +460,8 @@ def local_turn(real: Any, owner: Any, conversation: dict, new_inputs: Any) -> An
         out = {"type": "message.output", "role": "assistant", "content": text}
         add_entries(conversation["id"], new + [out])
         return _reply(conversation["id"], [SimpleNamespace(**out)], prof.get("model") or "", agent_id)
-    response = real.start(**_model_kwargs(prof, summary, past + new))
+    limit = {"timeout_ms": timeout_ms} if timeout_ms else {}
+    response = real.start(**_model_kwargs(prof, summary, past + new), **limit)
     outputs = list(getattr(response, "outputs", None) or [])
     add_entries(conversation["id"], new + [e for e in (clean_entry(o) for o in outputs) if e])
     return _reply(conversation["id"], outputs, prof.get("model") or "", agent_id)
@@ -571,7 +577,8 @@ class LocalAwareConversations:
             return await mistral_async.call(self._real.append, conversation_id=value, inputs=inputs, **kw)
         if where == "seed":
             return await asyncio.to_thread(self._seed, *value, inputs, False)
-        return await asyncio.to_thread(local_turn, self._real, self._owner, value, inputs)
+        return await asyncio.to_thread(local_turn, self._real, self._owner, value, inputs,
+                                       timeout_ms=kw.get("timeout_ms"))
 
     async def get_async(self, *, conversation_id: str, **kw) -> Any:
         import asyncio
@@ -652,7 +659,13 @@ class LocalAwareConversations:
         if target is not None:
             return self._real.start(agent_id=target, inputs=inputs, **kw)
         conversation = create(_canonical_agent(agent_id) or agent_id)
-        return local_turn(self._real, self._owner, conversation, inputs)
+        try:
+            return local_turn(self._real, self._owner, conversation, inputs,
+                              timeout_ms=kw.get("timeout_ms"), model=kw.get("model"))
+        except Exception:
+            # Its first turn failed: nobody holds this id, so do not keep it.
+            delete(conversation["id"])
+            raise
 
     def start_stream(self, *, inputs: Any, agent_id: Optional[str] = None, **kw) -> Any:
         from app.agents_runtime import serving
@@ -671,7 +684,7 @@ class LocalAwareConversations:
             return self._real.append(conversation_id=value, inputs=inputs, **kw)
         if where == "seed":
             return self._seed(*value, inputs, stream=False)
-        return local_turn(self._real, self._owner, value, inputs)
+        return local_turn(self._real, self._owner, value, inputs, timeout_ms=kw.get("timeout_ms"))
 
     def append_stream(self, *, conversation_id: str, inputs: Any, **kw) -> Any:
         where, value = self._route(conversation_id)

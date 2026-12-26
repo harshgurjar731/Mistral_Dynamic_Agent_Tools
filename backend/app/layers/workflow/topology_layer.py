@@ -15,6 +15,7 @@ templates against the structure this fixes.
 
 import json
 import logging
+from typing import Any
 
 from app.core.context import PipelineContext
 from app.core.decision import LONG_TIMEOUT_MS
@@ -238,7 +239,7 @@ def _wire_unreachable_steps(steps: list, entry: str, deps: dict) -> None:
 PLANNED_TOPOLOGY_KEY = "planned_topology"
 
 #: The step type each capability kind runs as.
-_TYPE_FOR_KIND = {"agent": "agent", "activity": "tool", "connector": "connector"}
+_TYPE_FOR_KIND = {"agent": "agent", "activity": "tool", "connector": "connector", "human_review": "human_review"}
 
 #: Binding hints a plan may carry for the build: a catalogue activity or a
 #: connector the model chose. Agents are always bound from provisioning.
@@ -299,6 +300,12 @@ def _bind(ctx: PipelineContext, step_id: str, step_type: str, binding: dict) -> 
         if chosen:
             config["connector_id"] = chosen
     return config
+
+
+def _review_config(ctx: PipelineContext, title: Any, role: Any) -> dict:
+    return {"title": str(title or "")[:200], "reviewer_role": str(role or "")[:120],
+            "instructions": "Approve to continue, correct the values that are wrong, or reject.",
+            "on_timeout": "fail", "workflow_name": ctx.workflow_spec.workflow_name}
 
 
 def _expression_steps(ctx: PipelineContext, topology: dict) -> list:
@@ -439,7 +446,7 @@ class StepTopologyLayer(WorkflowDecisionLayer):
         for step in steps:
             hint = step.pop("hint", None) or {}
             cap = caps.get(step["id"])
-            if cap is not None and step["type"] in _TYPE_FOR_KIND.values():
+            if cap is not None and step["type"] in ("agent", "tool", "connector"):
                 wanted = _TYPE_FOR_KIND.get(cap.kind or "agent", "agent")
                 if wanted != step["type"]:
                     # An activity that could not be built was handed to an agent.
@@ -517,6 +524,7 @@ class StepTopologyLayer(WorkflowDecisionLayer):
 
         steps: list[dict] = []
         seen: set[str] = set()
+        approval_ids = {c.id for c in ctx.workflow_spec.capabilities if c.kind == "human_review"}
         for index, raw in enumerate(raw_steps):
             if not isinstance(raw, dict):
                 continue
@@ -528,6 +536,8 @@ class StepTopologyLayer(WorkflowDecisionLayer):
             step_type = str(raw.get("type") or "").strip().lower()
             if step_type not in self.valid_types:
                 step_type = "agent"
+            if step_id in approval_ids:
+                step_type = "human_review"
 
             binding = raw.get("binding") if isinstance(raw.get("binding"), dict) else {}
             config: dict = {}
@@ -538,11 +548,7 @@ class StepTopologyLayer(WorkflowDecisionLayer):
                     if value:
                         config[key] = value
             elif step_type == "human_review":
-                config = {"title": str(raw.get("description") or step_id)[:200],
-                          "reviewer_role": str(binding.get("reviewer_role") or "")[:120],
-                          "instructions": "Approve to continue, correct the values that are "
-                                          "wrong, or reject to stop.",
-                          "on_timeout": "fail", "workflow_name": ctx.workflow_spec.workflow_name}
+                config = _review_config(ctx, raw.get("description") or step_id, binding.get("reviewer_role"))
             elif self.binds:
                 config = _bind(ctx, step_id, step_type, binding)
             else:
@@ -613,7 +619,8 @@ class StepTopologyLayer(WorkflowDecisionLayer):
                 "description": cap.purpose,
                 "next_steps": [ordered[index + 1].id] if index + 1 < len(ordered) else [],
                 "parallel_group": None,
-                "config": _bind(ctx, cap.id, step_type, {}) if self.binds else {},
+                "config": _review_config(ctx, cap.name, "") if step_type == "human_review"
+                else _bind(ctx, cap.id, step_type, {}) if self.binds else {},
             })
         return steps
 
@@ -694,12 +701,24 @@ class PlanTopologyLayer(StepTopologyLayer):
         user += ("\n\nThis graph is shown to the user for approval before anything is built. "
                  "One more step type is available here: \"human_review\" — a person approves, "
                  "corrects or rejects what the step before it produced before the workflow "
-                 "continues. Add one only where the requirements ask for an approval or sign-off; "
-                 "put the reviewer's role in binding.reviewer_role. It never sits in a parallel "
-                 "group.")
+                 "continues. A capability of kind \"human_review\" IS such a step: give it that type, "
+                 "and do not add another for the same approval. Add one yourself only where the "
+                 "requirements ask for an approval no capability covers. Put the reviewer's role in "
+                 "binding.reviewer_role. It never sits in a parallel group.\n"
+                 "When the request says what happens after a rejection (return the reasons, notify "
+                 "someone), put a \"condition\" step directly after the review: approved cases to the "
+                 "next work, rejected ones to the step that reports them. Without it a rejection stops "
+                 "the run. In the same way, when a failed check must end the run with a result rather "
+                 "than an error, put a condition directly after the checking step. A final reporting "
+                 "step may be reached from several branches.")
         return STEP_TOPOLOGY_SYSTEM_PROMPT, user
 
     def _store(self, ctx: PipelineContext, topology: dict, reasoning: str) -> None:
+        from app.layers.workflow.data_contract_layer import mark_optional
+
+        # Before anything is built: a step reached on a branch that skips a record's
+        # producer is built to do without that record.
+        mark_optional(ctx.workflow_spec, topology["steps"], topology.get("entry_step"))
         ctx.metadata[PLANNED_TOPOLOGY_KEY] = {**topology, "reasoning": reasoning}
         ctx.workflow_spec.rationale["plan_topology"] = reasoning
         reviews = sum(1 for s in topology["steps"] if s["type"] == "human_review")

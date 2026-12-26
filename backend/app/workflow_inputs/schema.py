@@ -80,6 +80,11 @@ DEFAULT_MAX_SIZE_MB = 20
 MAX_SIZE_MB_CEILING = 50
 MAX_FILES_CEILING = 10
 
+#: The variable that describes a run's documents: ``{{run_documents.claim_form.file_name}}``
+#: is the uploaded file's name, ``{{run_documents.claim_form.files}}`` one record per file
+#: (``file_name``, ``mime``, ``text``). ``{{claim_form}}`` alone is the documents' text.
+DOCUMENTS_VARIABLE = "run_documents"
+
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _REF_RE = re.compile(r"\{{2,}\s*([^{}\s]+?)\s*\}{2,}")
 _STEP_OUTPUT_RE = re.compile(r"^step_.+_output$")
@@ -199,9 +204,11 @@ def _collect(value: Any, into: set[str]) -> None:
     if isinstance(value, str):
         for m in _REF_RE.finditer(value):
             name = ref_name(m.group(1))
-            root = name.split(".")[0] if name else ""
-            if root:
-                into.add(root)
+            parts = name.split(".") if name else [""]
+            if parts[0]:
+                into.add(parts[0])
+            if parts[0] == DOCUMENTS_VARIABLE and len(parts) > 1:
+                into.add(parts[1])  # reading a document's file name reads that input
     elif isinstance(value, dict):
         for v in value.values():
             _collect(v, into)
@@ -250,11 +257,12 @@ def implicit_inputs(definition) -> list[str]:
     return sorted(
         r for r in refs_of(entry)
         if r not in declared and r not in seeded and not _STEP_OUTPUT_RE.match(r)
+        and r != DOCUMENTS_VARIABLE
     )
 
 
 def valid_name(name: str) -> bool:
-    return bool(_NAME_RE.match(name or ""))
+    return bool(_NAME_RE.match(name or "")) and name != DOCUMENTS_VARIABLE
 
 
 def normalise_input_schema(input_schema: list, steps: list[dict], entry_step: str | None) -> list[dict]:

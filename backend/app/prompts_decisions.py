@@ -744,6 +744,9 @@ OCR tool" is a step, not a capability.
    request names, and there is no free text to screen.
 7. State each capability's `inputs` and `outputs` as named data items, because
    the layer that wires data flow reads exactly these names.
+8. An approval or sign-off by a person that the request asks for is a capability
+   of its own; the work that acts on the decision depends on it. Do not add one
+   the request does not ask for.
 
 """ + _AGENT_TIER_CLASSIFICATION_RULES + """
 
@@ -1185,6 +1188,18 @@ transform steps — `transform_code`:
     cost = float(app.get('equipment_cost') or 0)
     output = {'min_deposit': round(cost * 0.1, 2)}
 
+## Values, comparisons, documents and approvals
+- An argument is passed as it is, never worked out. "{{x}} == 'PASS'" reaches the
+  step as those words. Pass the value and compare inside the step, or use a
+  condition. The record a step reads is passed whole, with one reference.
+- A file input `x`: {{x}} is its text, {{run_documents.x.file_name}} the file's name,
+  {{run_documents.x.files}} one record per file (file_name, mime, text). Never pass
+  {{x}} where a file name is wanted.
+- A review step returns `approved` (true/false), `decision`, `approver_user`,
+  `approved_at` and `reasons` inside the record the DATA CONTRACT names. A condition
+  after it reads {{step_<review id>_output.<record>.approved}} == True, so a rejected
+  case can never take the approved branch.
+
 ## Also produce
 - `input_schema`: the workflow's inputs, each with `name`, `type`,
   `description` and `required`. Derive from what the entry step's template
@@ -1468,6 +1483,11 @@ an LLM call per execution, forever, with the variance an LLM brings.
                 the categories need reading between the lines.
 - "connector" — a step that reads from or writes to a named third-party system
                 that is registered and authenticated.
+- "human_review" — the run waits for a person to approve, correct or reject.
+                Every capability that IS a person's approval or sign-off, and
+                nothing else: preparing what the person sees, or acting on the
+                decision, is not. A rule about which steps are agents or code
+                does not change it.
 
 ## How to choose
 
@@ -1540,7 +1560,7 @@ hint for the layer that designs the agent, not a tool list.
   "decisions": [
     {
       "capability_id": "string",
-      "mode": "agent|activity|connector",
+      "mode": "agent|activity|connector|human_review",
       "connector_id": "<id from the attachable list, only when mode is connector; else null>",
       "agent_reason": "reads_documents|judgement|writes_text|interprets_text|user_asked, only when mode is agent; else null",
       "agent_needs_tools": true|false,

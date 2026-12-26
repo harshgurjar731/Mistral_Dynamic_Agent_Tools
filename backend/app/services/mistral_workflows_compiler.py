@@ -23,6 +23,9 @@ import json
 import re
 from app.services.workflow_engine.models import WorkflowDefinition, StepType
 
+#: Time limit of an agent step's activity.
+AGENT_ACTIVITY_SECONDS = 900
+
 
 class WorkflowCompileError(ValueError):
     """The generated module is not valid Python — it must not be written or registered."""
@@ -96,6 +99,7 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
     Raises WorkflowCompileError if the generated module is not valid Python.
     """
     from app.services.workflow_engine.output_contracts import attach_output_contracts
+    from app.services.workflow_engine.review_output import goes_on_when_rejected
 
     # On a copy: each agent step carries the fields later steps read from it.
     workflow_def = workflow_def.model_copy(deep=True)
@@ -137,6 +141,7 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
         "    sys.path.insert(0, backend_dir)",
         "",
         "from app.services.workflow_engine.step_runners import open_mistral_review, run_step",
+        "from app.services.workflow_engine.review_output import step_output as review_step_output",
         "from app.services.workflow_engine.models import WorkflowStep, StepType",
         "",
     ]
@@ -175,6 +180,10 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
         timeout_sec = 300  # 5 min default; condition/transform can be shorter
         if step.type in (StepType.CONDITION, StepType.TRANSFORM):
             timeout_sec = 30
+        elif step.type == StepType.AGENT:
+            # Room for a call that runs to its own time limit and is made again
+            # (agent_call), and for the agent's tool rounds.
+            timeout_sec = AGENT_ACTIVITY_SECONDS
 
         # The step travels as a JSON string parsed at runtime, so JSON
         # null/true/false become Python None/True/False (a raw dict literal
@@ -404,9 +413,13 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
                 "                _decision = _review.get(\"decision\")",
                 "                if _decision == \"timed_out\" and _opened.get(\"on_timeout\") == \"approve\":",
                 "                    _decision = \"approve\"",
-                "                if _decision in (\"reject\", \"timed_out\"):",
+                "                if _decision in " + ("(\"timed_out\",)" if goes_on_when_rejected(step.config)
+                                                      else "(\"reject\", \"timed_out\")") + ":",
                 f"                    raise RuntimeError(f\"Human review {step.id}: {{_decision}} — \" + str(_review.get(\"comment\") or \"\"))",
-                "                output = {\"review\": _review, **(_review.get(\"edits\") or {})}",
+                "                output = review_step_output(",
+                f"                    _decision, record={_lit((step.config or {}).get('output_record'))},",
+                "                    decided_by=_review.get(\"decided_by\"), comment=_review.get(\"comment\"),",
+                "                    decided_at=workflow.now().isoformat(), edits=_review.get(\"edits\"))",
                 f"                outputs[{sid}] = output",
                 "                self._last_result = output",
                 f"                variables[{_lit(f'step_{step.id}_output')}] = output",

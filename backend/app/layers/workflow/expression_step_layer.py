@@ -62,12 +62,15 @@ class ExpressionStepLayer(WorkflowStepLayer):
 
     def _candidates(self, ctx: PipelineContext) -> list:
         from app.build_prereqs.apply import DATABASE_STEPS_KEY
+        from app.layers.workflow.data_contract_layer import optional_records
 
         spec = ctx.workflow_spec
         on_database = set(ctx.metadata.get("database_query_bindings") or {}) | \
             set(ctx.metadata.get(DATABASE_STEPS_KEY) or {}) | set(ctx.metadata.get("api_steps") or {})
         return [c for c in spec.capabilities if c.kind == "activity" and c.id not in on_database
-                and not c.connector_id]
+                and not c.connector_id
+                # A program needs every input; code can handle one that is absent.
+                and not optional_records(spec, c.id)]
 
     async def process(self, ctx: PipelineContext, next: NextFn) -> PipelineContext:
         from app.layers.workflow.data_contract_layer import contract_of, record_schema

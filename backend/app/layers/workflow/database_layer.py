@@ -357,9 +357,10 @@ def settle_write_record(ctx: PipelineContext, cap_id: str, schema: dict) -> None
     also given what was written — the values the promised record would have echoed.
     Example runs that hold the promised record no longer say what to expect from it on."""
     from app.layers.workflow.chain_check_layer import downstream_records
-    from app.layers.workflow.data_contract_layer import contract_of
+    from app.layers.workflow.data_contract_layer import contract_of, mark_optional
     from app.layers.workflow.database_contract_layer import SOURCES_KEY
     from app.layers.workflow.scenario_blueprint_layer import SCENARIO_BLUEPRINT_KEY, record_problems
+    from app.layers.workflow.topology_layer import PLANNED_TOPOLOGY_KEY
 
     spec = ctx.workflow_spec
     contract = contract_of(spec) or {}
@@ -374,6 +375,10 @@ def settle_write_record(ctx: PipelineContext, cap_id: str, schema: dict) -> None
         if record in (reader.get("consumes") or []):
             reader["consumes"] = list(dict.fromkeys(
                 [*reader["consumes"], *(r for r in writer.get("consumes") or [] if r != reader.get("produces"))]))
+    # A reader that may run without the write may also lack what the write was given.
+    planned = ctx.metadata.get(PLANNED_TOPOLOGY_KEY) or {}
+    if planned.get("steps"):
+        mark_optional(spec, planned["steps"], planned.get("entry_step"))
     for run in ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or []:
         records = run.get("records") or {}
         value = records.get(record)

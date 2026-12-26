@@ -1,0 +1,29 @@
+{
+  "registry_lookups": {
+    "company_registry": [
+      {
+        "cin": "U15490GJ2011PTC064318",
+        "status": "Active",
+        "name": "NARMADA AGRO FOODS PVT. LTD.",
+        "pan": "AAFCN5127M"
+      }
+    ],
+    "gst_registry": [
+      {
+        "gstin": "24AAFCN5127M1ZB",
+        "status": "Active",
+        "taxpayer_name": "NARMADA AGRO FOODS PVT. LTD.",
+        "state_code": "24"
+      }
+    ],
+    "bank_account_verification": [
+      {
+        "account_number": "50200041873216",
+        "ifsc": "IMBL0000412",
+        "status": "VALID",
+        "account_holder_name": "NARMADA AGRO FOODS PVT. LTD."
+      }
+    ]
+  },
+  "processed_at": "2026-11-04T05:30:00.000Z"
+}

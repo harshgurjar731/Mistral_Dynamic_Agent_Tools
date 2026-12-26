@@ -200,7 +200,11 @@ def _known_outputs(step: dict, param_lookup: "ParamLookup",
         out = param_lookup.output_schema(step)
         props = (out or {}).get("properties") if isinstance(out, dict) else None
         return set(props) if isinstance(props, dict) else None
-    if stype in ("condition", "human_review"):
+    if stype == "human_review":
+        named = config.get("output_record")
+        return {"review", "review_decision", "approver_user", "approved_at", "review_reasons",
+                *([named] if named else [])}
+    if stype == "condition":
         return set()
     if stype == "agent":
         fields = config.get("output_fields") or config.get("output_keys")

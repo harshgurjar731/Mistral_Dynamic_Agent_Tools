@@ -1,22 +1,29 @@
 """
 Document inputs — the documents a user hands over when starting a run.
 
-Each document input of a workflow has one Mistral library of its own, attached
-to every agent step that reads the input. That is decided when the workflow is
-created (and re-checked on every upload, so an edited workflow follows): the
-steps that reference ``{{claim_form}}`` are the agents that need the claim
-form, so the claim form's library is attached to those agents.
+Each document input of a workflow has one Mistral library of its own, where
+Mistral reads the uploaded file into text:
 
-    run form ─upload─▶ input library ─document_library tool─▶ consuming agents
+    run form ─upload─▶ input library ─text─▶ {{claim_form}} in the step's prompt
                             │
-                            └─text─▶ {{claim_form}} in the step's prompt
+                            └─document_library tool─▶ consuming agents, only when a
+                                                      document is too long for a prompt
+
+A step's prompt carries up to ``MAX_PROMPT_CHARS`` of an input. While the
+documents fit, the agent already has every word, and searching the library adds
+nothing but cost: an agent with a library can only be run by Mistral's agent
+runtime (no fallback model, no images), and the library also holds the documents
+of every *other* run, which belong to other customers. So the library is attached
+to the agents that read the input only once one of its documents does not fit,
+and is taken off again when none is left (``ensure_library``, on every upload).
+A library still attached from before is left out of the call at run time
+(``unneeded_libraries``).
 
 On a run the input's value is a reference to the uploaded document, never its
 bytes: the payload travels through Temporal and into traces. When a step runs,
 the reference is replaced by the document's text, fetched from the library —
 which works on the local engine, the Workflows worker and a remote server
-alike, since all of them reach Mistral. The agent can also search the library
-for anything beyond what the prompt carries.
+alike, since all of them reach Mistral.
 
 Documents are kept until the workflow, the agent they were uploaded for, or the
 library itself is deleted.
@@ -44,6 +51,8 @@ logger = logging.getLogger(__name__)
 #: agent searches the library, which holds the whole document.
 MAX_PROMPT_CHARS = 60_000
 PREVIEW_CHARS = 600
+#: Beside the materialised variables: how each input's documents came through.
+DOCUMENT_STATE_KEY = "__document_state__"
 
 _TEXT_CACHE: "OrderedDict[str, str]" = OrderedDict()
 _TEXT_CACHE_SIZE = 32
@@ -166,6 +175,30 @@ def _forget_library_rows(**filters) -> int:
         return removed
 
 
+def _outgrows_the_prompt(workflow_name: str, field: dict) -> bool:
+    """Whether a run's documents for this input can be longer than a prompt carries."""
+    with _session() as db:
+        if db is None:
+            return False
+        rows = (db.query(WorkflowInputDocument.chars)
+                .filter_by(workflow_name=workflow_name, field=field["name"]).all())
+    longest = sorted((int(r[0] or 0) for r in rows), reverse=True)
+    return sum(longest[: schema.max_files(field)]) > MAX_PROMPT_CHARS
+
+
+def _input_libraries(ids: set[str]) -> set[str]:
+    """Which of these libraries belong to a workflow's document input."""
+    try:
+        with _session() as db:
+            if db is None:
+                return set()
+            return {r[0] for r in db.query(WorkflowInputLibrary.library_id)
+                    .filter(WorkflowInputLibrary.library_id.in_(sorted(ids))).all()}
+    except Exception as e:  # noqa: BLE001 — a worker without these tables knows only the run's own
+        logger.debug("Input libraries could not be read: %s", e)
+        return set()
+
+
 # ── Agents ──────────────────────────────────────────────────────────────────
 
 
@@ -215,11 +248,12 @@ async def _set_attached(client, agent_id: str, library_id: str, attached: bool) 
 
 
 async def ensure_library(definition, field_name: str) -> dict:
-    """Make sure the input has its library, attached to the agents that read it.
+    """Make sure the input has its library, attached to the agents that must search it.
 
     Idempotent: creates the library once, then on every call brings the
-    attachments in line with the steps that currently read the input — an
-    edited workflow may have moved the input to a different agent.
+    attachments in line. The agents that read the input need the library only
+    when a document is longer than their prompt carries; an edited workflow may
+    also have moved the input to a different agent.
     """
     from app.services import library_service
 
@@ -251,7 +285,8 @@ async def ensure_library(definition, field_name: str) -> dict:
             logger.info("Created input library %s for %s.%s", library_id, definition.name, field_name)
 
         wanted: list[str] = []
-        for agent_ref in schema.consumer_agent_ids(definition, field_name):
+        must_search = await asyncio.to_thread(_outgrows_the_prompt, definition.name, field)
+        for agent_ref in schema.consumer_agent_ids(definition, field_name) if must_search else []:
             real = await _real_agent_id(client, agent_ref)
             if real and real not in wanted:
                 wanted.append(real)
@@ -403,6 +438,11 @@ async def upload(definition, field_name: str, filename: str, content: bytes,
         mime=content_type, size=len(content), chars=len(text))
     logger.info("Uploaded run input %s.%s: %s (%d chars)",
                 definition.name, field_name, filename, len(text))
+    if await asyncio.to_thread(_outgrows_the_prompt, definition.name, field):
+        try:
+            library = await ensure_library(definition, field_name)
+        except Exception as e:  # noqa: BLE001 — the prompt still carries the start of the document
+            logger.warning("Library of %s.%s not attached: %s", definition.name, field_name, e)
     return {
         "ref": schema.make_ref(library_id, document_id, filename, content_type, len(content), upload_id),
         "name": filename,
@@ -503,25 +543,58 @@ async def _text_of(ref: dict) -> str:
     return text
 
 
-async def _render(refs: list[dict]) -> str:
-    parts = []
+async def _render(refs: list[dict]) -> tuple[str, dict]:
+    """The documents as prompt text, and how they came through.
+
+    The second part: ``files`` (one record per document), ``library_ids``,
+    ``complete`` (every word is in the text) and ``unread`` (why a document's
+    text could not be fetched).
+    """
+    parts, files, unread = [], [], []
     for ref in refs:
         name = ref.get("name") or "document"
+        why = "no text was returned"
         try:
             text = await _text_of(ref)
         except Exception as e:
             logger.warning("Could not read input document %s: %s", ref.get("document_id"), e)
-            text = ""
+            text, why = "", str(e)
+        files.append({"file_name": name, "mime": ref.get("mime") or "", "text": text})
         if not text.strip():
+            unread.append(f"'{name}' ({why})")
             text = ("[The text of this document could not be read here. Search the document "
                     "library for it by name.]")
         parts.append(f"[Document: {name}]\n{text}")
     rendered = "\n\n".join(parts)
-    if len(rendered) > MAX_PROMPT_CHARS:
+    fits = len(rendered) <= MAX_PROMPT_CHARS
+    if not fits:
         rendered = (rendered[:MAX_PROMPT_CHARS]
                     + "\n\n[… document truncated here. The full document is in your document "
                       "library — search it for anything beyond this point.]")
-    return rendered
+    return rendered, {"files": files, "complete": fits and not unread, "unread": unread,
+                      "library_ids": sorted({str(r["library_id"]) for r in refs if r.get("library_id")})}
+
+
+def unneeded_libraries(library_ids: set[str], variables: dict) -> set[str]:
+    """Which of an agent's libraries add nothing to this run's prompt.
+
+    Those of document inputs, except one whose document was cut short or could
+    not be read: what is missing can still be searched for there.
+    """
+    state = (variables or {}).get(DOCUMENT_STATE_KEY) or {}
+    of_run = {i for s in state.values() for i in s["library_ids"]}
+    needed = {i for s in state.values() if not s["complete"] for i in s["library_ids"]}
+    others = set(library_ids) - of_run
+    return ((set(library_ids) & of_run) | (_input_libraries(others) if others else set())) - needed
+
+
+def unread_documents(step, variables: dict) -> list[str]:
+    """Why documents this step reads have no text in this run; empty when all have."""
+    state = (variables or {}).get(DOCUMENT_STATE_KEY) or {}
+    if not any(s["unread"] for s in state.values()):
+        return []
+    read = schema.refs_of(step)
+    return [why for name, s in state.items() if name in read for why in s["unread"]]
 
 
 def native_attachments(step, variables: dict) -> list[dict]:
@@ -551,8 +624,18 @@ def native_attachments(step, variables: dict) -> list[dict]:
     return out
 
 
-async def materialise(variables: dict) -> dict:
+def _named_documents(step) -> set[str]:
+    """The inputs a step reads through ``{{run_documents.<input>…}}``."""
+    text = json.dumps(getattr(step, "config", None) or {}, default=str)
+    return set(re.findall(schema.DOCUMENTS_VARIABLE + r"\.([A-Za-z_][A-Za-z0-9_]*)", text))
+
+
+async def materialise(variables: dict, step=None) -> dict:
     """The variables with each document reference replaced by the document's text.
+
+    ``run_documents`` then holds each input's file name and files, for a step
+    that records which document it handled. ``step``: the step about to run — a
+    document it names that was pasted as text gets a file name too.
 
     Returns the same dict when nothing references a document, so a workflow
     without document inputs pays nothing.
@@ -560,12 +643,25 @@ async def materialise(variables: dict) -> dict:
     if not isinstance(variables, dict):
         return variables
     keys = [k for k, v in variables.items() if schema.holds_documents(v)]
-    if not keys:
+    pasted = [k for k in (_named_documents(step) if step is not None else ())
+              if isinstance(variables.get(k), str)]
+    if not keys and not pasted:
         return variables
     out = dict(variables)
+    state, described = {}, {}
     for key in keys:
-        out[key] = await _render(schema.document_refs(variables[key]))
+        out[key], state[key] = await _render(schema.document_refs(variables[key]))
+        described[key] = _describe(state[key]["files"])
+    for key in pasted:
+        described[key] = _describe([{"file_name": f"{key}.txt", "mime": "text/plain",
+                                     "text": variables[key]}])
+    out[DOCUMENT_STATE_KEY] = state
+    out[schema.DOCUMENTS_VARIABLE] = described
     return out
+
+
+def _describe(files: list[dict]) -> dict:
+    return {"file_name": files[0]["file_name"] if files else None, "files": files}
 
 
 # ── Retention: kept until the workflow, the agent or the library goes ───────

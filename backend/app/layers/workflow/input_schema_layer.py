@@ -55,14 +55,22 @@ def planning_step_outputs(ctx: PipelineContext) -> dict[str, list[str]]:
 def finalise_dag_inputs(ctx: PipelineContext, input_schema: list,
                         example_payload: Optional[dict] = None) -> list[dict]:
     """The deterministic pass over ``spec.dag``'s inputs; returns the new schema."""
+    from app.layers.workflow import run_inputs
+    from app.layers.workflow.data_contract_layer import run_input_fields
     from app.workflow_inputs.designer import finalise_input_schema
 
     dag = ctx.workflow_spec.dag or {}
-    return finalise_input_schema(
+    settled = run_input_fields(ctx.workflow_spec)
+    if settled:
+        names = {f["name"] for f in settled}
+        input_schema = run_inputs.hold_types([f for f in input_schema if f.get("name") in names], settled)
+    final = finalise_input_schema(
         input_schema, dag.get("steps") or [], dag.get("entry_step"),
         variables=dag.get("variables") or {}, catalogue=planning_catalogue(ctx),
         example_payload=example_payload, step_outputs=planning_step_outputs(ctx),
     )
+    # What the contract asks a person for is all that is asked, in the types it gives.
+    return run_inputs.hold_types([f for f in final if f["name"] in names], settled) if settled else final
 
 
 class InputSchemaLayer(WorkflowDecisionLayer):
@@ -210,6 +218,7 @@ def _approved_example_block(ctx: PipelineContext) -> str:
     """The typical approved example run's input: the example payload starts from it."""
     from app.layers.workflow.data_contract_layer import RUN_INPUT, contract_of
     from app.layers.workflow.scenario_blueprint_layer import SCENARIO_BLUEPRINT_KEY, fill_text
+    from app.workflow_inputs.schema import DOCUMENTS_VARIABLE
 
     runs = ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or []
     records = (contract_of(ctx.workflow_spec) or {}).get("records") or {}
@@ -217,7 +226,7 @@ def _approved_example_block(ctx: PipelineContext) -> str:
         return ""
     values = {n: fill_text(v, (records.get(n) or {}).get("schema"))
               for n, v in (runs[0].get("records") or {}).items()
-              if (records.get(n) or {}).get("origin") == RUN_INPUT}
+              if (records.get(n) or {}).get("origin") == RUN_INPUT and n != DOCUMENTS_VARIABLE}
     if not values:
         return ""
     return ("\n\nTHE TYPICAL APPROVED EXAMPLE RUN (approved by the user with the plan; every "

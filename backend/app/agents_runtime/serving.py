@@ -192,6 +192,7 @@ def profile(ref: str) -> Optional[dict]:
         "tools": tools,
         "guardrails": spec.get("guardrails") or [],
         "completion_args": spec.get("completion_args") or {},
+        "handoffs": bool(spec.get("handoffs")),
         "portable": all(t.get("type") == "function" for t in tools) and not spec.get("handoffs"),
         "local": True,
     }

@@ -109,7 +109,7 @@ def written_tables(capabilities: list, tables: dict[str, dict], sources: dict[st
     out = {key.partition(".")[0].lower() for key in sources} & set(tables)
     for cap in capabilities:
         text = f"{cap.name} {cap.purpose}"
-        if cap.kind != "agent" and _WRITES.search(text):
+        if cap.kind not in ("agent", "human_review") and _WRITES.search(text):
             out |= _words(text) & set(tables)
     return out
 
@@ -167,7 +167,7 @@ def row_problems(contract: dict, capabilities: list) -> list[str]:
     bindings = contract.get("bindings") or {}
     for cap in capabilities:
         text = f"{cap.name} {cap.purpose}"
-        if cap.kind == "agent" or not _WRITES.search(text) or not re.search(r"\b(database|tables?|sql)\b", text, re.I):
+        if cap.kind in ("agent", "human_review") or not _WRITES.search(text) or not re.search(r"\b(database|tables?|sql)\b", text, re.I):
             continue
         for name in (bindings.get(cap.id) or {}).get("consumes") or []:
             if (records.get(name) or {}).get("origin") == "run_input":

@@ -343,11 +343,19 @@ def targets(ctx: PipelineContext) -> dict[str, dict]:
     if not contract or not steps:
         return {}
     records, bindings = contract["records"], contract.get("bindings") or {}
+    approvals = {c.id for c in ctx.workflow_spec.capabilities if c.kind == "human_review"}
+
+    def fixed(name: str) -> bool:
+        """The platform decides its shape: a decision, a document, a single run value."""
+        rec = records[name]
+        return (rec.get("origin") in approvals or name == "run_documents"
+                or (rec.get("input") or {}).get("type") not in (None, "object", "array"))
+
     out: dict[str, dict] = {}
     for cid, (conn, kind) in steps.items():
         b = bindings.get(cid) or {}
         for rec in [b.get("produces"), *(b.get("consumes") or [])]:
-            if not rec or rec not in records:
+            if not rec or rec not in records or fixed(rec):
                 continue
             entry = out.setdefault(rec, {"produced_by": None, "producer_kind": None, "read_by": [],
                                          "connections": []})

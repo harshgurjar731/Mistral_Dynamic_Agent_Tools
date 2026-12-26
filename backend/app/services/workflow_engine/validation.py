@@ -295,6 +295,29 @@ def _validate_human_review_step(step: WorkflowStep, step_ids) -> Iterable[Valida
                      step.id, "reviewer_role")
 
 
+def _validate_rejections(steps: list[WorkflowStep]) -> Iterable[ValidationIssue]:
+    """A rejection may go on only into a condition that keeps it off the approved branch.
+
+    Checked on every save: an edit of the condition must not quietly let a rejected
+    case through.
+    """
+    from app.layers.workflow.approvals import separates_rejection
+
+    by_id = {s.id: s for s in steps}
+    for step in steps:
+        if step.type != StepType.HUMAN_REVIEW or (step.config or {}).get("on_reject") != "continue":
+            continue
+        after = by_id.get((step.next_steps or [None])[0])
+        expression = str((after.config or {}).get("expression") or "") if after is not None else ""
+        if after is None or after.type != StepType.CONDITION or not separates_rejection(
+                expression, {"id": step.id, "config": step.config}):
+            yield _issue(
+                "error", "human_review.rejection_not_routed",
+                f"A rejection at '{step.id}' lets the workflow go on, but the step after it does not send rejected "
+                "cases down another branch than approved ones. Put a condition directly after the review that "
+                "tests the decision, or set on_reject to \"stop\".", step.id, "on_reject")
+
+
 _STEP_VALIDATORS = {
     StepType.HUMAN_REVIEW: _validate_human_review_step,
     StepType.AGENT: lambda s, ids: _validate_agent_step(s),
@@ -596,6 +619,7 @@ def validate_workflow(definition: WorkflowDefinition) -> ValidationResponse:
         validator = _STEP_VALIDATORS.get(step.type)
         if validator:
             issues.extend(validator(step, step_ids))
+    issues.extend(_validate_rejections(steps))
 
     # ── Parallel groups ────────────────────────────────────────────────
     issues.extend(_validate_parallel_groups(steps))

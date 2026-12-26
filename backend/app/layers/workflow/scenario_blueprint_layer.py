@@ -270,6 +270,27 @@ def _bindings(spec: Any) -> dict:
     return (contract_of(spec) or {}).get("bindings") or {}
 
 
+def _needed_inputs(records: dict) -> list[str]:
+    """The run inputs every example run gives (one that may be left out is not needed)."""
+    return [n for n, r in records.items() if r.get("origin") == "run_input"
+            and (r.get("input") or {}).get("required", True) is not False]
+
+
+def _describe_documents(contract_records: dict, values: dict) -> None:
+    """``run_documents`` of an example run, made from its documents' text as a run makes it."""
+    schema = (contract_records.get("run_documents") or {}).get("schema")
+    if not schema:
+        return
+    given = {}
+    for name in schema.get("properties") or {}:
+        text = values.get(name)
+        if isinstance(text, str):
+            file_name = f"{name}.txt"
+            given[name] = {"file_name": file_name,
+                           "files": [{"file_name": file_name, "mime": "text/plain", "text": text}]}
+    values["run_documents"] = given
+
+
 def slices(spec: Any, cap_id: str, scenarios: list[dict], dedupe: bool = True) -> list[dict]:
     """The worked examples of capability ``cap_id``: its part of each example run.
 
@@ -286,10 +307,12 @@ def slices(spec: Any, cap_id: str, scenarios: list[dict], dedupe: bool = True) -
     out, seen = [], set()
     for sc in scenarios:
         records = sc.get("records") or {}
-        if produced not in records or any(r not in records for r in consumed):
+        # A record of a branch this run did not take is absent, as it is in a real run.
+        if produced not in records or any(r not in records for r in consumed
+                                          if r not in (binding.get("optional") or [])):
             continue
         example = {"input": {r: fill_text(copy.deepcopy(records[r]), record_schema(spec, r))
-                             for r in consumed},
+                             for r in consumed if r in records},
                    "output": {produced: strip_nulls(copy.deepcopy(records[produced]))},
                    "note": f"From the approved example run '{sc.get('name')}'."}
         key = json.dumps(example["input"], sort_keys=True, default=str)
@@ -422,7 +445,8 @@ def dry_run_scenarios(spec: Any, scenarios: list[dict], step_ids: set[str],
     for sc in scenarios:
         values = sc.get("records") or {}
         run_input = {n: fill_text(copy.deepcopy(v), (records.get(n) or {}).get("schema"))
-                     for n, v in values.items() if (records.get(n) or {}).get("origin") == RUN_INPUT}
+                     for n, v in values.items() if (records.get(n) or {}).get("origin") == RUN_INPUT
+                     and n != "run_documents"}      # made from the documents when the run starts
         # A record computed from one the chain check corrected is not expected by value.
         stale = set(sc.get("stale") or [])
         produced = [(n, (records.get(n) or {}).get("origin")) for n in values
@@ -534,7 +558,7 @@ class ScenarioBlueprintLayer(WorkflowDecisionLayer):
             return
         spec = ctx.workflow_spec
         contract = (contract_of(spec) or {}).get("records") or {}
-        inputs = [n for n, r in contract.items() if r.get("origin") == RUN_INPUT]
+        inputs = _needed_inputs(contract)
         kept, dropped_runs = [], []
         for sc in scenarios:
             bad = [n for n, v in sc["records"].items()
@@ -602,6 +626,8 @@ class ScenarioBlueprintLayer(WorkflowDecisionLayer):
                 "notes": {k: str(v)[:400] for k, v in (raw.get("notes") or {}).items()
                           if isinstance(raw.get("notes"), dict)},
             })
+        for sc in scenarios:
+            _describe_documents((contract_of(ctx.workflow_spec) or {}).get("records") or {}, sc["records"])
         ctx.metadata[SCENARIO_BLUEPRINT_KEY] = scenarios[:self._count() + 2]
         ctx.emit("scenario_blueprint", json.dumps(ctx.metadata[SCENARIO_BLUEPRINT_KEY], default=str))
 
@@ -614,7 +640,7 @@ class ScenarioBlueprintLayer(WorkflowDecisionLayer):
         if not scenarios:
             return ["no usable example run: each needs a name and a \"records\" object"]
         records = (contract_of(spec) or {}).get("records") or {}
-        inputs = [n for n, r in records.items() if r.get("origin") == RUN_INPUT]
+        inputs = _needed_inputs(records)
         problems = []
         for sc in scenarios:
             label = f"run '{sc['name']}'"

@@ -27,6 +27,11 @@ for an agent with built-in connectors (web search, document library, code
 interpreter…): only Mistral's agent runtime executes those, so such an agent is
 retried on its own model instead.
 
+A document library is not always a reason to be such an agent. The library of a
+run's document input only repeats what the step's prompt already carries in full,
+so that step runs the agent's definition without it (``without_libraries``) and
+gets all of the above.
+
 Which model answered is written to ``trace`` and logged — never silent.
 """
 
@@ -97,6 +102,7 @@ def _fetch_profile(agent_id: str, version: Optional[int] = None) -> dict:
         "guardrails": raw.get("guardrails") or [],
         "completion_args": raw.get("completion_args") or {},
         # Only function tools run outside Mistral's agent runtime.
+        "handoffs": bool(raw.get("handoffs")),
         "portable": all(t.get("type") == "function" for t in tools) and not raw.get("handoffs"),
     }
 
@@ -150,6 +156,44 @@ def forget(agent_id: Optional[str] = None) -> None:
             _profiles.pop(key, None)
 
 
+#: Built-in tools that only read or compute: an agent with these and function tools
+#: can be asked the same question again. Any other tool may act on another system.
+_REPEATABLE_TOOLS = {"function", "document_library", "web_search", "web_search_premium",
+                     "code_interpreter", "image_generation"}
+
+
+def call_timeout_ms() -> int:
+    """The time limit of one agent call (``AGENT_CALL_TIMEOUT_SECONDS``, at least 20 s)."""
+    return int(max(20, float(getattr(_settings(), "AGENT_CALL_TIMEOUT_SECONDS", 180) or 180)) * 1000)
+
+
+def library_ids(prof: Optional[dict]) -> set[str]:
+    """The document libraries the agent searches."""
+    return {str(i) for t in (prof or {}).get("tools") or [] if t.get("type") == "document_library"
+            for i in t.get("library_ids") or []}
+
+
+def without_libraries(prof: Optional[dict], unneeded: set[str]) -> Optional[dict]:
+    """The agent's definition without the libraries this call does not need.
+
+    None when that would not make it an agent of function tools alone: it needs
+    another library or built-in tool, hands off, or runs on another provider.
+    """
+    if not prof or prof.get("handoffs") or (prof.get("provider") or "mistral") != "mistral":
+        return None
+    if not library_ids(prof) or not library_ids(prof) <= set(unneeded):
+        return None
+    tools = [t for t in prof["tools"] if t.get("type") != "document_library"]
+    if not all(t.get("type") == "function" for t in tools):
+        return None
+    return {**prof, "tools": tools, "portable": True}
+
+
+def repeatable(prof: Optional[dict]) -> bool:
+    """Whether asking the agent again cannot repeat an action on another system."""
+    return prof is not None and all(t.get("type") in _REPEATABLE_TOOLS for t in prof.get("tools") or [])
+
+
 _SAMPLING = ("temperature", "top_p", "max_tokens", "random_seed", "frequency_penalty",
              "presence_penalty", "stop", "response_format", "tool_choice")
 
@@ -190,12 +234,13 @@ async def _with_rate_limit_backoff(call, step_id: str, label: str):
             delay *= 2
 
 
-async def with_transient_retry(call, step_id: str, label: str):
+async def with_transient_retry(call, step_id: str, label: str, again=None):
     """``call()``, waiting out rate limits, and once more after any other transient failure.
 
     For calls that have no other model to fall back on: a temporary agent's
     conversation. ``call`` must be safe to send again. A refusal — a guardrail
-    that found something, a bad request — is raised at once.
+    that found something, a bad request — is raised at once. ``again``: the call
+    to make the second time, when it differs (another model).
     """
     try:
         return await _with_rate_limit_backoff(call, step_id, label)
@@ -204,7 +249,7 @@ async def with_transient_retry(call, step_id: str, label: str):
             raise
         logger.warning("'%s' — %s failed in transit (%s); trying once more", step_id, label, str(e)[:300])
         await asyncio.sleep(TRANSIENT_WAIT)
-        return await _with_rate_limit_backoff(call, step_id, label)
+        return await _with_rate_limit_backoff(again or call, step_id, label)
 
 
 def _quiet(task: "asyncio.Future") -> None:
@@ -241,7 +286,7 @@ async def _pinned_profile(agent_id: str, agent_version: Optional[int], step_id: 
 
 async def complete(client: Any, agent_id: str, messages: list, step_id: str, *,
                    extra: Optional[dict] = None, trace: Optional[dict] = None,
-                   agent_version: Optional[int] = None):
+                   agent_version: Optional[int] = None, definition: Optional[dict] = None):
     """One agent completion that survives a slow or unavailable model.
 
     ``extra``: further arguments for ``agents.complete`` (e.g. a conversation id).
@@ -249,18 +294,23 @@ async def complete(client: Any, agent_id: str, messages: list, step_id: str, *,
     and ``why`` when the agent's own model did not answer.
     ``agent_version``: hold the call to that version of the agent
     (``agent_versions``); None runs the live agent.
+    ``definition``: run this definition of the agent (``without_libraries``), whether
+    or not it is served.
     """
     from app.core import model_speed
 
     from app.agents_runtime import serving
 
     s = _settings()
-    timeout_ms = int(max(20, float(getattr(s, "AGENT_CALL_TIMEOUT_SECONDS", 180) or 180)) * 1000)
+    timeout_ms = call_timeout_ms()
     hedge = float(getattr(s, "AGENT_HEDGE_SECONDS", 0) or 0)
     trace = trace if trace is not None else {}
     extra = {k: v for k, v in (extra or {}).items() if k not in ("agent_id", "agent_version")}
-    target = await asyncio.to_thread(serving.target, agent_id)
-    if target is None:
+    target = None if definition else await asyncio.to_thread(serving.target, agent_id)
+    if definition:
+        pinned = definition
+        extra = {k: v for k, v in extra.items() if k != "conversation_id"}
+    elif target is None:
         # Not served: run the stored definition on its model (chat.complete),
         # as a pinned version runs. Nothing is created on Mistral.
         pinned = await asyncio.to_thread(serving.profile, agent_id)
@@ -285,7 +335,7 @@ async def complete(client: Any, agent_id: str, messages: list, step_id: str, *,
             kwargs = fallback_kwargs(pinned, pinned.get("model") or "", messages, timeout_ms)
             return await _with_rate_limit_backoff(
                 lambda: mistral_async.call(client.chat.complete, **kwargs),
-                step_id, f"the agent's version {agent_version}")
+                step_id, f"the agent's version {agent_version}" if agent_version else "the agent's model")
         return await _with_rate_limit_backoff(
             lambda: mistral_async.call(client.agents.complete, agent_id=agent_id, messages=messages,
                                       timeout_ms=timeout_ms, **extra),
