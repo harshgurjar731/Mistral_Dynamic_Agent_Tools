@@ -25,6 +25,11 @@ Two refinements of the design, both about arguments:
 * a *succeeded* key called again with different arguments is a ``conflict``,
   not a silent replay of a different write.
 
+A run resumed from a failed one goes on with the first run's ledger (its key
+uses the first run's id): a write that run applied is replayed, not repeated. A
+permanent failure recorded before the resume is not replayed — whatever caused
+it may have been put right, which is why the run was resumed.
+
 Writes outside a workflow run (console, chat agents) have no stable identity
 and use no ledger.
 """
@@ -67,7 +72,7 @@ def derive_key(ctx, op_ref: str, item_key: Optional[str] = None) -> Optional[str
     if not ctx.run_id:
         return None
     parts = [ctx.workspace_id or "", ctx.workflow or "", "" if ctx.version is None else str(ctx.version),
-             ctx.run_id, ctx.step_id or "", op_ref, "" if item_key is None else str(item_key)]
+             getattr(ctx, "ledger_run_id", None) or ctx.run_id, ctx.step_id or "", op_ref, "" if item_key is None else str(item_key)]
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -84,7 +89,7 @@ def _session():
 
 
 def begin(key: str, *, workspace_id: Optional[str], op_ref: str, args_digest: str,
-          timeout_ms: int, now: Optional[datetime] = None) -> Claim:
+          timeout_ms: int, now: Optional[datetime] = None, resumed_at: Optional[str] = None) -> Claim:
     now = now or _now()
     db = _session()
     try:
@@ -102,7 +107,7 @@ def begin(key: str, *, workspace_id: Optional[str], op_ref: str, args_digest: st
                .execution_options(skip_workspace_scope=True).first())
         if row is None:          # removed between the insert and the read: try once more
             return begin(key, workspace_id=workspace_id, op_ref=op_ref, args_digest=args_digest,
-                         timeout_ms=timeout_ms, now=now)
+                         timeout_ms=timeout_ms, now=now, resumed_at=resumed_at)
         stored = _loads(row.outcome)
         same_args = not row.args_digest or row.args_digest == args_digest
         if row.status == "succeeded":
@@ -114,7 +119,7 @@ def begin(key: str, *, workspace_id: Optional[str], op_ref: str, args_digest: st
                     "detail": {"idempotency_key": key}})
             return Claim("replay", stored)
         if row.status == "failed_permanent":
-            if same_args:
+            if same_args and not _before(row.completed_at, resumed_at):
                 return Claim("failed", stored)
             _reset(db, row, args_digest, now)
             return Claim("execute")
@@ -130,6 +135,17 @@ def begin(key: str, *, workspace_id: Optional[str], op_ref: str, args_digest: st
         return Claim("recover")
     finally:
         db.close()
+
+
+def _before(completed_at: Optional[datetime], resumed_at: Optional[str]) -> bool:
+    """Whether an outcome was recorded before the run was resumed."""
+    if not resumed_at or completed_at is None:
+        return False
+    try:
+        at = datetime.fromisoformat(resumed_at)
+    except ValueError:
+        return False
+    return completed_at < (at.astimezone(timezone.utc).replace(tzinfo=None) if at.tzinfo else at)
 
 
 def _reset(db, row: GatewayIdempotency, args_digest: str, now: datetime) -> None:

@@ -7,6 +7,8 @@ import type {
   ConnectorTool,
   ExecutionDetail,
   ExecutionListResponse,
+  ResumePreview,
+  ResumeResult,
   ExecutionLogsResponse,
   ExecutionStep,
   ExtractionDraft,
@@ -578,6 +580,8 @@ export const executionsApi = {
     post<unknown>(`/api/workflows/executions/${id}/updates`, body),
   cancel: (id: string) => post<unknown>(`/api/workflows/executions/${id}/cancel`),
   terminate: (id: string) => post<unknown>(`/api/workflows/executions/${id}/terminate`),
+  resumePreview: (id: string) => get<ResumePreview>(`/api/workflows/executions/${id}/resume`),
+  resume: (id: string) => post<ResumeResult>(`/api/workflows/executions/${id}/resume`),
   reset: (
     id: string,
     body: {

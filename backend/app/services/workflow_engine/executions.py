@@ -205,6 +205,9 @@ class ExecutionDetail(BaseModel):
     total_duration_ms: Optional[float] = None
     source: str = "mistral"          # "mistral" | "local"
     steps: list[ExecutionStep] = Field(default_factory=list)
+    #: The failed run this one carries on from, and the run that carries on from this one.
+    resumed_from: Optional[str] = None
+    resumed_as: Optional[str] = None
 
 
 # ── Attribute helpers ─────────────────────────────────────────────────────────
@@ -301,8 +304,17 @@ def _steps_from_local_run(run: WorkflowRun) -> list[ExecutionStep]:
             error=result.error,
             input_preview=result.input_preview,
             output_preview=result.output_preview,
+            attributes={"reused": True} if result.reused else {},
         ))
     return steps
+
+
+def _reused_steps(reused: list[dict]) -> list[ExecutionStep]:
+    """The steps a resumed run on Mistral did not run: they are in the first run's
+    history, not in its own."""
+    return [ExecutionStep(id=f"reused:{r['step_id']}", name=r["step_id"], status="COMPLETED",
+                          output_preview=r.get("output_preview"),
+                          attributes={"app.step.id": r["step_id"], "reused": True}) for r in reused]
 
 
 def _detail_from_local_run(run: WorkflowRun) -> ExecutionDetail:
@@ -800,6 +812,8 @@ async def fetch_execution(
     Mistral is tried first because server-side executions are the common case
     and the local store only ever holds DAG-engine runs.
     """
+    from app.services.workflow_engine import resume
+
     detail: Optional[ExecutionDetail] = None
     try:
         detail = await _mistral_execution(execution_id)
@@ -808,8 +822,16 @@ async def fetch_execution(
 
     if detail is None:
         run = engine.get_execution(execution_id)
-        return _detail_from_local_run(run) if run else None
+        if run is None:
+            return None
+        detail = _detail_from_local_run(run)
+        detail.resumed_from = run.resumed_from
+        if detail.status in resume.RESUMABLE_STATUSES:
+            detail.resumed_as = (await asyncio.to_thread(resume.links, execution_id)).get("resumed_as")
+        return detail
 
+    linked = await asyncio.to_thread(resume.links, execution_id)
+    detail.resumed_from, detail.resumed_as = linked.get("resumed_from"), linked.get("resumed_as")
     if with_steps:
         events, trace = await asyncio.gather(
             fetch_workflow_events(execution_id), fetch_progress_steps(execution_id))
@@ -820,6 +842,7 @@ async def fetch_execution(
             detail.steps, history_failure = await _history_steps(execution_id, detail.workflow_name)
             if history_failure and (not workflow_failure or is_generic_failure(workflow_failure)):
                 workflow_failure = history_failure
+        detail.steps = _reused_steps(linked.get("reused") or []) + detail.steps
         if detail.status in ("FAILED", "TIMED_OUT") and not detail.error and workflow_failure:
             detail.error = workflow_failure
 

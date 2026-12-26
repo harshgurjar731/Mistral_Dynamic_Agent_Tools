@@ -323,6 +323,7 @@ async def execute_workflow(
     definition: Optional[WorkflowDefinition] = None,
     version: Optional[int] = None,
     use_draft: bool = False,
+    resume=None,
 ) -> WorkflowRun:
     """Execute a workflow, traced on Mistral as one trace per execution.
 
@@ -336,6 +337,9 @@ async def execute_workflow(
     unless ``use_draft`` (a person's test run) or a dry run; else the working
     definition, as for a workflow never promoted. A live version blocked by
     drift raises :class:`VersionBlocked` before anything runs.
+
+    ``resume`` (a ``resume.ResumePlan``) carries on from the step an earlier run
+    stopped at; ``input_vars`` are then that run's variables.
     """
     from app.observability import GEN_AI_WORKFLOW_NAME, tracing
     from app.services.workflow_engine import dry_run
@@ -353,7 +357,8 @@ async def execute_workflow(
             definition, version = pinned["definition"], pinned["version"]
             # Each operation at the version the promotion verified (§12.5).
             pins = promotion.pins_for(pinned["manifest"])
-        shadow_version = await asyncio.to_thread(promotion.shadow_version, workflow_name)
+        if resume is None:       # a shadow run starts at the first step, on the run's inputs
+            shadow_version = await asyncio.to_thread(promotion.shadow_version, workflow_name)
     workflow = definition or get_workflow(workflow_name)
     attrs = {
         GEN_AI_WORKFLOW_NAME: workflow_name,
@@ -391,7 +396,7 @@ async def execute_workflow(
         try:
             run = await _execute_workflow(workflow_name, input_vars, exec_id, wait_for_result,
                                           definition=workflow if definition is not None else None,
-                                          version=version)
+                                          version=version, resume=resume)
         except BaseException as e:
             # Cancelled (the server shutting down) or crashed: close the record
             # rather than leave it open, then let the exception go on.
@@ -443,6 +448,7 @@ async def _execute_workflow(
     *,
     definition: Optional[WorkflowDefinition] = None,
     version: Optional[int] = None,
+    resume=None,
 ) -> WorkflowRun:
     """
     Execute a workflow by processing its DAG.
@@ -467,6 +473,14 @@ async def _execute_workflow(
         variables={**workflow.variables, **input_vars},
         version=version,
     )
+    from app.services.workflow_engine import resume as resuming, run_history
+
+    # Before the run adds to the steps (output contracts, below).
+    run.step_index = resuming.step_index(workflow)
+    if resume is not None:
+        run.resumed_from = resume.from_execution_id
+        run.root_execution_id = resume.root_execution_id
+        run.step_results = resuming.reused_results(resume)
     # The run's "now" (design §11.2 step 4): frozen at the scenario's as_of in a
     # verification, else the start time — UTC, without a zone, like the
     # databases' TIMESTAMP columns. Steps read it as {{_as_of}}.
@@ -504,6 +518,13 @@ async def _execute_workflow(
 
     current_step_id = workflow.entry_step
     visited: set[str] = set()
+    group_done: dict = {}
+    if resume is not None:
+        current_step_id = resume.step_id
+        visited.update(resume.completed)
+        group_done = dict(resume.group_done)
+        logger.info("Resuming run %s at step '%s'; %d step(s) that passed are not run again",
+                    resume.from_execution_id, resume.step_id, len(resume.completed))
 
     # Workflow rules: always-on plus those selected for this workflow. Held in
     # a context var so the step runners — and the tool router beneath them —
@@ -518,7 +539,10 @@ async def _execute_workflow(
     max_steps = rules_engine.step_limit(wf_rules, 50)
 
     try:
-        outcomes, refusal = rules_engine.check_workflow_input(input_vars, wf_rules)
+        # A resumed run's inputs were checked when the first run started; its
+        # variables now also hold step outputs, which input rules are not about.
+        outcomes, refusal = (([], None) if resume is not None else
+                             rules_engine.check_workflow_input(input_vars, wf_rules))
         rules_runtime.record(outcomes, scope="workflow", subject_id=workflow_name, ctx=wf_ctx)
         if refusal:
             run.status = WorkflowStatus.FAILED
@@ -604,7 +628,9 @@ async def _execute_workflow(
                 # shows the whole group as in-flight, not a gap until the first
                 # branch returns.
                 slots: dict[str, int] = {}
-                for s in group_steps:
+                # In a resumed run, the branches that passed keep their output.
+                to_run = [s for s in group_steps if s.id not in group_done]
+                for s in to_run:
                     slots[s.id] = len(run.step_results)
                     run.step_results.append(_running_result(s.id))
 
@@ -618,24 +644,23 @@ async def _execute_workflow(
 
                 tasks = [
                     _run_parallel_step(s, dict(run.variables))
-                    for s in group_steps
+                    for s in to_run
                 ]
 
                 results = await asyncio.gather(*tasks, return_exceptions=True)
 
-                # Process parallel results
-                group_failed = False
-                for item in results:
-                    if isinstance(item, Exception):
-                        run.status = WorkflowStatus.FAILED
-                        run.result = {"error": str(item), "failed_step": f"parallel_group:{group_id}"}
-                        run.end_time = datetime.now(timezone.utc)
-                        _execution_store[exec_id] = run
-                        logger.error("Parallel group '%s' failed: %s", group_id, item)
-                        group_failed = True
-                        break
-
-                    s, result = item
+                # Record every branch, also after one failed: a branch that passed
+                # is not run again when the run is resumed.
+                outputs = dict(group_done)
+                failed_branch: Optional[StepResult] = None
+                for s, item in zip(to_run, results):
+                    if isinstance(item, asyncio.CancelledError):
+                        raise item
+                    if isinstance(item, BaseException):
+                        result = StepResult(step_id=s.id, status="failed",
+                                            error=str(item) or item.__class__.__name__)
+                    else:
+                        _, result = item
                     # Overwrite the running marker published before the gather,
                     # so the step keeps one row for its whole lifecycle.
                     result.started_at_ms = run.step_results[slots[s.id]].started_at_ms
@@ -643,27 +668,31 @@ async def _execute_workflow(
                     visited.add(s.id)
 
                     if result.status == "failed":
-                        run.status = WorkflowStatus.FAILED
-                        run.result = {"error": result.error, "failed_step": s.id}
-                        run.end_time = datetime.now(timezone.utc)
-                        _execution_store[exec_id] = run
                         logger.error(
                             "Workflow '%s' failed at parallel step '%s': %s",
                             workflow_name, s.id, result.error,
                         )
-                        group_failed = True
-                        break
+                        failed_branch = failed_branch or result
+                    else:
+                        outputs[s.id] = result.output
 
-                    # Store step output
-                    if result.output is not None:
+                if failed_branch is not None:
+                    run.status = WorkflowStatus.FAILED
+                    run.result = {"error": failed_branch.error, "failed_step": failed_branch.step_id}
+                    run.end_time = datetime.now(timezone.utc)
+                    _execution_store[exec_id] = run
+                    return run
+
+                # Store the outputs, in the group's own order whichever ran here.
+                for s in group_steps:
+                    output = outputs.get(s.id)
+                    if output is not None:
                         # The object itself (design §8.9): a whole-value
                         # reference passes a dict, not JSON text to re-parse.
-                        run.variables[f"step_{s.id}_output"] = result.output
-                        if isinstance(result.output, dict):
-                            run.variables.update(result.output)
-
-                if group_failed:
-                    return run
+                        run.variables[f"step_{s.id}_output"] = output
+                        if isinstance(output, dict):
+                            run.variables.update(output)
+                await run_history.record(run)
 
                 # Advance to the shared join step (all parallel steps share next_steps)
                 if group_steps[0].next_steps:
@@ -709,6 +738,9 @@ async def _execute_workflow(
                     # Also spread dict keys for direct variable access
                     if isinstance(result.output, dict):
                         run.variables.update(result.output)
+                # Saved after every step, so a run the process does not survive
+                # can be resumed from here.
+                await run_history.record(run)
 
                 if step.type == StepType.CONDITION and isinstance(result.output, dict):
                     current_step_id = result.output.get("next_step")

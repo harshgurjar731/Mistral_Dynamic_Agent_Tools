@@ -1020,15 +1020,17 @@ async def _require_prerequisites(workflow) -> None:
 
 
 async def mistral_execute(workflow_name: str, inputs: dict, deployment: str,
-                          execution_id: str | None = None) -> dict:
+                          execution_id: str | None = None, resume: dict | None = None) -> dict:
     """Start a run on Mistral, routed to the worker polling ``deployment``.
 
     Raises RuntimeError on a non-2xx answer. Also used to run a workflow on a
     remote server's worker (routes/remote_servers.py), with that server's
-    DEPLOYMENT_NAME.
+    DEPLOYMENT_NAME. ``resume`` starts the run at a later step
+    (workflow_engine/resume.py); ``variables`` is then null, which Mistral refuses
+    for a module published before that existed, rather than run it from the first step.
     """
     body: dict = {
-        "input": {"variables": inputs},
+        "input": {"variables": None, "resume": resume} if resume else {"variables": inputs},
         # The documented routing field (it replaced task_queue). Without it
         # Mistral picks the only active deployment and refuses when several
         # are active, which is the case with one deployment per workspace.
@@ -1341,6 +1343,9 @@ async def register_workflow_on_mistral(workflow_name: str, wait_seconds: float |
     with open(file_path, "w", encoding="utf-8") as f:
         f.write(code)
     logger.info("Wrote compiled workflow to %s", file_path)
+    from app.services.workflow_engine import resume
+
+    await asyncio.to_thread(resume.record_published, workflow)
 
     # An unchanged module does not retrigger the file watcher, so the worker
     # will not restart and there is no registration to wait for.

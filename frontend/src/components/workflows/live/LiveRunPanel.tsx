@@ -4,7 +4,7 @@
  * paused for a person.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "@/lib/notify";
 import {
   AlertTriangle,
@@ -16,6 +16,7 @@ import {
   CircleSlash,
   Clock,
   Loader2,
+  Play,
   RefreshCw,
   Server,
   ShieldAlert,
@@ -179,6 +180,82 @@ function ErrorBox({ error }: { error: string | null }) {
   );
 }
 
+/** Carry on from the step a run stopped at, in a new run that reuses the steps that passed. */
+function ResumeRun({
+  executionId,
+  resumedAs,
+  onOpenRun,
+}: {
+  executionId: string;
+  resumedAs: string | null;
+  onOpenRun: (executionId: string) => void;
+}) {
+  const canResume = useCanCall("POST", "/api/workflows/executions/x/resume");
+  const preview = useQuery({
+    queryKey: ["execution-resume", executionId],
+    queryFn: () => executionsApi.resumePreview(executionId),
+    enabled: canResume && !resumedAs,
+    // The workflow may be fixed or published again in between.
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+  const resume = useMutation({
+    mutationFn: () => executionsApi.resume(executionId),
+    onSuccess: (res) => {
+      toast.success(`Resumed from ${res.step_id}.`);
+      onOpenRun(res.execution_id);
+    },
+    onError: (e) => {
+      toast.error(errorMessage(e));
+      void preview.refetch();
+    },
+  });
+
+  if (resumedAs)
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-7 text-[11px]"
+        onClick={() => onOpenRun(resumedAs)}
+      >
+        <Play className="size-3" /> Open the resumed run
+      </Button>
+    );
+  if (!canResume || !preview.data) return null;
+  const { available, reason, step_id, reused_steps, warnings } = preview.data;
+  if (!available)
+    return (
+      <p className="basis-full text-[11px] text-muted-foreground">Cannot be resumed: {reason}</p>
+    );
+  const count = reused_steps.length;
+  const reused = count
+    ? `${count} step${count === 1 ? "" : "s"} that passed will not run again.`
+    : "No step had passed yet.";
+  return (
+    <>
+      <Button
+        size="sm"
+        className="h-7 text-[11px]"
+        disabled={resume.isPending}
+        onClick={() => {
+          const question = [`Resume this run from "${step_id}"? ${reused}`, ...warnings];
+          if (window.confirm(question.join("\n\n"))) resume.mutate();
+        }}
+      >
+        {resume.isPending ? (
+          <Loader2 className="size-3 animate-spin" />
+        ) : (
+          <Play className="size-3" />
+        )}
+        Resume from {step_id}
+      </Button>
+      <span className="text-[11px] text-muted-foreground">{reused}</span>
+    </>
+  );
+}
+
 function StepRow({
   step,
   index,
@@ -202,12 +279,14 @@ function StepRow({
   }, [auto]);
 
   const report = step.latest;
-  const elapsed =
-    report?.duration_ms ??
-    (report?.start_time_ms &&
-    (step.state === "running" || step.state === "retrying" || step.state === "review")
-      ? Math.max(0, now - report.start_time_ms)
-      : null);
+  const reused = report?.attributes?.["reused"] === true;
+  const elapsed = reused
+    ? null
+    : (report?.duration_ms ??
+      (report?.start_time_ms &&
+      (step.state === "running" || step.state === "retrying" || step.state === "review")
+        ? Math.max(0, now - report.start_time_ms)
+        : null));
   const expandable = Boolean(
     report?.input_preview ||
     report?.output_preview ||
@@ -274,7 +353,7 @@ function StepRow({
             </span>
           ) : null}
           <span className={cn("ml-auto shrink-0 text-[10px] font-medium", meta.text)}>
-            {meta.label}
+            {reused ? "Reused" : meta.label}
           </span>
           {elapsed != null ? (
             <span className="w-14 shrink-0 text-right font-mono text-[10px] text-muted-foreground tabular-nums">
@@ -355,6 +434,7 @@ export function LiveRunPanel({
   reviews,
   onOpenReview,
   onReconnect,
+  onOpenRun,
 }: {
   executionId: string;
   detail: ExecutionDetail | null;
@@ -364,6 +444,8 @@ export function LiveRunPanel({
   reviews: HumanReview[];
   onOpenReview: (r: HumanReview) => void;
   onReconnect: () => void;
+  /** Show another run of this workflow: the one resumed from, or resumed as. */
+  onOpenRun: (executionId: string) => void;
 }) {
   const run = useMemo(
     () => buildLiveRun(detail, definition, reviews),
@@ -427,6 +509,15 @@ export function LiveRunPanel({
         <span className="flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
           <Clock className="size-3" /> {elapsed != null ? formatDuration(elapsed) : "—"}
         </span>
+        {detail?.resumed_from ? (
+          <button
+            type="button"
+            onClick={() => onOpenRun(detail.resumed_from!)}
+            className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          >
+            Resumed from <span className="font-mono">{detail.resumed_from.slice(0, 8)}</span>
+          </button>
+        ) : null}
         <span className="ml-auto flex items-center gap-2">
           <span className={cn("flex items-center gap-1 text-[11px]", phaseMeta.tone)}>
             {phase === "disconnected" ? (
@@ -600,12 +691,17 @@ export function LiveRunPanel({
                 <div className="mt-2.5">
                   <ErrorBox error={run.failure} />
                 </div>
-                {/* On the run as a whole, so a failure no step reported can be fixed too. */}
-                {definition && (run.status === "FAILED" || run.status === "TIMED_OUT") ? (
-                  <div className="mt-2.5">
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <ResumeRun
+                    executionId={executionId}
+                    resumedAs={detail?.resumed_as ?? null}
+                    onOpenRun={onOpenRun}
+                  />
+                  {/* On the run as a whole, so a failure no step reported can be fixed too. */}
+                  {definition && (run.status === "FAILED" || run.status === "TIMED_OUT") ? (
                     <FixWithAiButton workflowName={definition.name} executionId={executionId} />
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
               </div>
             </div>
           </div>

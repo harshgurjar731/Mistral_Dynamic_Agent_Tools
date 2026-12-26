@@ -168,9 +168,17 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
 
     # ── Input model ──────────────────────────────────────────────────────────
     lines += [
+        "# This module can start a run from a later step (workflow_engine/resume.py looks for this line).",
+        "RESUMABLE = True",
+        "",
         "class DynamicInput(BaseModel):",
         "    \"\"\"Input model for the workflow. Pass user variables as a flat dict.\"\"\"",
-        "    variables: Dict[str, Any] = {}",
+        "    # Null only in a resume: Mistral then refuses the run for a module that cannot",
+        "    # resume, where it would otherwise start again at the first step.",
+        "    variables: Optional[Dict[str, Any]] = {}",
+        "    # Set when this run carries on from a failed one (workflow_engine/resume.py):",
+        "    # the step to start at, the steps that passed, and the variables so far.",
+        "    resume: Optional[Dict[str, Any]] = None",
         "",
     ]
 
@@ -329,10 +337,14 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
         f"        \"\"\"Execute the {_doc(display_name)} workflow DAG.\"\"\"",
         "        # Use workflow.now() for determinism-safe timestamps",
         "        started_at = workflow.now()",
-        "        variables = dict(input.variables)",
-        f"        current_step: Optional[str] = {_lit(workflow_def.entry_step or None)}",
-        "        visited: set = set()",
-        "        outputs: Dict[str, Any] = {}",
+        "        resume = input.resume or {}",
+        "        variables = dict(resume.get(\"variables\") or input.variables or {})",
+        f"        current_step: Optional[str] = resume.get(\"step_id\") or {_lit(workflow_def.entry_step or None)}",
+        "        visited: set = set(resume.get(\"completed\") or [])",
+        "        group_done: Dict[str, Any] = dict(resume.get(\"group_done\") or {})",
+        "        outputs: Dict[str, Any] = {",
+        "            s: variables.get(f\"step_{s}_output\") for s in resume.get(\"completed\") or [] if s not in group_done}",
+        "        self._progress.extend(resume.get(\"completed\") or [])",
         "",
         "        while current_step and len(visited) < 50:",
         "            if current_step in visited:",
@@ -364,23 +376,29 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
                 f"            elif {condition_str}:",
                 f"                # ── Parallel group: {_comment(group_id)} ──",
                 f"                self._progress.append({_lit(f'__parallel_{group_id}:start')})",
-                f"                # Fan-out: execute {len(group_steps)} steps concurrently",
-                "                _parallel_results = await asyncio.gather(",
+                f"                # Fan-out: execute {len(group_steps)} steps concurrently, less those a",
+                "                # resumed run already has the output of",
+                "                _parallel_steps = {",
             ]
             for gs in group_steps:
                 lines.append(
-                    f"                    {_fn_name(workflow_def.name, gs.id)}(dict(variables)),"
+                    f"                    {_lit(gs.id)}: {_fn_name(workflow_def.name, gs.id)},"
                 )
             lines += [
-                "                )",
+                "                }",
+                "                _parallel_names = list(_parallel_steps)",
+                "                _to_run = [n for n in _parallel_names if n not in group_done]",
+                "                _ran = dict(zip(_to_run, await asyncio.gather(",
+                "                    *[_parallel_steps[n](dict(variables)) for n in _to_run])))",
+                "                _parallel_results = [_ran[n] if n in _ran else group_done[n] for n in _parallel_names]",
                 "                # Fan-in: merge all parallel outputs",
-                f"                _parallel_names = {_lit([gs.id for gs in group_steps])}",
                 "                for _pname, _presult in zip(_parallel_names, _parallel_results):",
                 "                    outputs[_pname] = _presult",
                 "                    variables[f\"step_{_pname}_output\"] = _presult",
                 "                    if isinstance(_presult, dict):",
                 "                        variables.update(_presult)",
-                "                    self._progress.append(_pname)",
+                "                    if _pname in _ran:",
+                "                        self._progress.append(_pname)",
                 "                self._last_result = _parallel_results[-1]",
                 "",
             ]

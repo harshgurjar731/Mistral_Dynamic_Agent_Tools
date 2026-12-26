@@ -2439,6 +2439,32 @@ STEP_RUNNERS = {
 
 
 async def run_step(step: WorkflowStep, variables: dict) -> StepResult:
+    """Run one step under the identity its writes are recorded under.
+
+    On the Workflows worker the identity comes from the activity, so a write an
+    earlier attempt applied is not applied again; in a resumed run it names the
+    first run, whose writes count as this run's (``app.gateway.idempotency``).
+    """
+    from app.gateway.context import RESUMED_RUN_KEY, RUN_IDENTITY, RunIdentity
+    from app.observability import tracing
+
+    resumed = variables.get(RESUMED_RUN_KEY)
+    if resumed is not None:
+        variables = {k: v for k, v in variables.items() if k != RESUMED_RUN_KEY}
+    resumed = resumed if isinstance(resumed, dict) else {}
+    activity = tracing.temporal_activity_info() or {}
+    if not activity and not resumed:
+        return await _run_step(step, variables)
+    token = RUN_IDENTITY.set(RunIdentity(
+        run_id=activity.get("execution_id"), step_id=step.id, workflow=activity.get("workflow_type"),
+        ledger_run_id=resumed.get("run"), resumed_at=resumed.get("at")))
+    try:
+        return await _run_step(step, variables)
+    finally:
+        RUN_IDENTITY.reset(token)
+
+
+async def _run_step(step: WorkflowStep, variables: dict) -> StepResult:
     """Dispatch to the appropriate step runner, as one traced step.
 
     Both executors come through here — the local DAG engine and the compiled

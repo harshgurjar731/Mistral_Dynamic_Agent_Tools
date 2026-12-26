@@ -247,7 +247,8 @@ def _run(ref, args, ctx: CallContext, state: dict, finish, *, a_digest: str, ide
         state["key"] = key
         timeout_ms = int(grant.limits.get("timeout_ms") or policy.DEFAULT_LIMITS["timeout_ms"])
         claim = idempotency.begin(key, workspace_id=ctx.workspace_id, op_ref=op.ref,
-                                  args_digest=a_digest, timeout_ms=timeout_ms)
+                                  args_digest=a_digest, timeout_ms=timeout_ms,
+                                  resumed_at=ctx.resumed_at)
         if claim.action == "replay":
             stored = dict(claim.outcome or success(None, source=f"gateway:{op.ref}@{op.version}"))
             stored["idempotent_replay"] = True

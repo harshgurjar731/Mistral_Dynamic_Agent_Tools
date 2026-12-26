@@ -146,6 +146,8 @@ def for_call(ctx, operations: dict[str, str], *, ttl_seconds: Optional[int] = No
         "rec": ctx.recording_set, "actor": ctx.actor, "grant": dict(sorted(operations.items())),
         "grant_id": ctx.grant_id or f"g_{uuid.uuid4().hex[:12]}",
     }
+    if ctx.ledger_run_id:
+        claims.update({"ledger": ctx.ledger_run_id, "resumed": ctx.resumed_at})
     if as_of:
         claims["as_of"] = as_of
     if limits:
@@ -177,6 +179,7 @@ def context_from_claims(claims: dict, *, deadline_ms: Optional[int] = None):
         mode=mode, copy_id=claims.get("copy"), recording_set=claims.get("rec"),
         grant_id=claims.get("grant_id"), actor=str(claims.get("actor") or "workflow"),
         deadline_ms=deadline, trace_id=str(claims.get("jti") or ""),
+        ledger_run_id=claims.get("ledger"), resumed_at=claims.get("resumed"),
     )
     grant = Grant(grant_id=str(claims.get("grant_id") or ""), operations=sorted(grant_ops),
                   limits={**DEFAULT_LIMITS, **(claims.get("limits") or {})},

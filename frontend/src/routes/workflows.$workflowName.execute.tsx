@@ -149,6 +149,17 @@ function ExecuteWorkflowPage() {
       });
   };
 
+  /* ── Showing another run of this workflow (a resumed one) ───────────── */
+  const openRun = (id: string) => {
+    setActiveExec(id);
+    autoOpened.current = new Set();
+    void navigate({
+      to: "/workflows/$workflowName/execute",
+      params: { workflowName },
+      search: { execId: id },
+    });
+  };
+
   /* ── Starting a run ─────────────────────────────────────────────────── */
   const run = useMutation({
     mutationFn: async (input: Record<string, unknown>) =>
@@ -269,6 +280,7 @@ function ExecuteWorkflowPage() {
                 setDialogReview(r);
               }}
               onReconnect={stream.reconnect}
+              onOpenRun={openRun}
             />
           ) : (
             <GlassPanel className="p-8">

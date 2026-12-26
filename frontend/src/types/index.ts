@@ -693,6 +693,28 @@ export interface ExecutionDetail {
   total_duration_ms?: number | null;
   source: "mistral" | "local";
   steps: ExecutionStep[];
+  /** The failed run this one carries on from. */
+  resumed_from?: string | null;
+  /** The run that carries on from this one. */
+  resumed_as?: string | null;
+}
+
+/** Whether a failed run can carry on, from which step, and what it would reuse. */
+export interface ResumePreview {
+  available: boolean;
+  reason: string | null;
+  step_id: string | null;
+  reused_steps: string[];
+  warnings: string[];
+}
+
+export interface ResumeResult {
+  execution_id: string;
+  resumed_from: string;
+  workflow_name: string;
+  step_id: string;
+  reused_steps: string[];
+  source: "mistral" | "local";
 }
 
 export interface ExecutionSummary {

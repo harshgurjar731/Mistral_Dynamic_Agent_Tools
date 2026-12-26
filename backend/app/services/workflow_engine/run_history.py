@@ -7,7 +7,8 @@ loses every run — finished ones vanish from history, and running ones are
 never closed: their page spins forever and a human review they were waiting
 on stays "pending" with nobody left to resume it.
 
-So every execution is also written here when it starts and when it ends, and
+So every execution is also written here when it starts, after every step (what
+a resumed run carries on from, ``resume``) and when it ends, and
 at start-up ``interrupt_orphans`` closes out what a previous process left
 running. Reads fall back to this table for anything no longer in memory.
 """
@@ -27,7 +28,8 @@ from app.services.workflow_engine.models import WorkflowRun, WorkflowStatus
 
 logger = logging.getLogger(__name__)
 
-#: A run's stored JSON beyond this is trimmed to its summary (no step outputs).
+#: A run's stored JSON beyond this is trimmed: the step results lose their previews,
+#: and their outputs where the run's variables hold them too.
 _MAX_PAYLOAD = 2_000_000
 _OPEN = (WorkflowStatus.PENDING.value, WorkflowStatus.RUNNING.value)
 
@@ -60,7 +62,10 @@ def _payload(run: WorkflowRun) -> str:
     text = run.model_dump_json()
     if len(text) <= _MAX_PAYLOAD:
         return text
-    return run.model_copy(update={"step_results": []}).model_dump_json()
+    slim = [r.model_copy(update={"input_preview": None, "output_preview": None,
+                                 "output": None if f"step_{r.step_id}_output" in run.variables else r.output})
+            for r in run.step_results]
+    return run.model_copy(update={"step_results": slim}).model_dump_json()
 
 
 def save(run: WorkflowRun) -> None:
@@ -155,7 +160,7 @@ def interrupt_orphans() -> dict:
     """At start-up: runs a previous process left open died with it."""
     from app.auth.context import unscoped
 
-    reason = "The server restarted while this run was in progress. Start it again."
+    reason = "The server restarted while this run was in progress. Resume it, or start it again."
     if SessionLocal is None:
         return {}
     with unscoped(), SessionLocal() as db:

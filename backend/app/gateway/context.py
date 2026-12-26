@@ -36,6 +36,27 @@ SUPPORTED_MODES = frozenset({Mode.LIVE, Mode.SIMULATE, Mode.COPY, Mode.RECORD, M
 #: step (the Temporal worker). The local engine runs each step once: 1.
 CURRENT_ATTEMPT: ContextVar[int] = ContextVar("gateway_attempt", default=1)
 
+#: The reserved run variable of a resumed run: ``{"run": <first run's id>, "at": <ISO time>}``.
+#: It travels with the run's variables, so it reaches the Workflows worker too;
+#: ``run_step`` takes it out before the step sees its variables.
+RESUMED_RUN_KEY = "_resumed_run"
+
+
+@dataclass(frozen=True)
+class RunIdentity:
+    """Which run and step the running code belongs to, where the engine's own
+    context (``execution_logs``) does not say it all: on the Workflows worker,
+    and in a run resumed from a failed one."""
+    run_id: Optional[str] = None
+    step_id: Optional[str] = None
+    workflow: Optional[str] = None
+    #: The first run of a chain of resumed runs: its writes are this run's writes too.
+    ledger_run_id: Optional[str] = None
+    resumed_at: Optional[str] = None
+
+
+RUN_IDENTITY: ContextVar[Optional[RunIdentity]] = ContextVar("gateway_run_identity", default=None)
+
 #: A default deadline for one call when the caller gives none (ms).
 DEFAULT_TIMEOUT_MS = 30_000
 
@@ -58,6 +79,10 @@ class CallContext:
     #: A verification run's mode per connection (design §11.2): ``(("O2C_DB", "copy"), …)``.
     #: A connection not listed takes ``mode``. Empty outside verification.
     connection_modes: tuple = ()
+    #: A resumed run: the first run's id, whose write ledger this run goes on
+    #: with, and when it was resumed (``app.gateway.idempotency``).
+    ledger_run_id: Optional[str] = None
+    resumed_at: Optional[str] = None
 
     def mode_for(self, connection: str) -> Mode:
         chosen = dict(self.connection_modes or ()).get(connection)
@@ -87,6 +112,11 @@ def current(*, actor: Optional[str] = None, timeout_ms: int = DEFAULT_TIMEOUT_MS
     run_id = execution_logs.CURRENT_EXECUTION.get()
     step_id = execution_logs.CURRENT_STEP.get()
     workflow = execution_logs.CURRENT_WORKFLOW.get()
+    identity = RUN_IDENTITY.get()
+    if identity is not None:
+        run_id = run_id or identity.run_id
+        step_id = step_id or identity.step_id
+        workflow = workflow or identity.workflow
     agent = CURRENT_AGENT.get()
     if actor is None:
         actor = f"agent:{agent}" if agent else ("workflow" if run_id else "system")
@@ -115,4 +145,6 @@ def current(*, actor: Optional[str] = None, timeout_ms: int = DEFAULT_TIMEOUT_MS
         actor=actor,
         deadline_ms=now_ms() + int(timeout_ms),
         trace_id=uuid.uuid4().hex,
+        ledger_run_id=identity.ledger_run_id if identity else None,
+        resumed_at=identity.resumed_at if identity else None,
     )

@@ -347,6 +347,34 @@ async def reset_execution(execution_id: str, request: ResetRequest):
         raise _http_error(e, "Reset")
 
 
+# ── Resume ────────────────────────────────────────────────────────────────────
+
+@router.get("/workflows/executions/{execution_id}/resume")
+async def preview_resume(execution_id: str):
+    """Whether a failed run can carry on, from which step, and which steps it would reuse."""
+    from app.services.workflow_engine import resume
+
+    try:
+        return await resume.preview(execution_id)
+    except Exception as e:
+        raise _http_error(e, "Execution")
+
+
+@router.post("/workflows/executions/{execution_id}/resume")
+async def resume_execution(execution_id: str):
+    """Start a new run that carries on from the step this one stopped at."""
+    from app.services.workflow_engine import resume
+
+    try:
+        return await resume.start(execution_id)
+    except HTTPException:
+        raise                       # the prerequisites are not met: 409 with the report
+    except resume.ResumeUnavailable as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        raise _http_error(e, "Resume")
+
+
 # ── Per-workflow views ────────────────────────────────────────────────────────
 
 @router.get("/workflows/{workflow_name}/metrics")

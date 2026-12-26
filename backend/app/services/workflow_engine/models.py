@@ -181,6 +181,8 @@ class StepResult(BaseModel):
     started_at_ms: Optional[float] = None  # epoch ms, for live elapsed readouts
     input_preview: Optional[str] = None   # truncated query sent to agent
     output_preview: Optional[str] = None  # truncated text result
+    #: Not run here: the output comes from the run this one was resumed from.
+    reused: bool = False
 
 
 class WorkflowRun(BaseModel):
@@ -193,6 +195,12 @@ class WorkflowRun(BaseModel):
     result: Any = None
     step_results: list[StepResult] = Field(default_factory=list)
     variables: dict = Field(default_factory=dict)
+    #: The run this one was resumed from, and the first run of that chain.
+    resumed_from: Optional[str] = None
+    root_execution_id: Optional[str] = None
+    #: What each step was when the run started (``resume.step_index``), so a later
+    #: resume can tell whether a step that passed has been changed since.
+    step_index: dict = Field(default_factory=dict)
     #: The promoted version this run executed (design §12.5); None for the working definition.
     version: Optional[int] = None
 
