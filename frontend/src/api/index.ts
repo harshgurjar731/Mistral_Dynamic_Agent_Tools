@@ -554,8 +554,14 @@ export const executionsApi = {
     post<unknown>("/api/workflows/executions/cancel", { execution_ids: ids }),
   terminateMany: (ids: string[]) =>
     post<unknown>("/api/workflows/executions/terminate", { execution_ids: ids }),
-  get: (id: string) =>
-    get<ExecutionDetail>(`/api/workflows/executions/${id}`, { with_steps: true }),
+  // Not through get(): that takes an `error` in the reply for a failed request,
+  // and here it is why the run failed.
+  get: async (id: string) =>
+    (
+      await api.get<ExecutionDetail>(`/api/workflows/executions/${id}`, {
+        params: { with_steps: true },
+      })
+    ).data,
   steps: (id: string, includeInternal = false) =>
     get<{ steps: ExecutionStep[] } | ExecutionStep[]>(`/api/workflows/executions/${id}/steps`, {
       include_internal: includeInternal,

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { BackgroundRun } from "@/api/runs";
+import { localStoreStorage } from "@/lib/browserStorage";
 
 /**
  * Background runs this browser knows about.
@@ -12,6 +13,8 @@ import type { BackgroundRun } from "@/api/runs";
 export interface TrackedRun extends BackgroundRun {
   /** The user has seen how it ended. Unseen endings are badged in the indicator. */
   seen: boolean;
+  /** Restored after a reload without its large values; the server has the whole run. */
+  partial?: boolean | undefined;
 }
 
 const MAX_TRACKED = 30;
@@ -40,6 +43,46 @@ function capped(runs: Record<string, TrackedRun>): Record<string, TrackedRun> {
   return Object.fromEntries(keep.map((r) => [r.id, r]));
 }
 
+// Above the store: restoring an older saved list already saves it again.
+const PERSISTED_REQUEST_KEYS = [
+  "mode",
+  "tool_id",
+  "purpose",
+  "task",
+  "error",
+  "comment",
+  "failing_input",
+  "expected_output",
+  "update_workflows",
+] as const;
+
+/** Larger values (a plan, generated code, a failing input) stay on the server. */
+const MAX_PERSISTED_VALUE = 4_000;
+
+/**
+ * What is saved of a run. The request can carry a pasted image or attachments,
+ * and a planning result the whole plan — never needed to reattach. The small
+ * fields are kept: they name what was built, and let a synthesis or rebuild
+ * reopen its dialog. Leaving out one of those marks the run partial, so a view
+ * that shows it loads the rest (see `useTrackedRun`).
+ */
+function slimRun(run: TrackedRun): TrackedRun {
+  let partial = run.partial ?? false;
+  const small = (source: Record<string, unknown>, keys: readonly string[]) => {
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+      const value = source[key];
+      if (value === undefined) continue;
+      if ((JSON.stringify(value) ?? "").length <= MAX_PERSISTED_VALUE) out[key] = value;
+      else partial = true;
+    }
+    return out;
+  };
+  const request = small(run.request ?? {}, PERSISTED_REQUEST_KEYS);
+  const result = run.result ? small(run.result, Object.keys(run.result)) : run.result;
+  return { ...run, request, result, partial };
+}
+
 export const useRunsStore = create<RunsState>()(
   persist(
     (set) => ({
@@ -54,9 +97,13 @@ export const useRunsStore = create<RunsState>()(
             ...prev,
             ...run,
             status,
-            result: prev && prev.status !== "running" ? prev.result : run.result,
+            result:
+              prev && prev.status !== "running" && !prev.partial
+                ? prev.result
+                : (run.result ?? prev?.result ?? null),
             error: prev && prev.status !== "running" ? prev.error : run.error,
             seen: opts?.seen ?? prev?.seen ?? false,
+            partial: false,
           };
           return { runs: capped({ ...s.runs, [run.id]: next }) };
         }),
@@ -87,39 +134,16 @@ export const useRunsStore = create<RunsState>()(
     }),
     {
       name: "background_runs",
-      version: 1,
-      // The request can carry a pasted image or attachments — never needed to
-      // reattach. The small fields that say what a synthesis / rebuild was
-      // (its task, the tool it rebuilds) are kept so its dialog can reopen on it.
-      partialize: (s) => ({
-        runs: Object.fromEntries(
-          Object.entries(s.runs).map(([id, r]) => [id, { ...r, request: slimRequest(r.request) }]),
-        ),
+      version: 2,
+      storage: localStoreStorage(),
+      // Version 1 kept whole results. Migrating saves the list again, slimmed.
+      migrate: (state) => state as Pick<RunsState, "runs">,
+      partialize: (s): Pick<RunsState, "runs"> => ({
+        runs: Object.fromEntries(Object.entries(s.runs).map(([id, r]) => [id, slimRun(r)])),
       }),
     },
   ),
 );
-
-const PERSISTED_REQUEST_KEYS = [
-  "mode",
-  "tool_id",
-  "purpose",
-  "task",
-  "error",
-  "comment",
-  "failing_input",
-  "expected_output",
-  "update_workflows",
-] as const;
-
-function slimRequest(request: Record<string, unknown> | undefined): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  if (!request) return out;
-  for (const key of PERSISTED_REQUEST_KEYS) {
-    if (request[key] !== undefined) out[key] = request[key];
-  }
-  return out;
-}
 
 /**
  * How runs are being looked at in this tab — never persisted.

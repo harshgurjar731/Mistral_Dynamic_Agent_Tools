@@ -13,6 +13,9 @@ import { toast } from "@/lib/notify";
 import { QK, runsApi } from "@/api";
 import { connectRun, mergeServerRuns, onRunFinished } from "@/lib/runs/connections";
 import { useRunsStore } from "@/stores/runs";
+// Loaded with the app, so a planning history from before its size limit is cut
+// down at once and not only when the planner is next opened.
+import "@/stores/plannerHistory";
 import { RUN_KIND_META, runOutputName, useOpenRun } from "./runMeta";
 
 export function BackgroundRuns() {

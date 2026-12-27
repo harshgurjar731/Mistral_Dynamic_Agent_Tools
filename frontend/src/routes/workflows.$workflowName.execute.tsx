@@ -165,8 +165,8 @@ function ExecuteWorkflowPage() {
     mutationFn: async (input: Record<string, unknown>) =>
       workflowsApi.execute(workflowName, { input, wait_for_result: false }),
     onSuccess: (res, input) => {
-      rememberRunInput(workflowName, input);
       const id = String(res["execution_id"] ?? "");
+      rememberRunInput(workflowName, input, id);
       if (!id) {
         toast.error("The backend accepted the run but returned no execution id.");
         return;
@@ -261,6 +261,7 @@ function ExecuteWorkflowPage() {
                 running={run.isPending}
                 onRun={(input) => run.mutate(input)}
                 blockedReason={blockedReason}
+                onOpenRun={openRun}
               />
             ) : null}
           </GlassPanel>

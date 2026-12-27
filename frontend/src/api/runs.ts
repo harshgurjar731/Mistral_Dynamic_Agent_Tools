@@ -1,6 +1,6 @@
 import type { PlanBlueprint, RebuildRequest } from "@/types";
 import type { ProcessKnowledgeRequest } from "./processes";
-import { get, post } from "./client";
+import { api, get, post } from "./client";
 
 /**
  * Background runs — creation pipelines that keep going when the page that
@@ -144,7 +144,9 @@ export interface RunReport {
 export const runsApi = {
   list: (params: { status?: string; kind?: string; limit?: number } = {}) =>
     get<{ runs: BackgroundRun[] }>("/api/runs", params),
-  get: (id: string) => get<BackgroundRun>(`/api/runs/${id}`),
+  // Not through get(): that takes an `error` in the reply for a failed request,
+  // and here it is why the run failed.
+  get: async (id: string) => (await api.get<BackgroundRun>(`/api/runs/${id}`)).data,
   /** Timings, questions, calls and rewinds of one run. */
   report: (id: string) => get<RunReport>(`/api/runs/${id}/report`),
   cancel: (id: string) => post<{ cancelled: boolean; status: string }>(`/api/runs/${id}/cancel`),

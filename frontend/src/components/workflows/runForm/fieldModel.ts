@@ -757,12 +757,33 @@ export function schemaProblem(
 
 const lastInputKey = (workflow: string) => `workflow_last_input:${workflow}`;
 
-/** Remember a payload that started a run, for "Use last input". */
-export function rememberRunInput(workflow: string, payload: Record<string, unknown>) {
+const lastRunKey = (workflow: string) => `workflow_last_run:${workflow}`;
+
+/**
+ * Remember a payload that started a run, for "Use last input". `executionId` is
+ * the run it started, when this app can resume it; without one, no run is kept,
+ * so an earlier run is never taken for the one this input started.
+ */
+export function rememberRunInput(
+  workflow: string,
+  payload: Record<string, unknown>,
+  executionId?: string,
+) {
   try {
+    localStorage.removeItem(lastRunKey(workflow));
     localStorage.setItem(lastInputKey(workflow), JSON.stringify(payload));
+    if (executionId) localStorage.setItem(lastRunKey(workflow), executionId);
   } catch {
     /* storage full or disabled — the shortcut is a convenience */
+  }
+}
+
+/** The run the last input started, if it is known. */
+export function readLastRun(workflow: string): string | null {
+  try {
+    return localStorage.getItem(lastRunKey(workflow));
+  } catch {
+    return null;
   }
 }
 

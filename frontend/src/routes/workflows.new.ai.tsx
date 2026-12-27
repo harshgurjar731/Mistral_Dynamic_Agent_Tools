@@ -882,8 +882,7 @@ function AiPlannerPage() {
 
                     {bareReplay ? (
                       <p className="text-xs text-muted-foreground">
-                        This run was recorded before timelines were kept, so only its outcome is
-                        available.
+                        This browser kept only the outcome of this run, so its steps can’t be shown.
                       </p>
                     ) : null}
                   </div>

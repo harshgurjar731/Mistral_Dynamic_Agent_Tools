@@ -39,6 +39,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { BLOCK, blockForMode } from "@/lib/terminology";
 import { cn } from "@/lib/utils";
 import { DocumentInput } from "./DocumentInput";
+import { ResumeLastRun } from "./ResumeLastRun";
 import { canStructure, StructuredInput } from "./StructuredInput";
 import {
   buildPayload,
@@ -59,6 +60,7 @@ import {
   type FormValues,
   type ResolvedField,
   readLastInput,
+  readLastRun,
   wrappedCollection,
 } from "./fieldModel";
 import { LivePercent } from "@/components/activity/LiveProgress";
@@ -610,12 +612,15 @@ export function WorkflowRunForm({
   running,
   onRun,
   blockedReason,
+  onOpenRun,
 }: {
   definition: WorkflowDefinition;
   running: boolean;
   onRun: (input: Record<string, unknown>) => void;
   /** Set while the run must not start (e.g. unmet prerequisites); shown under the button. */
   blockedReason?: string | null | undefined;
+  /** Show another run. When given, "Use last input" offers to resume a last run that failed. */
+  onOpenRun?: (executionId: string) => void;
 }) {
   // Keyed on what the form is built from, so a refetch that returns the same
   // definition never resets what the user has typed.
@@ -646,6 +651,8 @@ export function WorkflowRunForm({
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [showOptional, setShowOptional] = useState(true);
   const [lastInput, setLastInput] = useState<Record<string, unknown> | null>(null);
+  // The run the last input started, once "Use last input" was pressed.
+  const [lastRun, setLastRun] = useState<string | null>(null);
 
   // A different workflow (or a reloaded definition) starts a fresh form.
   useEffect(() => {
@@ -656,6 +663,7 @@ export function WorkflowRunForm({
     setJsonText("{}");
     setJsonError(null);
     setLastInput(readLastInput(definition.name));
+    setLastRun(null);
   }, [initial, usesForm, definition.name]);
 
   // A run that just started has stored its input — offer it next time.
@@ -756,6 +764,7 @@ export function WorkflowRunForm({
         setSubmitted(true);
         return;
       }
+      setLastRun(null);
       onRun(parsed);
       return;
     }
@@ -769,6 +778,7 @@ export function WorkflowRunForm({
       document.getElementById(`run-input-${firstBad.name}`)?.focus();
       return;
     }
+    setLastRun(null);
     onRun(buildPayload(fields, values));
   };
 
@@ -805,9 +815,24 @@ export function WorkflowRunForm({
     } else {
       setValues(valuesFromPayload(fields, lastInput));
     }
+    setLastRun(readLastRun(definition.name));
   };
 
+  // Whether the form no longer holds the last input it was filled with.
+  const editedSinceLast = useMemo(() => {
+    if (!lastRun || !lastInput) return false;
+    const held = (payload: Record<string, unknown>) =>
+      JSON.stringify(usesForm ? valuesFromPayload(fields, payload) : payload);
+    if (mode === "form") return JSON.stringify(values) !== held(lastInput);
+    try {
+      return held(JSON.parse(jsonText || "{}") as Record<string, unknown>) !== held(lastInput);
+    } catch {
+      return true;
+    }
+  }, [lastRun, lastInput, usesForm, fields, mode, values, jsonText]);
+
   const reset = () => {
+    setLastRun(null);
     setValues(initial);
     setTouched({});
     setSubmitted(false);
@@ -816,6 +841,7 @@ export function WorkflowRunForm({
   };
 
   const clearAll = () => {
+    setLastRun(null);
     setValues((prev) => {
       const next = { ...blank };
       // An upload in flight must not be reset.
@@ -961,6 +987,18 @@ export function WorkflowRunForm({
             </button>
           ) : null}
         </div>
+
+        {lastRun && onOpenRun ? (
+          <ResumeLastRun
+            key={lastRun}
+            executionId={lastRun}
+            edited={editedSinceLast}
+            onOpenRun={(id) => {
+              setLastRun(null);
+              onOpenRun(id);
+            }}
+          />
+        ) : null}
 
         {usesForm && mode === "form" && exampleHeld > 0 ? (
           <div className="mt-2.5 flex items-start gap-2 rounded-md border border-primary/25 bg-primary/5 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">

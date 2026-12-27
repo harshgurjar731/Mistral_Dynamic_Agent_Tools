@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { localStoreStorage } from "@/lib/browserStorage";
 import type { ChatSession, Message } from "@/types";
 
 interface SessionState {
@@ -36,7 +37,9 @@ export const useSessionStore = create<SessionState>()(
       removeSession: (id) => set((s) => ({ sessions: s.sessions.filter((x) => x.id !== id) })),
       renameSession: (id, title) =>
         set((s) => ({
-          sessions: s.sessions.map((x) => (x.id === id ? { ...x, title, updatedAt: Date.now() } : x)),
+          sessions: s.sessions.map((x) =>
+            x.id === id ? { ...x, title, updatedAt: Date.now() } : x,
+          ),
         })),
       setConversationId: (id, conversationId) =>
         set((s) => ({
@@ -75,6 +78,6 @@ export const useSessionStore = create<SessionState>()(
           sessions: s.sessions.map((x) => (x.id === id ? { ...x, messages: [] } : x)),
         })),
     }),
-    { name: "mistral-chat-sessions" },
+    { name: "mistral-chat-sessions", storage: localStoreStorage() },
   ),
 );

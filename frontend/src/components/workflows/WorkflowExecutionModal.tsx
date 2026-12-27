@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Bot, Play, Send, User } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { toast } from "@/lib/notify";
 import { workflowsApi, executionsApi, QK, errorMessage } from "@/api";
 import type { DocumentRef, WorkflowDefinition } from "@/types";
@@ -13,6 +14,7 @@ import { fixStepActions } from "./FixStepButton";
 import { rememberRunInput } from "./runForm/fieldModel";
 import { WorkflowRunForm } from "./runForm/WorkflowRunForm";
 import { useWorkflowPrerequisites, WorkflowPrerequisites } from "./WorkflowPrerequisites";
+import { saveLocal } from "@/lib/browserStorage";
 import { cn } from "@/lib/utils";
 
 interface StepResult {
@@ -54,6 +56,7 @@ export function WorkflowExecutionModal({
   const [chatInput, setChatInput] = useState("");
   const [executionData, setExecutionData] = useState<ExecutionData | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
 
   const wfQuery = useQuery({
     queryKey: QK.workflow(workflowName),
@@ -85,10 +88,7 @@ export function WorkflowExecutionModal({
   // Save chat history
   useEffect(() => {
     if (workflowName && messages.length > 0) {
-      localStorage.setItem(
-        `workflow_chat_${workflowName}`,
-        JSON.stringify({ messages, executionData }),
-      );
+      saveLocal(`workflow_chat_${workflowName}`, JSON.stringify({ messages, executionData }));
     }
   }, [workflowName, messages, executionData]);
 
@@ -109,6 +109,7 @@ export function WorkflowExecutionModal({
     },
     onSuccess: (res: Record<string, unknown>, input) => {
       const execId = String(res["execution_id"] ?? "");
+      rememberRunInput(workflowName, input, execId);
       const resOutput = res["result"] ?? res["output"] ?? res;
       const formatted =
         typeof resOutput === "string" ? resOutput : JSON.stringify(resOutput, null, 2);
@@ -174,6 +175,14 @@ export function WorkflowExecutionModal({
                 running={runMut.isPending}
                 onRun={(input) => runMut.mutate(input)}
                 blockedReason={prereqReady ? null : "Resolve the prerequisites above first"}
+                onOpenRun={(id) => {
+                  onOpenChange(false);
+                  void navigate({
+                    to: "/workflows/$workflowName/execute",
+                    params: { workflowName },
+                    search: { execId: id },
+                  });
+                }}
               />
             </div>
           ) : null}

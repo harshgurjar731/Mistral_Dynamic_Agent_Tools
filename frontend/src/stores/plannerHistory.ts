@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { localStoreStorage, withinBudget } from "@/lib/browserStorage";
 import type { LayerManifestEntry, LayerRuntime } from "@/components/pipeline/PipelineTimeline";
 import type { PlannerStep } from "@/components/workflows/PlannerCards";
 
@@ -15,7 +16,8 @@ export interface PlannerRun {
   /**
    * The layer chain the run executed, where each layer ended up, and the
    * decision payloads — kept so a past run reopens through the same timeline
-   * that watched it. Absent on runs recorded before the layer timeline.
+   * that watched it. Absent on runs recorded before the layer timeline, and on
+   * older ones once the saved history reaches its size limit.
    */
   manifest?: LayerManifestEntry[] | undefined;
   runtime?: Record<string, LayerRuntime> | undefined;
@@ -45,6 +47,18 @@ export const usePlannerHistory = create<PlannerHistoryState>()(
         })),
       clear: () => set({ runs: [] }),
     }),
-    { name: "agent_planner_history" },
+    {
+      name: "agent_planner_history",
+      version: 1,
+      storage: localStoreStorage(),
+      // Unversioned histories had no size limit. Migrating saves them again within it.
+      migrate: (state) => state as Pick<PlannerHistoryState, "runs">,
+      partialize: (s): Pick<PlannerHistoryState, "runs"> => ({
+        runs: withinBudget(
+          s.runs,
+          ({ manifest: _m, runtime: _r, steps: _s, ...summary }) => summary,
+        ),
+      }),
+    },
   ),
 );

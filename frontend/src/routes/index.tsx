@@ -52,6 +52,7 @@ import { PlanningHistory, type OlderEntry } from "@/components/runs/PlanningHist
 import { PlanningReport } from "@/components/runs/PlanningReport";
 import { stopRun, trackStartedRun } from "@/lib/runs/connections";
 import { useElapsed, useRunReducer, useRunView, useTrackedRun } from "@/lib/runs/useRun";
+import { HISTORY_BUDGET, saveLocal, withinBudget } from "@/lib/browserStorage";
 import { useRunsStore } from "@/stores/runs";
 import { PlanDecisionDialog } from "@/components/workflows/PlanDecisionPanel";
 import { Button } from "@/components/ui/button";
@@ -126,6 +127,15 @@ interface OrchestratorRunEntry {
 
 const HISTORY_KEY = "agent_orchestrator_history";
 const MAX_HISTORY = 40;
+
+/** Older entries lose their timeline once the saved history reaches its size limit. */
+function saveHistory(entries: OrchestratorRunEntry[]) {
+  const kept = withinBudget(
+    entries,
+    ({ manifest: _m, runtime: _r, decisions: _d, ...summary }) => summary,
+  );
+  saveLocal(HISTORY_KEY, JSON.stringify(kept));
+}
 
 /* ── Run → view ────────────────────────────────────────────────────────── */
 
@@ -287,7 +297,12 @@ function OrchestratorChat() {
   useEffect(() => {
     try {
       const stored = localStorage.getItem(HISTORY_KEY);
-      if (stored) setHistory(JSON.parse(stored) as OrchestratorRunEntry[]);
+      if (stored) {
+        const entries = JSON.parse(stored) as OrchestratorRunEntry[];
+        setHistory(entries);
+        // Saved before the history had a size limit: cut it down now.
+        if (stored.length > HISTORY_BUDGET) saveHistory(entries);
+      }
     } catch {
       // A corrupt store is not worth failing the page over.
     }
@@ -310,14 +325,6 @@ function OrchestratorChat() {
   useEffect(() => {
     if (view.conversationId) setConversationId(view.conversationId);
   }, [view.conversationId]);
-
-  const persistHistory = useCallback((next: OrchestratorRunEntry[]) => {
-    try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-    } catch {
-      // Quota exceeded or storage disabled — the in-memory list still works.
-    }
-  }, []);
 
   const clearHistory = useCallback(() => {
     setHistory([]);
@@ -352,10 +359,10 @@ function OrchestratorChat() {
         failed: Boolean(view.errorText),
       };
       const next = [entry, ...prev].slice(0, MAX_HISTORY);
-      persistHistory(next);
+      saveHistory(next);
       return next;
     });
-  }, [runId, view, replay, tracked?.title, persistHistory]);
+  }, [runId, view, replay, tracked?.title]);
 
   const submit = useCallback(
     async (override?: string) => {

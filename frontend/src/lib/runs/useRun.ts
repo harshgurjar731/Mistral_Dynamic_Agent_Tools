@@ -6,13 +6,26 @@
  * reload, or long after it finished all produce the same timeline.
  */
 import { useEffect, useRef, useState } from "react";
+import { runsApi } from "@/api/runs";
 import type { SSEEvent } from "@/api/sse";
 import { useRunLogVersion, useRunsStore, type TrackedRun } from "@/stores/runs";
 import { ensureRun, focusRun, getRunLog } from "./connections";
 
-/** The run's summary, or undefined when this browser does not know it. */
+/**
+ * The run's summary, or undefined when this browser does not know it. A
+ * finished run restored without its large values is completed from the server.
+ */
 export function useTrackedRun(id: string | null | undefined): TrackedRun | undefined {
-  return useRunsStore((s) => (id ? s.runs[id] : undefined));
+  const run = useRunsStore((s) => (id ? s.runs[id] : undefined));
+  const incomplete = Boolean(run?.partial) && run?.status !== "running";
+  useEffect(() => {
+    if (!id || !incomplete) return;
+    runsApi.get(id).then(
+      (full) => useRunsStore.getState().upsert(full),
+      () => undefined, // Dropped by the server: what was saved here is all there is.
+    );
+  }, [id, incomplete]);
+  return run;
 }
 
 /**

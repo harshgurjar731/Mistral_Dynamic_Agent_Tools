@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { localStoreStorage } from "@/lib/browserStorage";
 
 /**
  * Workflow runs this browser started or opened, and what the user should hear
@@ -136,6 +137,6 @@ export const useExecutionWatch = create<WatchState>()(
             : { announcedReviews: [...s.announcedReviews, id].slice(-200) },
         ),
     }),
-    { name: "workflow-execution-watch", version: 1 },
+    { name: "workflow-execution-watch", version: 1, storage: localStoreStorage() },
   ),
 );
