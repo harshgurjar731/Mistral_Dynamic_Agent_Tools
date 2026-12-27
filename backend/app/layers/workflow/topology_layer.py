@@ -277,6 +277,13 @@ def _bind(ctx: PipelineContext, step_id: str, step_type: str, binding: dict) -> 
         bound = (ctx.metadata.get("activity_bindings") or {}).get(step_id)
         if bound:
             tool_name = bound
+        elif tool_name and step_id in (ctx.metadata.get("activity_unbuilt") or []):
+            # Named while planning, before this step's own build failed. An activity of
+            # another workflow takes and returns other fields: one failed build became
+            # twenty errors about names nobody chose.
+            logger.warning("Step '%s' — its activity could not be built; '%s' is not used instead",
+                           step_id, tool_name)
+            tool_name = ""
         if tool_name:
             config["tool_name"] = tool_name
             _pin_activity(ctx, step_id, tool_name, config)

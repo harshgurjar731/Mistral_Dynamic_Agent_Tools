@@ -14,6 +14,7 @@ import base64
 
 from typing import Any, Optional
 from app.services.workflow_engine.models import WorkflowStep, StepResult, StepType
+from app.services.workflow_engine.failures import text_of
 from app.services.workflow_engine.review_output import goes_on_when_rejected, step_output as review_step_output
 
 # NOTE: every other import in this module is deliberately deferred into the
@@ -2178,7 +2179,7 @@ async def run_tool_step(step: WorkflowStep, variables: dict) -> StepResult:
         return StepResult(
             step_id=step.id,
             status="failed",
-            error=str(e),
+            error=text_of(e),
             duration_ms=duration,
             input_preview=json.dumps(step.config.get("arguments", {}), default=str)[:1000]
         )
@@ -2258,7 +2259,7 @@ async def run_condition_step(step: WorkflowStep, variables: dict) -> StepResult:
                 output={"condition_result": False, "next_step": fallback},
                 duration_ms=duration,
             )
-        return StepResult(step_id=step.id, status="failed", error=str(e), duration_ms=duration)
+        return StepResult(step_id=step.id, status="failed", error=text_of(e), duration_ms=duration)
 
 
 async def run_transform_step(step: WorkflowStep, variables: dict) -> StepResult:
@@ -2318,7 +2319,7 @@ async def run_transform_step(step: WorkflowStep, variables: dict) -> StepResult:
     except Exception as e:
         duration = (time.time() - start) * 1000
         logger.error("Transform step '%s' failed: %s", step.id, e)
-        return StepResult(step_id=step.id, status="failed", error=str(e), duration_ms=duration)
+        return StepResult(step_id=step.id, status="failed", error=text_of(e), duration_ms=duration)
 
 
 def _check_connector_rules(step: WorkflowStep, connector_id: str) -> None:
@@ -2420,7 +2421,7 @@ async def run_connector_step(step: WorkflowStep, variables: dict) -> StepResult:
         return StepResult(
             step_id=step.id,
             status="failed",
-            error=str(e),
+            error=text_of(e),
             duration_ms=duration,
             input_preview=json.dumps(config.get("arguments", {}))[:1000],
         )

@@ -71,6 +71,9 @@ HANDED_TO_AGENT_KEY = "handed_to_agent"
 #: Statuses a second attempt cannot change.
 _FINAL_FAILURES = ("blocked",)
 
+#: Metadata key: the ids of the steps no activity could be built for.
+ACTIVITY_UNBUILT_KEY = "activity_unbuilt"
+
 
 class ActivityGapLayer(WorkflowStepLayer):
     """Resolve activity capabilities against the catalogue, building what is missing."""
@@ -86,7 +89,7 @@ class ActivityGapLayer(WorkflowStepLayer):
              "meta.expression_steps", "meta.api_steps")
     writes = ("capabilities.activity", "inventory.activities", "meta.activity_bindings",
               "meta.activity_versions", "meta.activity_requirements", "meta.activity_tool_ids",
-              "meta.activity_built", "meta.activity_build_stats", "meta.handed_to_agent",
+              "meta.activity_built", "meta.activity_unbuilt", "meta.activity_build_stats", "meta.handed_to_agent",
               "meta.example_corrections")
     appends = ("meta.build_issues", "meta.created", "meta.process_usage", "meta.industry_usage")
     label = "Resolve activities"
@@ -372,6 +375,11 @@ class ActivityGapLayer(WorkflowStepLayer):
                                 f"checked specification on the first run."),
                 })
             else:
+                # The step has nothing to run, and nothing else may be put in its place
+                # (topology_layer): an older activity takes and returns other fields.
+                unbuilt = ctx.metadata.setdefault(ACTIVITY_UNBUILT_KEY, [])
+                if cap.id not in unbuilt:
+                    unbuilt.append(cap.id)
                 build_issues.append({
                     "severity": "error", "code": "activity.unbuilt", "step_id": cap.id,
                     "field": "tool_name",

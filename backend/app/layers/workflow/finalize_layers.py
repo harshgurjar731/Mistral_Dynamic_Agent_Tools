@@ -119,10 +119,31 @@ def _requirement_coverage(ctx: PipelineContext, step_ids: set[str]) -> list[dict
             for r in uncovered]
 
 
-def _process_coverage(ctx: PipelineContext, layer: str, step_ids: set[str]) -> list[dict]:
-    """Warnings for mandatory process controls no workflow step covers.
+def _stages_in_scope(pc: dict, performed: set[str]) -> set[str]:
+    """The stages the workflow performs, and those it leaves out between them.
 
-    A control is covered when a step performs one of the stages it applies to
+    Per process document, in the document's order: a workflow that enters and confirms
+    orders but does not validate them has skipped a stage; one that ends before orders
+    are received has not.
+    """
+    refs, by_document = pc.get("refs") or {}, {}
+    for stage in pc.get("stages") or []:
+        document = (refs.get(stage.get("_ref")) or {}).get("document_id")
+        by_document.setdefault(document, []).append(str(stage.get("id")))
+    scope = set(performed)
+    for ids in by_document.values():
+        at = [i for i, sid in enumerate(ids) if sid in performed]
+        if at:
+            scope |= set(ids[at[0]:at[-1] + 1])
+    return scope
+
+
+def _process_coverage(ctx: PipelineContext, layer: str, step_ids: set[str]) -> list[dict]:
+    """Mandatory process controls no workflow step covers.
+
+    An error (``PROCESS_COVERAGE_BLOCKING``) when the workflow skips the control's stage
+    inside the part of the process it carries out, a warning when that stage lies outside
+    it (``_stages_in_scope``). A control is covered when a step performs one of the stages it applies to
     (decomposition maps capabilities to stages, and capability ids become step
     ids). Records both outcomes as process-knowledge usage.
     """
@@ -138,7 +159,7 @@ def _process_coverage(ctx: PipelineContext, layer: str, step_ids: set[str]) -> l
 
     from app.config import settings
 
-    blocking = bool(settings.PROCESS_COVERAGE_BLOCKING)
+    in_scope = _stages_in_scope(pc, set(stage_steps))
     issues, used, trace = [], [], []
     for control in pc.get("controls") or []:
         if control.get("mandatory") is not True:
@@ -147,6 +168,10 @@ def _process_coverage(ctx: PipelineContext, layer: str, step_ids: set[str]) -> l
         stages |= {str(st.get("id")) for st in pc.get("stages") or []
                    if control.get("id") in (st.get("controls") or [])}
         steps = sorted({step for st in stages for step in stage_steps.get(st, [])})
+        # A workflow answers for the part of the process it carries out: pricing and
+        # credit controls are no fault of a workflow that opens a customer account.
+        skipped = bool(stages & in_scope)
+        blocking = bool(settings.PROCESS_COVERAGE_BLOCKING) and skipped
         trace.append({"control": control.get("id"), "description": control.get("description"),
                       "level": control.get("level"),
                       "stages": sorted(stages), "steps": steps, "covered": bool(steps)})
@@ -161,7 +186,9 @@ def _process_coverage(ctx: PipelineContext, layer: str, step_ids: set[str]) -> l
                 "message": (("Business control" if control.get("level") == "business"
                              else "Mandatory process control") + f" '{control.get('id')}' "
                             f"({control.get('description') or ''}) applies to stage(s) "
-                            f"{', '.join(sorted(stages)) or '—'}, but no step performs them."),
+                            f"{', '.join(sorted(stages)) or '—'}, "
+                            + ("but no step performs them." if skipped
+                               else "which this workflow does not carry out.")),
                 "step_id": None,
             })
     process_knowledge.record(ctx, layer, used)
@@ -253,11 +280,19 @@ class WorkflowValidationLayer(WorkflowStepLayer):
         # And activities or agents planning could not build: an error when the
         # step has nothing to run, a warning when it is rebuilt on first run.
         step_ids = {s.id for s in definition.steps}
+        # A step whose build failed has one error, which says why — not a second that
+        # it names no activity.
+        unbuilt = set(ctx.metadata.get("activity_unbuilt") or [])
+        kept = [i for i in result.issues if not (i.code == "tool.missing_name" and i.step_id in unbuilt)]
+        if len(kept) < len(result.issues):
+            result = result.model_copy(update={
+                "issues": kept, "valid": not any(i.severity == "error" for i in kept),
+                "error_count": sum(1 for i in kept if i.severity == "error")})
         contract_issues = [
             *(ctx.metadata.get("contract_issues") or []),
             *(i for i in ctx.metadata.get("build_issues") or [] if i.get("step_id") in step_ids),
-            # Advisory only: a mandatory control of the run's process that no
-            # step performs. Never blocks — the user's goal may rightly omit it.
+            # A mandatory control of the run's process that no step performs:
+            # an error only for a stage the workflow skips on its way.
             *_process_coverage(ctx, self.name, step_ids),
             # Advisory too: a requirement of the user's no step carries out.
             *_requirement_coverage(ctx, step_ids),

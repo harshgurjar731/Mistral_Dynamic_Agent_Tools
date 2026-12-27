@@ -384,7 +384,9 @@ class SpecAuthoringLayer:
                                user=user, phase="spec authoring")
             data = parse_json(raw, None)
         except Exception as e:  # noqa: BLE001
-            ctx.finish("failed", f"Could not author the specification: {e}")
+            from app.services.workflow_engine.failures import text_of
+
+            ctx.finish("failed", f"Could not author the specification: {text_of(e)}")
             return
         if not isinstance(data, dict):
             ctx.finish("failed", "The specification author returned no usable JSON.")

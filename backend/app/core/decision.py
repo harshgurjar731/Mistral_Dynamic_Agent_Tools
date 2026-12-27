@@ -54,6 +54,14 @@ class DecisionTimeout(Exception):
     """A decision call exceeded its budget. Carries a message worth showing."""
 
 
+class _NoModelAnswered(Exception):
+    """The model and its fallback both ran out of time: neither is the faster one."""
+
+
+#: Limit of the second try after a timeout. A route's own limit can be half an hour.
+SECOND_TRY_TIMEOUT_MS = 300_000
+
+
 class DecisionRateLimited(Exception):
     """A decision call was rate limited and never got through."""
 
@@ -367,20 +375,20 @@ async def decide(
                 logger.info("Decision '%s': retry %d/%d", phase, attempt, attempts - 1)
 
             try:
-                result = await _complete(client, model, system, user, temperature,
-                                         timeout_ms, effort, fallback)
+                result = await _complete_twice(client, phase, model, system, user, temperature,
+                                               timeout_ms, effort, fallback)
             except Exception as e:
                 elapsed = time.monotonic() - started
                 refused = access_refused(e)
                 if refused:
                     raise DecisionAccessDenied(refused) from e
-                text = str(e).lower()
-                if "timed out" in text or "timeout" in text:
-                    if fallback:
+                if _is_timeout(e):
+                    # Skipping it is only worth something when the other model did answer.
+                    if fallback and not isinstance(e, _NoModelAnswered):
                         mark_slow(model)
                     raise DecisionTimeout(
-                        f"The '{phase}' step timed out after {elapsed:.0f}s. The request may be "
-                        f"too broad — try narrowing it."
+                        f"The '{phase}' step timed out: Mistral did not answer in {elapsed:.0f}s"
+                        + ("." if server_unreachable(e) else ", also when asked again.")
                     ) from e
 
                 retry_after = _rate_limit_retry_after(e)
@@ -531,9 +539,37 @@ def rejects_effort(exc: Exception) -> bool:
         marker in text for marker in ("not supported", "not enabled", "invalid", "unsupported"))
 
 
-def _is_timeout(exc: Exception) -> bool:
-    text = str(exc).lower()
+def _is_timeout(exc: BaseException) -> bool:
+    """Whether a request ran out of time — by its type too: the async client raises
+    ``ReadTimeout("")``, whose text says nothing."""
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, DecisionTimeout, _NoModelAnswered)):
+        return True
+    text = f"{type(exc).__name__} {exc}".lower()
     return "timed out" in text or "timeout" in text
+
+
+async def _complete_twice(client: Any, phase: str, model: str, system: str, user: str, temperature: float,
+                          timeout_ms: int, effort: Optional[str], fallback: Optional[str]):
+    """``_complete``, asked once more after a timeout.
+
+    The second try goes to the model itself without its reasoning effort — the part that
+    takes the time — and under a limit of its own. What it answers passes the same checks
+    as any answer.
+    """
+    try:
+        return await _complete(client, model, system, user, temperature, timeout_ms, effort, fallback)
+    except Exception as e:
+        if not _is_timeout(e) or server_unreachable(e):
+            raise
+        logger.warning("Decision '%s': no answer in time (%s) — asking %s once more", phase,
+                       type(e).__name__, model)
+        try:
+            return await _complete(client, model, system, user, temperature,
+                                   min(timeout_ms, SECOND_TRY_TIMEOUT_MS), None, None)
+        except Exception as again:
+            if _is_timeout(again):
+                raise e from again
+            raise
 
 
 async def _complete(client: Any, model: str, system: str, user: str, temperature: float,
@@ -576,8 +612,21 @@ async def _complete(client: Any, model: str, system: str, user: str, temperature
         model_speed.record(m, time.monotonic() - started)
         return result
 
+    async def last(m: str, other: BaseException):
+        """The one model left to ask, after ``other`` ended the first one's turn."""
+        began = time.monotonic()
+        try:
+            return await call(m)
+        except Exception as e:
+            if not _is_timeout(e):
+                raise
+            model_speed.strike(m, time.monotonic() - began, "it timed out")
+            if _is_timeout(other):
+                raise _NoModelAnswered(f"{model} and {fallback} both timed out") from e
+            raise
+
     has_fallback = bool(fallback) and fallback != model
-    if has_fallback and model_speed.skipped(model):
+    if has_fallback and model_speed.skipped(model) and not model_speed.skipped(fallback):
         # The primary has been too slow lately: the fallback answers, and the
         # primary is the backup if the fallback fails.
         try:
@@ -586,7 +635,7 @@ async def _complete(client: Any, model: str, system: str, user: str, temperature
             if _rate_limit_retry_after(e) is not None:
                 raise
             logger.warning("Decision model %s failed (%s) — trying %s", fallback, type(e).__name__, model)
-            return await call(model)
+            return await last(model, e)
 
     hedge = float(getattr(settings, "DECISION_HEDGE_SECONDS", 0) or 0)
     can_hedge = (has_fallback and hedge > 0
@@ -609,7 +658,7 @@ async def _complete(client: Any, model: str, system: str, user: str, temperature
             model_speed.strike(model, time.monotonic() - started, "it timed out")
         logger.warning("Decision model %s %s — trying %s", model,
                        "timed out" if timed_out else f"failed ({type(error).__name__})", fallback)
-        return await call(fallback)
+        return await last(fallback, error)
 
     # Still thinking after the hedge delay: race it against the fallback.
     logger.warning("Decision model %s has not answered after %.0fs — also asking %s",
@@ -617,6 +666,7 @@ async def _complete(client: Any, model: str, system: str, user: str, temperature
     second = asyncio.ensure_future(call(fallback))
     pending = {primary, second}
     failure: Optional[BaseException] = None
+    timeouts = 0
     while pending:
         done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -628,7 +678,10 @@ async def _complete(client: Any, model: str, system: str, user: str, temperature
                     # Its thread runs on to its own timeout; its outcome is not needed.
                     other.add_done_callback(lambda t: t.cancelled() or t.exception())
                 return task.result()
+            timeouts += _is_timeout(task.exception())
             failure = task.exception() if task is primary or failure is None else failure
+    if timeouts == 2:
+        raise _NoModelAnswered(f"{model} and {fallback} both timed out") from failure
     raise failure  # both failed
 
 

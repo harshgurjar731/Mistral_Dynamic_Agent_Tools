@@ -453,7 +453,11 @@ class DatabaseQueryLayer(WorkflowStepLayer):
         for (cid, connection), result in zip(steps.items(), results):
             cap = by_id[cid]
             if isinstance(result, Exception):
-                result = {"error": f"{type(result).__name__}: {result}"}
+                from app.core.decision import DecisionTimeout
+                from app.services.workflow_engine.failures import text_of
+
+                plain = isinstance(result, DecisionTimeout) or not str(result).strip()
+                result = {"error": text_of(result) if plain else f"{type(result).__name__}: {result}"}
             if result.get("query"):
                 q = result["query"]
                 bindings[cid] = q["name"]

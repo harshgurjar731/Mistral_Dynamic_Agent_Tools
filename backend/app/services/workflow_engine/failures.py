@@ -40,9 +40,19 @@ _TRANSIENT = re.compile(
 _OWN_CODE = re.compile(r"execution timed out|sandbox|exceeded the time limit|infinite loop", re.I)
 
 
+def text_of(error: object) -> str:
+    """What an error says. An exception without words (the async client's
+    ``ReadTimeout("")``) says its type."""
+    text = str(error or "") if not isinstance(error, BaseException) else str(error)
+    if isinstance(error, BaseException) and not text.strip():
+        name = type(error).__name__
+        return f"{name}: the service did not answer in time" if "timeout" in name.lower() else name
+    return text
+
+
 def is_transient(error: object, step_type: str = "") -> bool:
     """True when ``error`` says the service did not answer, not that the request was wrong."""
-    text = str(error or "")
+    text = text_of(error)
     if not text or "blocked by guardrail" in text.lower():
         return False
     if str(step_type).lower() in ("tool", "transform", "condition") and _OWN_CODE.search(text):

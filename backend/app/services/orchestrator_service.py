@@ -93,7 +93,9 @@ async def orchestrate(
         raise
     except Exception as e:
         logger.error("Orchestration failed: %s", e)
-        raise MistralAPIError(f"Orchestration failed: {str(e)}")
+        from app.services.workflow_engine.failures import text_of
+
+        raise MistralAPIError(f"Orchestration failed: {text_of(e)}")
 
     if ctx.error:
         raise MistralAPIError(ctx.error)
