@@ -1,13 +1,14 @@
 /**
- * The industry › domain › subdomain tree, with how much knowledge each node holds.
+ * The industry › domain › subdomain tree (with processes and subprocesses on the
+ * Business rules page), with how much knowledge each node holds.
  * Choosing a node shows what plans scoped to it would read: its own items and
  * everything filed above it.
  */
 import { useMemo, useState } from "react";
-import { Building2, ChevronRight, Layers, Search } from "lucide-react";
+import { Building2, ChevronRight, Layers, Search, Workflow } from "lucide-react";
 import type { IndustryNode } from "@/api/industry";
 import { cn } from "@/lib/utils";
-import { SELECT_CLASS } from "./labels";
+import { LEVEL, SELECT_CLASS } from "./labels";
 import { ancestorsOf, type TreeIndex } from "./tree";
 
 export type { TreeIndex } from "./tree";
@@ -16,10 +17,15 @@ export function IndustryTree({
   index,
   selected,
   onSelect,
+  placeholder = "Find an industry or domain…",
+  note = "Green: approved items on the node (+ below it). Amber: waiting for review. A plan scoped to a node reads its items and everything above it.",
 }: {
   index: TreeIndex;
   selected: string | null;
   onSelect: (id: string | null) => void;
+  placeholder?: string;
+  /** The line under the tree. */
+  note?: string;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<Set<string>>(() => ancestorsOf(index, selected));
@@ -76,10 +82,12 @@ export function IndustryTree({
             type="button"
             onClick={() => onSelect(node.id)}
             className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left"
-            title={node.definition || node.label}
+            title={`${LEVEL[node.level]} — ${node.definition || node.label}`}
           >
             {depth === 0 ? (
               <Building2 className="size-3.5 shrink-0 text-primary" />
+            ) : node.level === "process" || node.level === "subprocess" ? (
+              <Workflow className="size-3 shrink-0 text-cyan" />
             ) : (
               <Layers className="size-3 shrink-0 text-muted-foreground" />
             )}
@@ -120,7 +128,7 @@ export function IndustryTree({
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Find an industry or domain…"
+          placeholder={placeholder}
           className="w-full rounded-lg border border-border/60 bg-background-elevated py-1.5 pr-2 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus:ring-1 focus:ring-primary focus:outline-none"
         />
       </div>
@@ -140,87 +148,85 @@ export function IndustryTree({
         {index.roots.map((r) => row(r, 0))}
       </ul>
       <p className="mt-2 border-t border-border/40 pt-2 text-[10px] leading-relaxed text-muted-foreground">
-        Green: approved items on the node (+ below it). Amber: waiting for review. A plan scoped to
-        a node reads its items and everything above it.
+        {note}
       </p>
     </div>
   );
 }
 
-/** Industry → domain → subdomain, one value: the deepest one chosen. */
+/** One select per level of the tree, one value: the deepest node chosen. */
 export function NodeSelect({
   index,
   value,
   onChange,
   disabled,
+  emptyLabel = "Industry…",
 }: {
   index: TreeIndex;
   value: string;
   onChange: (id: string) => void;
   disabled?: boolean;
+  /** What choosing nothing means. */
+  emptyLabel?: string;
 }) {
   const chain = useMemo(() => {
-    const out: string[] = [];
+    const out: IndustryNode[] = [];
     let cursor: string | null = value || null;
-    while (cursor && index.byId.has(cursor)) {
-      out.unshift(cursor);
-      cursor = index.byId.get(cursor)?.parent_id ?? null;
+    while (cursor) {
+      const node = index.byId.get(cursor);
+      if (!node || out.includes(node)) break;
+      out.unshift(node);
+      cursor = node.parent_id;
     }
     return out;
   }, [index, value]);
 
-  const [industry = "", domain = "", subdomain = ""] = chain;
-  const domains = industry ? (index.children.get(industry) ?? []) : [];
-  const subdomains = domain ? (index.children.get(domain) ?? []) : [];
+  const options = (nodes: IndustryNode[]) => {
+    const levels = [...new Set(nodes.map((n) => n.level))];
+    const list = (some: IndustryNode[]) =>
+      some.map((n) => (
+        <option key={n.id} value={n.id}>
+          {n.label}
+        </option>
+      ));
+    // A domain can hold both subdomains and processes.
+    return levels.length > 1
+      ? levels.map((level) => (
+          <optgroup key={level} label={LEVEL[level]}>
+            {list(nodes.filter((n) => n.level === level))}
+          </optgroup>
+        ))
+      : list(nodes);
+  };
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <select
         className={SELECT_CLASS}
-        value={industry}
+        value={chain[0]?.id ?? ""}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
         aria-label="Industry"
       >
-        <option value="">Industry…</option>
-        {index.roots.map((n) => (
-          <option key={n.id} value={n.id}>
-            {n.label}
-          </option>
-        ))}
+        <option value="">{emptyLabel}</option>
+        {options(index.roots)}
       </select>
-      {domains.length ? (
-        <select
-          className={SELECT_CLASS}
-          value={domain}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.value || industry)}
-          aria-label="Domain"
-        >
-          <option value="">Whole industry</option>
-          {domains.map((n) => (
-            <option key={n.id} value={n.id}>
-              {n.label}
-            </option>
-          ))}
-        </select>
-      ) : null}
-      {subdomains.length ? (
-        <select
-          className={SELECT_CLASS}
-          value={subdomain}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.value || domain)}
-          aria-label="Subdomain"
-        >
-          <option value="">Whole domain</option>
-          {subdomains.map((n) => (
-            <option key={n.id} value={n.id}>
-              {n.label}
-            </option>
-          ))}
-        </select>
-      ) : null}
+      {chain.map((node, i) => {
+        const kids = index.children.get(node.id) ?? [];
+        return kids.length ? (
+          <select
+            key={node.id}
+            className={SELECT_CLASS}
+            value={chain[i + 1]?.id ?? ""}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.value || node.id)}
+            aria-label={`Within ${node.label}`}
+          >
+            <option value="">Whole {node.level}</option>
+            {options(kids)}
+          </select>
+        ) : null;
+      })}
     </div>
   );
 }

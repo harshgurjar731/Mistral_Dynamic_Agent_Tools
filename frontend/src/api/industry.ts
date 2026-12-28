@@ -12,14 +12,18 @@ export type IndustryCategory =
 /** Stored as `strength`: must = mandatory, avoid = prohibited, should = recommended, may = info. */
 export type IndustryForce = "must" | "avoid" | "should" | "may";
 
-export type IndustryRelation = "exact" | "inherited" | "narrower";
+/** `matched`: a business rule found by its own words, when the request matched no node. */
+export type IndustryRelation = "exact" | "inherited" | "narrower" | "matched";
+
+/** Business rules are also filed on processes and subprocesses. */
+export type IndustryLevel = "industry" | "domain" | "subdomain" | "process" | "subprocess";
 
 export interface IndustryItem extends KnowledgeItem {
   category: IndustryCategory;
   jurisdiction: string | null;
   /** "BFSI › Lending › Mortgage". */
   path?: string;
-  level?: "industry" | "domain" | "subdomain" | "";
+  level?: IndustryLevel | "";
   /** How it relates to the selected node: filed on it, above it, or below it. */
   relation?: IndustryRelation;
 }
@@ -29,7 +33,7 @@ export interface IndustryNode {
   label: string;
   parent_id: string | null;
   definition: string;
-  level: "industry" | "domain" | "subdomain";
+  level: IndustryLevel;
   counts: {
     active: number;
     proposed: number;

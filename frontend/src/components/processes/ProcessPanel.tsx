@@ -194,8 +194,8 @@ function UsageList({ rows }: { rows: UsageRow[] }) {
   if (!subjects.length) {
     return (
       <p className="py-6 text-center text-xs text-muted-foreground">
-        Nothing has been built with this process yet. Turn on Process knowledge on the Orchestrator
-        or the workflow planner.
+        Nothing has been built with this process yet. Turn on Process knowledge when you design an
+        agent with AI or plan a workflow.
       </p>
     );
   }

@@ -2,6 +2,7 @@
 import type {
   IndustryCategory,
   IndustryForce,
+  IndustryLevel,
   IndustryNode,
   IndustryRelation,
 } from "@/api/industry";
@@ -82,6 +83,14 @@ export const FORCE: Record<IndustryForce, { label: string; tone: string; hint: s
 
 export const FORCE_ORDER: IndustryForce[] = ["must", "avoid", "should", "may"];
 
+export const LEVEL: Record<IndustryLevel, string> = {
+  industry: "Industry",
+  domain: "Domain",
+  subdomain: "Subdomain",
+  process: "Process",
+  subprocess: "Subprocess",
+};
+
 export function forceOf(strength: string | null | undefined): IndustryForce {
   return strength === "must" || strength === "avoid" || strength === "should" ? strength : "may";
 }
@@ -90,6 +99,7 @@ export const RELATION: Record<IndustryRelation, string> = {
   exact: "Filed here",
   inherited: "Inherited from above",
   narrower: "Filed below",
+  matched: "Matched by its words",
 };
 
 export const STATUS_TONE: Record<string, string> = {
@@ -106,7 +116,7 @@ export const STATUS_LABEL: Record<string, string> = {
   retired: "Retired",
 };
 
-/** Industry › Domain › Subdomain labels for a node id. */
+/** Industry › Domain › Subdomain (› Process › Subprocess) labels for a node id. */
 export function nodePath(nodes: Map<string, IndustryNode>, id: string | null | undefined): string {
   const chain: string[] = [];
   let cursor = id ?? null;

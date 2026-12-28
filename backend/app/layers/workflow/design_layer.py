@@ -29,6 +29,7 @@ from app.layers.agent.guardrail_layer import (
     handles_personal_data, parse_guardrails, screens_for_attacks,
 )
 from app.layers.workflow.base import WorkflowStepLayer
+from app.requirements import ledger
 from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,8 @@ class AgentDesignLayer(WorkflowStepLayer):
              "meta.scenario_blueprint", "knowledge", "inventory.agents", "meta.prerequisites",
              "meta.database_query_bindings")
     writes = ("capabilities.agent", "meta.tool_rationale", "meta.output_contracts")
-    appends = ("meta.build_issues", "meta.created", "meta.process_usage", "meta.industry_usage")
+    appends = ("meta.build_issues", "meta.created", "meta.process_usage", "meta.industry_usage",
+               "meta.requirement_usage")
     label = "Design each new agent"
     detail = (
         "Gives every new agent its own focused design pass, against its contract with "
@@ -157,12 +159,20 @@ class AgentDesignLayer(WorkflowStepLayer):
                 from app.knowledge import industry_pipeline
 
                 industry_text = industry_pipeline.block(ctx, "design", focus=f"{cap.name} {cap.purpose}")
+                # The user's own requirements this agent carries out: a long request
+                # reaches this prompt only as a summary.
+                requirements_text = ledger.block(
+                    ctx, "all", capability_id=cap.id, quotes=True,
+                    extra_instruction=" Write every rule, formula, threshold and exception this agent "
+                                      "applies into agent_instructions exactly as stated — same "
+                                      "numbers, units, boundaries and outcomes.",
+                )
                 raw = await decide(
                     ctx.client,
                     model=settings.MISTRAL_ORCHESTRATOR_MODEL,
                     system=design_system,
                     user=AGENT_DESIGN_USER_PROMPT.format(
-                        goal=goal_text(spec),
+                        goal=goal_text(spec, capability_id=cap.id),
                         capability=json.dumps({
                             "id": cap.id,
                             "name": cap.name,
@@ -179,7 +189,8 @@ class AgentDesignLayer(WorkflowStepLayer):
                         connector_ids=json.dumps(inv.get("connector_ids", [])),
                         library_descriptions=inv.get("library_descriptions", ""),
                         library_ids=json.dumps(inv.get("library_ids", [])),
-                    ) + process_block + guidance_text + industry_text + prerequisites.block(ctx, cap.id)
+                    ) + requirements_text + process_block + guidance_text + industry_text
+                    + prerequisites.block(ctx, cap.id)
                     + design_block(spec, cap) + _example_runs(ctx, cap.id) + _database_sources(ctx, cap.id)
                     + selectable_models_block(),
                     phase=f"agent design ({cap.id})",
@@ -193,6 +204,8 @@ class AgentDesignLayer(WorkflowStepLayer):
                     guidance.record_refs(ctx, self.name, data, target=cap.id)
                 if industry_text:
                     industry_pipeline.record_refs(ctx, self.name, data, target=cap.id)
+                if requirements_text:
+                    ledger.record_refs(ctx, self.name, data)
                 return cap, data
 
         results = await asyncio.gather(

@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { FeatureDescription, FeatureTitle } from "@/components/layout/FeatureText";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -6,10 +6,8 @@ import { Bot, Layers, Plus, Search, Sparkles, X } from "lucide-react";
 import { toast } from "@/lib/notify";
 import { agentsApi, ontologyApi, QK } from "@/api";
 import { errorMessage } from "@/api/client";
-import type { AgentCreate } from "@/api/agents";
 import type { Agent, AnnotationMap, Concept } from "@/types";
 import { AgentCard, extractDomains } from "@/components/agents/AgentCard";
-import { CreateAgentModal } from "@/components/agents/CreateAgentModal";
 import { AgentClassificationModal } from "@/components/agents/AgentClassificationModal";
 import { DomainFilterDropdown } from "@/components/ontology/DomainFilterDropdown";
 import { CardGridSkeleton } from "@/components/ui/Skeletons";
@@ -19,6 +17,7 @@ import { useSortKey } from "@/lib/sorting";
 import { BulkActionBar, SelectableItem } from "@/components/shared/BulkSelection";
 import { useBulkDelete, useBulkSelection } from "@/lib/bulkSelection";
 import { useAllowed } from "@/lib/policy";
+import { canOpen, useCurrentUser } from "@/lib/auth";
 
 export const Route = createFileRoute("/agents/")({
   head: () => ({
@@ -47,7 +46,6 @@ function AgentsIndexPage() {
   const [search, setSearch] = useState("");
   const [tierFilter, setTierFilter] = useState<string>("all");
   const [domainFilter, setDomainFilter] = useState<Set<string>>(new Set());
-  const [createOpen, setCreateOpen] = useState(false);
   const [classifyAgent, setClassifyAgent] = useState<Agent | null>(null);
   const qc = useQueryClient();
 
@@ -78,16 +76,6 @@ function AgentsIndexPage() {
     enabled: ids.length > 0,
   });
 
-  const createMutation = useMutation({
-    mutationFn: (body: AgentCreate) => agentsApi.create(body),
-    onSuccess: () => {
-      toast.success("Agent created");
-      setCreateOpen(false);
-      void qc.invalidateQueries({ queryKey: QK.agents() });
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-
   const deleteMutation = useMutation({
     mutationFn: (id: string) => agentsApi.remove(id),
     onSuccess: () => {
@@ -111,6 +99,7 @@ function AgentsIndexPage() {
 
   // Selection covers the agents on this page that pass the filters.
   const allowed = useAllowed();
+  const canCreate = canOpen(useCurrentUser(), "/agents/new");
   const selection = useBulkSelection(
     filtered,
     (a) => a.id,
@@ -146,15 +135,14 @@ function AgentsIndexPage() {
             </FeatureDescription>
           </p>
         </div>
-        {allowed("POST", "/api/agents") ? (
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
+        {canCreate ? (
+          <Link
+            to="/agents/new"
             className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-brand px-4 py-2.5 text-sm font-medium text-primary-foreground transition hover:opacity-90"
           >
             <Plus className="size-4" />
             New Agent
-          </button>
+          </Link>
         ) : null}
       </div>
 
@@ -260,19 +248,15 @@ function AgentsIndexPage() {
                 ? "Try adjusting your filters or search query."
                 : "Create your first agent to get started."}
             </p>
-            {!search &&
-              tierFilter === "all" &&
-              domainFilter.size === 0 &&
-              allowed("POST", "/api/agents") && (
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(true)}
-                  className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-gradient-brand px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
-                >
-                  <Plus className="size-4" />
-                  New Agent
-                </button>
-              )}
+            {!search && tierFilter === "all" && domainFilter.size === 0 && canCreate && (
+              <Link
+                to="/agents/new"
+                className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-gradient-brand px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
+              >
+                <Plus className="size-4" />
+                New Agent
+              </Link>
+            )}
           </div>
         ) : (
           <>
@@ -338,13 +322,6 @@ function AgentsIndexPage() {
           </button>
         </div>
       ) : null}
-
-      <CreateAgentModal
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreate={(body) => createMutation.mutate(body)}
-        isCreating={createMutation.isPending}
-      />
 
       {classifyAgent && (
         <AgentClassificationModal

@@ -129,27 +129,31 @@ const PAGE_PERMISSIONS: [prefix: string, perms: string[]][] = [
   ["/connections", ["vault.view", "vault.manage", "workflows.manage", "tools.manage"]],
   ["/systems", ["workflows.view", "workflows.manage", "vault.view", "vault.manage"]],
   ["/rules", ["rules.view"]],
+  ["/business-rules", ["knowledge.view"]],
   ["/reviews", ["reviews.view"]],
   ["/logs", ["logs.view"]],
   ["/ontology", ["catalog.view"]],
   ["/processes", ["catalog.view"]],
   ["/knowledge", ["knowledge.view"]],
-  ["/industry-knowledge", ["knowledge.view"]],
   ["/libraries", ["knowledge.view"]],
   ["/remote-servers", ["remote_servers.view"]],
   ["/settings", ["settings.view"]],
 ];
 
-/** Null: open to every signed-in user. */
 /** Pages that exist only to change something: they need the write permission. */
 const WRITE_PAGES: [RegExp, string[]][] = [
+  // Designing one with AI needs the orchestrator; the form and a copy need agents.manage.
+  [/^\/agents\/new\/ai\/?$/, ["orchestrator.use"]],
+  [/^\/agents\/new\/?$/, ["orchestrator.use", "agents.manage"]],
   [/^\/workflows\/new(\/.*)?$/, ["workflows.manage"]],
   [/^\/workflows\/[^/]+\/(edit|refine)\/?$/, ["workflows.manage"]],
   [/^\/remote-servers\/new\/?$/, ["remote_servers.manage"]],
 ];
 
+/** Null: open to every signed-in user. */
 export function pagePermissions(pathname: string): string[] | null {
-  if (pathname === "/") return ["orchestrator.use"];
+  // Home redirects to the playground.
+  if (pathname === "/") return pagePermissions("/playground");
   for (const [re, perms] of WRITE_PAGES) {
     if (re.test(pathname)) return perms;
   }

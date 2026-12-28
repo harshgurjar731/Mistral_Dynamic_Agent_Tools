@@ -27,6 +27,8 @@ export interface AgentCreate {
   frequency_penalty?: number | null;
   presence_penalty?: number | null;
   guardrails?: Agent["guardrails"];
+  /** Further guardrails, carried over when an agent is copied. */
+  more_guardrails?: GuardrailConfig[];
   /** Optional agent rules; always-on rules apply without being listed. */
   rules?: RuleRef[];
   /** Serve it now (Mistral agents only). Omit to follow the workspace setting: design only by default. */

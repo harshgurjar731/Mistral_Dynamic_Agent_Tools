@@ -7,8 +7,22 @@ from typing import List
 import os
 
 
+#: Set below, once the settings store exists: a workspace's own value of a setting.
+_workspace_attr = None
+_MISSING = None
+
+
 class Settings(BaseSettings):
     """Application configuration loaded from .env file."""
+
+    def __getattribute__(self, name: str):
+        # A workspace's own value (Settings page) wins for work done in that
+        # workspace, so every ``settings.X`` read follows it.
+        if _workspace_attr is not None and name[:1].isupper():
+            own = _workspace_attr(name)
+            if own is not _MISSING:
+                return own
+        return super().__getattribute__(name)
 
     # Mistral AI
     MISTRAL_API_KEY: str = ""
@@ -250,7 +264,7 @@ class Settings(BaseSettings):
     KNOWLEDGE_DISTILL_MODEL: str = "mistral-large-4"
     KNOWLEDGE_SOURCE_MAX_MB: int = 25
 
-    # Industry knowledge (Industry knowledge page): facts filed on the domain
+    # Industry knowledge (Catalog → Industry knowledge): facts filed on the domain
     # tree, read while planning and generating tool/activity code.
     #: auto — every plan in a matched industry uses it; off — only when a request asks.
     INDUSTRY_KNOWLEDGE_MODE: str = "auto"
@@ -275,6 +289,20 @@ class Settings(BaseSettings):
     INDUSTRY_MAX_EXCERPTS: int = 40
     #: Model that extracts industry facts from documents. Empty: the distillation model.
     INDUSTRY_DISTILL_MODEL: str = "mistral-large-latest"
+
+    # Business rules (Business rules page): filed on an industry, domain,
+    # subdomain, process or subprocess, fetched for each plan's use case.
+    #: auto — every plan uses the approved rules that match it; off — none.
+    BUSINESS_RULES_MODE: str = "auto"
+    #: Rules one build takes into account / one decision sees / one activity's code follows.
+    BUSINESS_RULES_PACK_SIZE: int = 20
+    BUSINESS_RULES_VIEW_SIZE: int = 8
+    BUSINESS_RULES_CODE_ITEMS: int = 6
+    #: Read each process document for rules when it becomes the active version.
+    BUSINESS_RULES_FROM_PROCESSES: bool = True
+    #: Approve high-confidence rules whose quote and numbers are found in the
+    #: document; the others wait for review.
+    BUSINESS_RULES_AUTO_APPROVE: bool = True
 
     # Governance runtime: human review steps and reflective agents.
     HUMAN_REVIEW_TIMEOUT_SECONDS: int = 86400
@@ -555,9 +583,11 @@ def env_file() -> str | None:
 settings = Settings(_env_file=env_file())
 
 # Overrides saved from the Settings page win over the environment.
-from app.app_settings.store import apply_overrides  # noqa: E402
+from app.app_settings.core import MISSING as _MISSING  # noqa: E402
+from app.app_settings.store import apply_overrides, get_store  # noqa: E402
 
 apply_overrides(settings)
+_workspace_attr = get_store().workspace_attr
 
 #: The tier labels the agent designers' prompts choose between.
 TIER_LABELS = ("mistral-large-latest", "mistral-medium-latest", "mistral-small-latest")

@@ -91,7 +91,8 @@ class KnowledgeSource(Base):
 
     id = Column(Integer, primary_key=True)
     title = Column(String, nullable=False, default="")
-    #: file | url | text | library_document
+    #: file | url | text | library_document | process_document (``document_id``
+    #: is then the process document's id)
     source_type = Column(String, nullable=False, default="text")
     filename = Column(String, nullable=True)
     url = Column(String, nullable=True)
@@ -103,8 +104,8 @@ class KnowledgeSource(Base):
     #: Catalog node the whole source is about, when known. Required for an
     #: industry source: the industry, domain or subdomain it was filed under.
     concept_id = Column(String, nullable=True)
-    #: guidance | industry — which distillation it went through, and which
-    #: page lists it.
+    #: guidance | industry | business_rules — which distillation it went
+    #: through, and which page lists it.
     purpose = Column(String, nullable=False, default="guidance")
     #: pending | extracted | distilled | failed
     status = Column(String, nullable=False, default="pending")

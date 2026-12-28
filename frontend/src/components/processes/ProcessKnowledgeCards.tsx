@@ -138,6 +138,10 @@ export function ProcessKnowledgeCard({ data }: { data: ProcessKnowledgeEvent }) 
 
 /** Layer names to readable labels, for the summary. Unknown names fall back. */
 const LAYER_LABEL: Record<string, string> = {
+  agent_archetype: "Choose the kind of agent",
+  capability_gap: "Build missing tools",
+  activity_gap: "Build missing activities",
+  requirement_ledger: "List the requirements",
   goal_decomposition: "Decompose the goal",
   execution_mode: "Choose how each step runs",
   agent_design: "Design each new agent",
@@ -156,6 +160,12 @@ const LAYER_LABEL: Record<string, string> = {
   instruction_authoring: "Write instructions",
   revision_intent: "Understand the request",
 };
+
+/** A layer's name as the planning cards write it. */
+export function layerLabel(layer: string): string {
+  const words = layer.replace(/_/g, " ");
+  return LAYER_LABEL[layer] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 export function ProcessAppliedCard({ data }: { data: ProcessAppliedEvent }) {
   const layers = Object.entries(data.usage).filter(([, uses]) => uses.length);
@@ -176,7 +186,7 @@ export function ProcessAppliedCard({ data }: { data: ProcessAppliedEvent }) {
       <div className="mt-2.5 space-y-2.5">
         {layers.map(([layer, uses]) => (
           <div key={layer}>
-            <p className="eyebrow mb-1">{LAYER_LABEL[layer] ?? layer.replace(/_/g, " ")}</p>
+            <p className="eyebrow mb-1">{layerLabel(layer)}</p>
             <ProcessUseList uses={uses} />
           </div>
         ))}

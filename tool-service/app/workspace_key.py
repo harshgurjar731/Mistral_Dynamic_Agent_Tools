@@ -18,6 +18,10 @@ The key is valid only in the Mistral environment it was issued for
 is honoured only together with the caller's own key: the service never sends
 its own key to a URL a caller chose.
 
+``X-Workspace-Id`` names the calling workspace, so the work is done with the
+settings that workspace has of its own (app/runtime_settings.py); it selects
+settings and grants nothing.
+
 The key is held in memory only: never logged, never written to the database.
 Work that outlives the request (a synthesis job) captures it at submission
 with :func:`request_key` and runs under :func:`use_api_key`.
@@ -34,11 +38,18 @@ from app.config import settings
 
 HEADER = "x-mistral-api-key"
 BASE_URL_HEADER = "x-mistral-base-url"
+WORKSPACE_HEADER = "x-workspace-id"
 #: Mistral's public endpoint: the fallback when nothing else is configured.
 PUBLIC_URL = "https://api.mistral.ai"
 
 _key: ContextVar[Optional[str]] = ContextVar("mistral_api_key", default=None)
 _base: ContextVar[Optional[str]] = ContextVar("mistral_base_url", default=None)
+_workspace: ContextVar[Optional[str]] = ContextVar("workspace_id", default=None)
+
+
+def current_workspace_id() -> Optional[str]:
+    """The calling workspace, or None (the platform itself, or an outside caller)."""
+    return _workspace.get()
 
 
 def _clean_base_url(url: Optional[str]) -> Optional[str]:
@@ -90,13 +101,17 @@ def fingerprint(key: Optional[str]) -> str:
 
 
 @contextmanager
-def use_api_key(key: Optional[str], base_url: Optional[str] = None) -> Iterator[None]:
-    """Run code with ``key`` (at ``base_url``) as the caller's (None: the service's own)."""
+def use_api_key(key: Optional[str], base_url: Optional[str] = None,
+                workspace_id: Optional[str] = None) -> Iterator[None]:
+    """Run code with ``key`` (at ``base_url``) as the caller's (None: the service's
+    own), with the settings of ``workspace_id``."""
     token = _key.set(key or None)
     base_token = _base.set(_clean_base_url(base_url) if key else None)
+    workspace_token = _workspace.set(workspace_id or None)
     try:
         yield
     finally:
+        _workspace.reset(workspace_token)
         _base.reset(base_token)
         _key.reset(token)
 
@@ -109,22 +124,16 @@ class WorkspaceKeyMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        key = base = None
+        key = base = workspace = None
         if scope.get("type") == "http":
             for name, value in scope.get("headers") or ():
                 if name == HEADER.encode("latin-1"):
                     key = value.decode("latin-1").strip() or None
                 elif name == BASE_URL_HEADER.encode("latin-1"):
                     base = value.decode("latin-1")
-        if not key:
-            # No caller key: the service's own key at its own URL, whatever
-            # base URL was sent.
+                elif name == WORKSPACE_HEADER.encode("latin-1"):
+                    workspace = value.decode("latin-1").strip() or None
+        # Without a caller's key: the service's own key at its own URL, whatever
+        # base URL was sent.
+        with use_api_key(key, base, workspace):
             await self.app(scope, receive, send)
-            return
-        token = _key.set(key)
-        base_token = _base.set(_clean_base_url(base))
-        try:
-            await self.app(scope, receive, send)
-        finally:
-            _base.reset(base_token)
-            _key.reset(token)

@@ -11,10 +11,10 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
+import { Route as BusinessRulesRouteImport } from './routes/business-rules'
 import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as DatabasesRouteImport } from './routes/databases'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
-import { Route as HealthRouteImport } from './routes/health'
 import { Route as IndustryKnowledgeRouteImport } from './routes/industry-knowledge'
 import { Route as KnowledgeRouteImport } from './routes/knowledge'
 import { Route as LibrariesRouteImport } from './routes/libraries'
@@ -32,6 +32,7 @@ import { Route as AdminAuditRouteImport } from './routes/admin.audit'
 import { Route as AdminHealthRouteImport } from './routes/admin.health'
 import { Route as AdminLoginRouteImport } from './routes/admin.login'
 import { Route as AdminLogsRouteImport } from './routes/admin.logs'
+import { Route as AdminNavigationRouteImport } from './routes/admin.navigation'
 import { Route as AgentsIndexRouteImport } from './routes/agents.index'
 import { Route as AgentsIdRouteImport } from './routes/agents.$id'
 import { Route as ConnectorsIndexRouteImport } from './routes/connectors.index'
@@ -62,6 +63,8 @@ import { Route as AdminUsersIndexRouteImport } from './routes/admin.users.index'
 import { Route as AdminUsersIdRouteImport } from './routes/admin.users.$id'
 import { Route as AdminWorkspacesIndexRouteImport } from './routes/admin.workspaces.index'
 import { Route as AdminWorkspacesIdRouteImport } from './routes/admin.workspaces.$id'
+import { Route as AgentsNewIndexRouteImport } from './routes/agents.new.index'
+import { Route as AgentsNewAiRouteImport } from './routes/agents.new.ai'
 import { Route as LogsExecutionExecutionIdRouteImport } from './routes/logs.execution.$executionId'
 import { Route as OntologyLibrariesLibraryIdRouteImport } from './routes/ontology_.libraries.$libraryId'
 import { Route as WorkflowsWorkflowNameIndexRouteImport } from './routes/workflows.$workflowName.index'
@@ -85,6 +88,11 @@ const AccountRoute = AccountRouteImport.update({
   path: '/account',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BusinessRulesRoute = BusinessRulesRouteImport.update({
+  id: '/business-rules',
+  path: '/business-rules',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ConnectionsRoute = ConnectionsRouteImport.update({
   id: '/connections',
   path: '/connections',
@@ -98,11 +106,6 @@ const DatabasesRoute = DatabasesRouteImport.update({
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
   id: '/forgot-password',
   path: '/forgot-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const HealthRoute = HealthRouteImport.update({
-  id: '/health',
-  path: '/health',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IndustryKnowledgeRoute = IndustryKnowledgeRouteImport.update({
@@ -188,6 +191,11 @@ const AdminLoginRoute = AdminLoginRouteImport.update({
 const AdminLogsRoute = AdminLogsRouteImport.update({
   id: '/admin/logs',
   path: '/admin/logs',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminNavigationRoute = AdminNavigationRouteImport.update({
+  id: '/admin/navigation',
+  path: '/admin/navigation',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AgentsIndexRoute = AgentsIndexRouteImport.update({
@@ -340,6 +348,16 @@ const AdminWorkspacesIdRoute = AdminWorkspacesIdRouteImport.update({
   path: '/admin/workspaces/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AgentsNewIndexRoute = AgentsNewIndexRouteImport.update({
+  id: '/agents/new/',
+  path: '/agents/new/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AgentsNewAiRoute = AgentsNewAiRouteImport.update({
+  id: '/agents/new/ai',
+  path: '/agents/new/ai',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LogsExecutionExecutionIdRoute =
   LogsExecutionExecutionIdRouteImport.update({
     id: '/logs/execution/$executionId',
@@ -412,10 +430,10 @@ const AdminLogsWorkspaceIdTraceIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/business-rules': typeof BusinessRulesRoute
   '/connections': typeof ConnectionsRoute
   '/databases': typeof DatabasesRoute
   '/forgot-password': typeof ForgotPasswordRoute
-  '/health': typeof HealthRoute
   '/industry-knowledge': typeof IndustryKnowledgeRoute
   '/knowledge': typeof KnowledgeRoute
   '/libraries': typeof LibrariesRouteWithChildren
@@ -432,6 +450,7 @@ export interface FileRoutesByFullPath {
   '/admin/health': typeof AdminHealthRoute
   '/admin/login': typeof AdminLoginRoute
   '/admin/logs': typeof AdminLogsRoute
+  '/admin/navigation': typeof AdminNavigationRoute
   '/agents/$id': typeof AgentsIdRoute
   '/connectors/$id': typeof ConnectorsIdRoute
   '/invite/$token': typeof InviteTokenRoute
@@ -460,6 +479,7 @@ export interface FileRoutesByFullPath {
   '/admin/roles/$id': typeof AdminRolesIdRoute
   '/admin/users/$id': typeof AdminUsersIdRoute
   '/admin/workspaces/$id': typeof AdminWorkspacesIdRoute
+  '/agents/new/ai': typeof AgentsNewAiRoute
   '/logs/execution/$executionId': typeof LogsExecutionExecutionIdRoute
   '/ontology/libraries/$libraryId': typeof OntologyLibrariesLibraryIdRoute
   '/workflows/$workflowName/edit': typeof WorkflowsWorkflowNameEditRoute
@@ -471,6 +491,7 @@ export interface FileRoutesByFullPath {
   '/admin/roles/': typeof AdminRolesIndexRoute
   '/admin/users/': typeof AdminUsersIndexRoute
   '/admin/workspaces/': typeof AdminWorkspacesIndexRoute
+  '/agents/new/': typeof AgentsNewIndexRoute
   '/workflows/$workflowName/': typeof WorkflowsWorkflowNameIndexRoute
   '/workflows/activities/': typeof WorkflowsActivitiesIndexRoute
   '/workflows/new/': typeof WorkflowsNewIndexRoute
@@ -479,10 +500,10 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/business-rules': typeof BusinessRulesRoute
   '/connections': typeof ConnectionsRoute
   '/databases': typeof DatabasesRoute
   '/forgot-password': typeof ForgotPasswordRoute
-  '/health': typeof HealthRoute
   '/industry-knowledge': typeof IndustryKnowledgeRoute
   '/knowledge': typeof KnowledgeRoute
   '/login': typeof LoginRoute
@@ -498,6 +519,7 @@ export interface FileRoutesByTo {
   '/admin/health': typeof AdminHealthRoute
   '/admin/login': typeof AdminLoginRoute
   '/admin/logs': typeof AdminLogsRoute
+  '/admin/navigation': typeof AdminNavigationRoute
   '/agents/$id': typeof AgentsIdRoute
   '/connectors/$id': typeof ConnectorsIdRoute
   '/invite/$token': typeof InviteTokenRoute
@@ -526,6 +548,7 @@ export interface FileRoutesByTo {
   '/admin/roles/$id': typeof AdminRolesIdRoute
   '/admin/users/$id': typeof AdminUsersIdRoute
   '/admin/workspaces/$id': typeof AdminWorkspacesIdRoute
+  '/agents/new/ai': typeof AgentsNewAiRoute
   '/logs/execution/$executionId': typeof LogsExecutionExecutionIdRoute
   '/ontology/libraries/$libraryId': typeof OntologyLibrariesLibraryIdRoute
   '/workflows/$workflowName/edit': typeof WorkflowsWorkflowNameEditRoute
@@ -537,6 +560,7 @@ export interface FileRoutesByTo {
   '/admin/roles': typeof AdminRolesIndexRoute
   '/admin/users': typeof AdminUsersIndexRoute
   '/admin/workspaces': typeof AdminWorkspacesIndexRoute
+  '/agents/new': typeof AgentsNewIndexRoute
   '/workflows/$workflowName': typeof WorkflowsWorkflowNameIndexRoute
   '/workflows/activities': typeof WorkflowsActivitiesIndexRoute
   '/workflows/new': typeof WorkflowsNewIndexRoute
@@ -546,10 +570,10 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
+  '/business-rules': typeof BusinessRulesRoute
   '/connections': typeof ConnectionsRoute
   '/databases': typeof DatabasesRoute
   '/forgot-password': typeof ForgotPasswordRoute
-  '/health': typeof HealthRoute
   '/industry-knowledge': typeof IndustryKnowledgeRoute
   '/knowledge': typeof KnowledgeRoute
   '/libraries': typeof LibrariesRouteWithChildren
@@ -566,6 +590,7 @@ export interface FileRoutesById {
   '/admin/health': typeof AdminHealthRoute
   '/admin/login': typeof AdminLoginRoute
   '/admin/logs': typeof AdminLogsRoute
+  '/admin/navigation': typeof AdminNavigationRoute
   '/agents/$id': typeof AgentsIdRoute
   '/connectors/$id': typeof ConnectorsIdRoute
   '/invite/$token': typeof InviteTokenRoute
@@ -594,6 +619,7 @@ export interface FileRoutesById {
   '/admin/roles/$id': typeof AdminRolesIdRoute
   '/admin/users/$id': typeof AdminUsersIdRoute
   '/admin/workspaces/$id': typeof AdminWorkspacesIdRoute
+  '/agents/new/ai': typeof AgentsNewAiRoute
   '/logs/execution/$executionId': typeof LogsExecutionExecutionIdRoute
   '/ontology_/libraries/$libraryId': typeof OntologyLibrariesLibraryIdRoute
   '/workflows/$workflowName/edit': typeof WorkflowsWorkflowNameEditRoute
@@ -605,6 +631,7 @@ export interface FileRoutesById {
   '/admin/roles/': typeof AdminRolesIndexRoute
   '/admin/users/': typeof AdminUsersIndexRoute
   '/admin/workspaces/': typeof AdminWorkspacesIndexRoute
+  '/agents/new/': typeof AgentsNewIndexRoute
   '/workflows/$workflowName/': typeof WorkflowsWorkflowNameIndexRoute
   '/workflows/activities/': typeof WorkflowsActivitiesIndexRoute
   '/workflows/new/': typeof WorkflowsNewIndexRoute
@@ -615,10 +642,10 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/account'
+    | '/business-rules'
     | '/connections'
     | '/databases'
     | '/forgot-password'
-    | '/health'
     | '/industry-knowledge'
     | '/knowledge'
     | '/libraries'
@@ -635,6 +662,7 @@ export interface FileRouteTypes {
     | '/admin/health'
     | '/admin/login'
     | '/admin/logs'
+    | '/admin/navigation'
     | '/agents/$id'
     | '/connectors/$id'
     | '/invite/$token'
@@ -663,6 +691,7 @@ export interface FileRouteTypes {
     | '/admin/roles/$id'
     | '/admin/users/$id'
     | '/admin/workspaces/$id'
+    | '/agents/new/ai'
     | '/logs/execution/$executionId'
     | '/ontology/libraries/$libraryId'
     | '/workflows/$workflowName/edit'
@@ -674,6 +703,7 @@ export interface FileRouteTypes {
     | '/admin/roles/'
     | '/admin/users/'
     | '/admin/workspaces/'
+    | '/agents/new/'
     | '/workflows/$workflowName/'
     | '/workflows/activities/'
     | '/workflows/new/'
@@ -682,10 +712,10 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/account'
+    | '/business-rules'
     | '/connections'
     | '/databases'
     | '/forgot-password'
-    | '/health'
     | '/industry-knowledge'
     | '/knowledge'
     | '/login'
@@ -701,6 +731,7 @@ export interface FileRouteTypes {
     | '/admin/health'
     | '/admin/login'
     | '/admin/logs'
+    | '/admin/navigation'
     | '/agents/$id'
     | '/connectors/$id'
     | '/invite/$token'
@@ -729,6 +760,7 @@ export interface FileRouteTypes {
     | '/admin/roles/$id'
     | '/admin/users/$id'
     | '/admin/workspaces/$id'
+    | '/agents/new/ai'
     | '/logs/execution/$executionId'
     | '/ontology/libraries/$libraryId'
     | '/workflows/$workflowName/edit'
@@ -740,6 +772,7 @@ export interface FileRouteTypes {
     | '/admin/roles'
     | '/admin/users'
     | '/admin/workspaces'
+    | '/agents/new'
     | '/workflows/$workflowName'
     | '/workflows/activities'
     | '/workflows/new'
@@ -748,10 +781,10 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/account'
+    | '/business-rules'
     | '/connections'
     | '/databases'
     | '/forgot-password'
-    | '/health'
     | '/industry-knowledge'
     | '/knowledge'
     | '/libraries'
@@ -768,6 +801,7 @@ export interface FileRouteTypes {
     | '/admin/health'
     | '/admin/login'
     | '/admin/logs'
+    | '/admin/navigation'
     | '/agents/$id'
     | '/connectors/$id'
     | '/invite/$token'
@@ -796,6 +830,7 @@ export interface FileRouteTypes {
     | '/admin/roles/$id'
     | '/admin/users/$id'
     | '/admin/workspaces/$id'
+    | '/agents/new/ai'
     | '/logs/execution/$executionId'
     | '/ontology_/libraries/$libraryId'
     | '/workflows/$workflowName/edit'
@@ -807,6 +842,7 @@ export interface FileRouteTypes {
     | '/admin/roles/'
     | '/admin/users/'
     | '/admin/workspaces/'
+    | '/agents/new/'
     | '/workflows/$workflowName/'
     | '/workflows/activities/'
     | '/workflows/new/'
@@ -816,10 +852,10 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRoute
+  BusinessRulesRoute: typeof BusinessRulesRoute
   ConnectionsRoute: typeof ConnectionsRoute
   DatabasesRoute: typeof DatabasesRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
-  HealthRoute: typeof HealthRoute
   IndustryKnowledgeRoute: typeof IndustryKnowledgeRoute
   KnowledgeRoute: typeof KnowledgeRoute
   LibrariesRoute: typeof LibrariesRouteWithChildren
@@ -836,6 +872,7 @@ export interface RootRouteChildren {
   AdminHealthRoute: typeof AdminHealthRoute
   AdminLoginRoute: typeof AdminLoginRoute
   AdminLogsRoute: typeof AdminLogsRoute
+  AdminNavigationRoute: typeof AdminNavigationRoute
   AgentsIdRoute: typeof AgentsIdRoute
   ConnectorsIdRoute: typeof ConnectorsIdRoute
   InviteTokenRoute: typeof InviteTokenRoute
@@ -862,6 +899,7 @@ export interface RootRouteChildren {
   AdminRolesIdRoute: typeof AdminRolesIdRoute
   AdminUsersIdRoute: typeof AdminUsersIdRoute
   AdminWorkspacesIdRoute: typeof AdminWorkspacesIdRoute
+  AgentsNewAiRoute: typeof AgentsNewAiRoute
   LogsExecutionExecutionIdRoute: typeof LogsExecutionExecutionIdRoute
   OntologyLibrariesLibraryIdRoute: typeof OntologyLibrariesLibraryIdRoute
   WorkflowsWorkflowNameEditRoute: typeof WorkflowsWorkflowNameEditRoute
@@ -873,6 +911,7 @@ export interface RootRouteChildren {
   AdminRolesIndexRoute: typeof AdminRolesIndexRoute
   AdminUsersIndexRoute: typeof AdminUsersIndexRoute
   AdminWorkspacesIndexRoute: typeof AdminWorkspacesIndexRoute
+  AgentsNewIndexRoute: typeof AgentsNewIndexRoute
   WorkflowsWorkflowNameIndexRoute: typeof WorkflowsWorkflowNameIndexRoute
   WorkflowsActivitiesIndexRoute: typeof WorkflowsActivitiesIndexRoute
   WorkflowsNewIndexRoute: typeof WorkflowsNewIndexRoute
@@ -895,6 +934,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AccountRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/business-rules': {
+      id: '/business-rules'
+      path: '/business-rules'
+      fullPath: '/business-rules'
+      preLoaderRoute: typeof BusinessRulesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/connections': {
       id: '/connections'
       path: '/connections'
@@ -914,13 +960,6 @@ declare module '@tanstack/react-router' {
       path: '/forgot-password'
       fullPath: '/forgot-password'
       preLoaderRoute: typeof ForgotPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/health': {
-      id: '/health'
-      path: '/health'
-      fullPath: '/health'
-      preLoaderRoute: typeof HealthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/industry-knowledge': {
@@ -1040,6 +1079,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/logs'
       fullPath: '/admin/logs'
       preLoaderRoute: typeof AdminLogsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/navigation': {
+      id: '/admin/navigation'
+      path: '/admin/navigation'
+      fullPath: '/admin/navigation'
+      preLoaderRoute: typeof AdminNavigationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/agents/': {
@@ -1252,6 +1298,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminWorkspacesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/agents/new/': {
+      id: '/agents/new/'
+      path: '/agents/new'
+      fullPath: '/agents/new/'
+      preLoaderRoute: typeof AgentsNewIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/agents/new/ai': {
+      id: '/agents/new/ai'
+      path: '/agents/new/ai'
+      fullPath: '/agents/new/ai'
+      preLoaderRoute: typeof AgentsNewAiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/logs/execution/$executionId': {
       id: '/logs/execution/$executionId'
       path: '/logs/execution/$executionId'
@@ -1356,10 +1416,10 @@ const LibrariesRouteWithChildren = LibrariesRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
+  BusinessRulesRoute: BusinessRulesRoute,
   ConnectionsRoute: ConnectionsRoute,
   DatabasesRoute: DatabasesRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
-  HealthRoute: HealthRoute,
   IndustryKnowledgeRoute: IndustryKnowledgeRoute,
   KnowledgeRoute: KnowledgeRoute,
   LibrariesRoute: LibrariesRouteWithChildren,
@@ -1376,6 +1436,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminHealthRoute: AdminHealthRoute,
   AdminLoginRoute: AdminLoginRoute,
   AdminLogsRoute: AdminLogsRoute,
+  AdminNavigationRoute: AdminNavigationRoute,
   AgentsIdRoute: AgentsIdRoute,
   ConnectorsIdRoute: ConnectorsIdRoute,
   InviteTokenRoute: InviteTokenRoute,
@@ -1402,6 +1463,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRolesIdRoute: AdminRolesIdRoute,
   AdminUsersIdRoute: AdminUsersIdRoute,
   AdminWorkspacesIdRoute: AdminWorkspacesIdRoute,
+  AgentsNewAiRoute: AgentsNewAiRoute,
   LogsExecutionExecutionIdRoute: LogsExecutionExecutionIdRoute,
   OntologyLibrariesLibraryIdRoute: OntologyLibrariesLibraryIdRoute,
   WorkflowsWorkflowNameEditRoute: WorkflowsWorkflowNameEditRoute,
@@ -1413,6 +1475,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminRolesIndexRoute: AdminRolesIndexRoute,
   AdminUsersIndexRoute: AdminUsersIndexRoute,
   AdminWorkspacesIndexRoute: AdminWorkspacesIndexRoute,
+  AgentsNewIndexRoute: AgentsNewIndexRoute,
   WorkflowsWorkflowNameIndexRoute: WorkflowsWorkflowNameIndexRoute,
   WorkflowsActivitiesIndexRoute: WorkflowsActivitiesIndexRoute,
   WorkflowsNewIndexRoute: WorkflowsNewIndexRoute,

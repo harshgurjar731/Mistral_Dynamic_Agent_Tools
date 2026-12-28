@@ -23,12 +23,11 @@ export const UI_DEFAULTS = {
   UI_BRAND_SUBTITLE: "Design Patterns",
   UI_DOCUMENT_TITLE: "Agentic AI Design Patterns",
   UI_SIDEBAR_COLLAPSED: true,
-  /** JSON {order, hidden} of nav routes; "" is the built-in menu. */
+  /** JSON {sections, hidden, text} (see nav-items.ts); "" is the built-in menu. */
   UI_NAV_LAYOUT: "",
   UI_TOAST_POSITION: "top-right",
   UI_API_TIMEOUT_SECONDS: 420,
   UI_HEALTH_POLL_SECONDS: 30,
-  UI_HEALTH_PAGE_POLL_SECONDS: 15,
 };
 
 export type UiConfig = typeof UI_DEFAULTS;

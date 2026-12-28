@@ -12,6 +12,7 @@ export function Composer({
   leading,
   above,
   allowEmpty = false,
+  autoFocus = false,
   className,
 }: {
   value: string;
@@ -25,6 +26,8 @@ export function Composer({
   above?: ReactNode;
   /** Sendable without text (files are attached). */
   allowEmpty?: boolean;
+  /** Put the cursor here when it appears (not on touch, where the keyboard would open). */
+  autoFocus?: boolean;
   className?: string;
 }) {
   const ready = Boolean(value.trim()) || allowEmpty;
@@ -36,6 +39,13 @@ export function Composer({
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [value]);
+
+  useEffect(() => {
+    if (!autoFocus || !window.matchMedia("(pointer: fine)").matches) return;
+    // The page starts hidden while it settles in, and a hidden box takes no focus.
+    const timer = setTimeout(() => ref.current?.focus({ preventScroll: true }), 80);
+    return () => clearTimeout(timer);
+  }, [autoFocus]);
 
   return (
     <div

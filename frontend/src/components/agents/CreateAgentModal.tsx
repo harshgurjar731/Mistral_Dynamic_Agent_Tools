@@ -6,7 +6,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { useModelConfig } from "@/lib/models";
 import { rulesApi } from "@/api";
@@ -15,7 +21,13 @@ import type { GuardrailConfig, RuleRef } from "@/types";
 import { RuleSelector } from "@/components/rules/RuleSelector";
 import { GuardrailEditor } from "./GuardrailEditor";
 import { ModelPicker } from "@/components/shared/ModelPicker";
-import { ServeNowToggle } from "./AgentServing";
+import { ServeNowToggle, agentModelLabel } from "./AgentServing";
+import {
+  attachmentSummary,
+  copiedAttachments,
+  copiedRules,
+  type AgentCopySource,
+} from "@/lib/agentCopy";
 
 const TIERS = [
   { value: "foundation", label: "Foundation" },
@@ -28,11 +40,14 @@ export function CreateAgentModal({
   onOpenChange,
   onCreate,
   isCreating,
+  source = null,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onCreate: (body: AgentCreate) => void;
   isCreating: boolean;
+  /** Start from this agent: the form opens filled in, and what it does not show is kept. */
+  source?: AgentCopySource | null;
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -49,6 +64,22 @@ export function CreateAgentModal({
   const [guardrails, setGuardrails] = useState<GuardrailConfig | null>(null);
   const [rules, setRules] = useState<RuleRef[]>([]);
   const [serveNow, setServeNow] = useState(false);
+
+  // A copy opens with the source's own values.
+  useEffect(() => {
+    if (!open || !source) return;
+    const a = source.agent;
+    setName(`${a.name} (copy)`);
+    setDescription(a.description ?? "");
+    setModel(agentModelLabel(a));
+    setTier(a.tier ?? "foundation");
+    setInstructions(a.instructions ?? "");
+    setTemperature(a.temperature ?? null);
+    setTopP(a.top_p ?? null);
+    setGuardrails(a.guardrails ?? null);
+    setRules(copiedRules(source.rules));
+  }, [open, source]);
+  const kept = source ? attachmentSummary(source.agent) : null;
 
   const reset = () => {
     setRules([]);
@@ -73,9 +104,18 @@ export function CreateAgentModal({
     >
       <DialogContent className="bg-background-elevated text-foreground sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Create New Agent</DialogTitle>
+          <DialogTitle>{source ? "Copy an agent" : "Create New Agent"}</DialogTitle>
         </DialogHeader>
         <div className="custom-scrollbar -mx-1 max-h-[70vh] space-y-3 overflow-y-auto px-1">
+          {source ? (
+            <p className="rounded-lg border border-emerald/25 bg-emerald/10 px-3 py-2 text-xs text-foreground">
+              Based on <span className="font-medium">{source.agent.name}</span>
+              {kept ? `, with its ${kept}` : ""}. The original does not change.
+              {source.rules === null
+                ? " Its optional rules could not be read, so choose them again below."
+                : ""}
+            </p>
+          ) : null}
           <div>
             <label className="text-xs font-medium text-muted-foreground">Name</label>
             <input
@@ -126,7 +166,9 @@ export function CreateAgentModal({
             <div>
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Temperature</label>
-                <span className="font-mono text-xs text-muted-foreground">{temperature ?? 0.7}</span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {temperature ?? (source ? "model default" : 0.7)}
+                </span>
               </div>
               <input
                 type="range"
@@ -141,7 +183,9 @@ export function CreateAgentModal({
             <div>
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-muted-foreground">Top P</label>
-                <span className="font-mono text-xs text-muted-foreground">{top_p ?? 1.0}</span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {top_p ?? (source ? "model default" : 1.0)}
+                </span>
               </div>
               <input
                 type="range"
@@ -188,9 +232,7 @@ export function CreateAgentModal({
               value={rules}
               onChange={setRules}
               suggestHint={
-                name.trim() && instructions.trim()
-                  ? undefined
-                  : "Add a name and instructions first"
+                name.trim() && instructions.trim() ? undefined : "Add a name and instructions first"
               }
               onSuggest={async () =>
                 (
@@ -220,13 +262,15 @@ export function CreateAgentModal({
             disabled={!name.trim() || isCreating}
             onClick={() =>
               onCreate({
+                ...(source ? copiedAttachments(source.agent) : {}),
                 name: name.trim(),
                 model,
                 tier,
                 instructions,
                 description,
-                temperature: temperature ?? 0.7,
-                top_p: top_p ?? 1.0,
+                // A copy keeps "model default" where its source has no value.
+                temperature: source ? temperature : (temperature ?? 0.7),
+                top_p: source ? top_p : (top_p ?? 1.0),
                 guardrails: guardrails || undefined,
                 rules,
                 ...(serveNow && !model.includes(":") ? { serve: true } : {}),

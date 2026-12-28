@@ -89,6 +89,8 @@ interface Props {
   activeFraction?: number | undefined;
   /** Times a check sent the run back to an earlier layer. */
   rewinds?: RewindNote[] | undefined;
+  /** Layers whose evidence starts open; every other row opens on a click. */
+  openLayers?: string[] | undefined;
 }
 
 const DOT: Record<LayerState, string> = {
@@ -550,6 +552,7 @@ export function PipelineTimeline({
   activeNote,
   activeFraction,
   rewinds,
+  openLayers,
 }: Props) {
   const visible = useMemo(() => manifest.filter((e) => !e.hidden), [manifest]);
   const layers = useMemo(() => leaves(visible), [visible]);
@@ -580,6 +583,9 @@ export function PipelineTimeline({
 
   const labelOf = (name: string) => layers.find((l) => l.name === name)?.label ?? name;
 
+  const isOpen = (name: string, state: Record<string, boolean>) =>
+    state[name] ?? openLayers?.includes(name) ?? false;
+
   const row = (entry: LayerManifestEntry) => (
     <LayerRow
       key={entry.name}
@@ -589,8 +595,8 @@ export function PipelineTimeline({
       card={cards?.[entry.name]}
       cardOf={(name: string) => cards?.[name]}
       rawPayload={raw?.[entry.name]}
-      isOpen={open[entry.name] ?? false}
-      onToggle={() => setOpen((p) => ({ ...p, [entry.name]: !p[entry.name] }))}
+      isOpen={isOpen(entry.name, open)}
+      onToggle={() => setOpen((p) => ({ ...p, [entry.name]: !isOpen(entry.name, p) }))}
       onOpen={() => setOpen((p) => ({ ...p, [entry.name]: true }))}
       showRaw={showRaw[entry.name] ?? false}
       onToggleRaw={() => setShowRaw((p) => ({ ...p, [entry.name]: !p[entry.name] }))}

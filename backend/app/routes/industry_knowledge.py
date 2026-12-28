@@ -1,5 +1,5 @@
 """
-Industry knowledge routes — the Industry knowledge page.
+Industry knowledge routes — the Catalog's Industry knowledge view.
 
     GET    /industry-knowledge/config                 what the page needs from Settings
     GET    /industry-knowledge/tree                   industry › domain › subdomain, with counts
@@ -177,7 +177,7 @@ async def tree():
                        "below": below(c["id"])},
         })
     nodes.sort(key=lambda n: n["label"].lower())
-    totals = {status: sum(v.get(status, 0) for v in counts.values()) for status in store.STATUSES}
+    totals = {status: sum(n["counts"].get(status, 0) for n in nodes) for status in store.STATUSES}
     return {"nodes": nodes, "totals": totals, "sources": len(store.list_sources("industry"))}
 
 
@@ -204,6 +204,9 @@ async def list_items(concept_id: Optional[str] = None, inherit: bool = True, bel
                              limit=limit)
     if relation is not None:
         items = [i for i in items if (i.get("concept_id") or "") in relation]
+    # Rules filed on a process or subprocess are on the Business rules page.
+    processes = set(industry.run_processes(i.get("concept_id") for i in items))
+    items = [i for i in items if i.get("concept_id") not in processes]
     text = q.strip().lower()
     if text:
         items = [i for i in items if text in i["title"].lower() or text in i["body"].lower()

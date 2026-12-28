@@ -57,7 +57,7 @@ function NotFoundComponent() {
             to="/"
             className="inline-flex items-center justify-center rounded-xl bg-gradient-brand px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
           >
-            Back to Orchestrator
+            Back to home
           </Link>
         </div>
       </div>
@@ -215,9 +215,6 @@ function AuthGate() {
         </AdminShell>
       );
     }
-    if (admin && (pathname === "/health" || pathname === "/health/")) {
-      return <Navigate to="/admin/health" replace />;
-    }
     if (pathname === "/") return <LandingPage />;
     return <Navigate to="/login" search={{ next: href }} replace />;
   }
@@ -250,9 +247,9 @@ function GuardedOutlet({ user, canEditSettings }: { user: SessionUser; canEditSe
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   if (!canOpen(user, pathname)) {
     if (pathname === "/") {
-      // The orchestrator is the home page; send people without it to the
-      // first page they can use.
-      const first = NAV_ITEMS.find((i) => i.to !== "/" && canOpen(user, i.to));
+      // Home is the playground; send people without it to the first page
+      // they can use.
+      const first = NAV_ITEMS.find((i) => canOpen(user, i.to));
       if (first) return <Navigate to={first.to} replace />;
     }
     return <NoAccess workspace={user.workspace.name} role={user.workspace.role_name} />;
@@ -262,7 +259,7 @@ function GuardedOutlet({ user, canEditSettings }: { user: SessionUser; canEditSe
     <>
       {settings && !canEditSettings ? (
         <div className="border-b border-amber/30 bg-amber/10 px-4 py-2 text-center text-xs text-amber">
-          Platform settings are read-only here: changing them needs a platform admin signed in to
+          Settings are read-only here: changing them needs a platform admin signed in to
           the admin console. Document templates, Tool safety and Vault follow your workspace role.
         </div>
       ) : null}

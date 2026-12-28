@@ -1,7 +1,4 @@
 import {
-  Activity,
-  BotMessageSquare,
-  Building2,
   Cpu,
   Database,
   GitBranch,
@@ -10,6 +7,7 @@ import {
   Lightbulb,
   Network,
   Plug,
+  Scale,
   ScrollText,
   Server,
   Settings,
@@ -35,8 +33,10 @@ export interface PageText {
 export type NavGroupId = "build" | "operate" | "knowledge" | "integrations" | "system";
 
 /**
- * The sidebar's sections, in order. Every page belongs to one; the saved
- * layout (Settings → Layout) orders, hides and renames pages within them.
+ * The built-in sections, in order, and (by each page's `group`) what they hold.
+ * Only the starting point: the saved layout (Admin console → Navigation menu,
+ * also Settings → Layout) adds, renames, orders and removes sections, and puts
+ * any page in any of them.
  */
 export const NAV_GROUPS: { id: NavGroupId; label: string }[] = [
   { id: "build", label: "Build" },
@@ -51,6 +51,7 @@ const GROUP_INDEX = new Map(NAV_GROUPS.map((g, i) => [g.id, i]));
 export interface NavItem {
   label: string;
   to: string;
+  /** The built-in section this page starts in; the saved layout may move it. */
   group: NavGroupId;
   icon: LucideIcon;
   expandable?: "playground";
@@ -59,23 +60,16 @@ export interface NavItem {
 
 const ITEMS: NavItem[] = [
   {
-    label: "Orchestrator",
-    to: "/",
-    group: "build",
-    icon: BotMessageSquare,
-    page: {
-      title: "Describe your goal.\nWe design the agent.",
-      description: null,
-      tab: "Orchestrator",
-    },
-  },
-  {
     label: "Playground",
     to: "/playground",
     group: "build",
     icon: Terminal,
     expandable: "playground",
-    page: { title: "Playground", description: null, tab: "Playground" },
+    page: {
+      title: "What would you like to work on?",
+      description: "Ask any model a question, or start building an agent or a workflow.",
+      tab: "Playground",
+    },
   },
   {
     label: "Agents",
@@ -183,6 +177,18 @@ const ITEMS: NavItem[] = [
     },
   },
   {
+    label: "Business rules",
+    to: "/business-rules",
+    group: "operate",
+    icon: Scale,
+    page: {
+      title: "Business Rules",
+      description:
+        "The rules your business holds its work to, taken from your process and policy documents and filed by industry, domain, process and subprocess. Every agent and workflow plan fetches the ones its use case needs.",
+      tab: "Business rules",
+    },
+  },
+  {
     label: "Reviews",
     to: "/reviews",
     group: "operate",
@@ -278,29 +284,6 @@ const ITEMS: NavItem[] = [
     },
   },
   {
-    label: "Industry knowledge",
-    to: "/industry-knowledge",
-    group: "knowledge",
-    icon: Building2,
-    page: {
-      title: "Industry knowledge",
-      description:
-        "The reviewed facts about each industry, domain and subdomain — regulations, standards, business rules, metrics, risks and definitions. Plans in that industry follow them, and the tools and activities built for those plans are generated against them.",
-      tab: "Industry knowledge",
-    },
-  },
-  {
-    label: "Status",
-    to: "/health",
-    group: "system",
-    icon: Activity,
-    page: {
-      title: "System status",
-      description: "Whether the platform is live, and what is affected if it isn't.",
-      tab: "Status",
-    },
-  },
-  {
     label: "Settings",
     to: "/settings",
     group: "system",
@@ -333,9 +316,17 @@ export interface FeatureTextOverride {
 export const TEXT_FIELDS = ["label", "title", "description", "tab"] as const;
 export type TextField = (typeof TEXT_FIELDS)[number];
 
-/** The UI_NAV_LAYOUT setting: page order, hidden pages and renamed texts, by route. */
+/** One section as saved: `pages` are routes, in order. */
+export interface SavedNavSection {
+  /** A built-in section's id, or a generated one. Stable across renames. */
+  id: string;
+  label: string;
+  pages: string[];
+}
+
+/** The UI_NAV_LAYOUT setting: the sections with their pages, hidden pages and renamed texts. */
 export interface NavLayout {
-  order: string[];
+  sections: SavedNavSection[];
   hidden: string[];
   text: Record<string, FeatureTextOverride>;
 }
@@ -344,6 +335,13 @@ export interface NavRow {
   item: NavItem;
   hidden: boolean;
   text: FeatureTextOverride;
+}
+
+/** A section of the menu with its pages. `label` is as typed; show `sectionLabel()`. */
+export interface NavMenuSection {
+  id: string;
+  label: string;
+  rows: NavRow[];
 }
 
 function cleanText(raw: unknown): Record<string, FeatureTextOverride> {
@@ -361,68 +359,112 @@ function cleanText(raw: unknown): Record<string, FeatureTextOverride> {
   return out;
 }
 
+const strings = (v: unknown) =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+
+/** The built-in sections, each with the pages of `order` that start in it. */
+function builtinSections(order: string[]): SavedNavSection[] {
+  const groupOf = new Map(NAV_ITEMS.map((i) => [i.to, i.group]));
+  return NAV_GROUPS.map((g) => ({
+    id: g.id,
+    label: g.label,
+    pages: order.filter((to) => groupOf.get(to) === g.id),
+  }));
+}
+
+function cleanSections(raw: unknown[]): SavedNavSection[] {
+  const seen = new Set<string>();
+  const out: SavedNavSection[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const { id, label, pages } = entry as Record<string, unknown>;
+    if (typeof id !== "string" || !id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, label: typeof label === "string" ? label : "", pages: strings(pages) });
+  }
+  return out;
+}
+
 export function parseNavLayout(raw: unknown): NavLayout {
-  const empty: NavLayout = { order: [], hidden: [], text: {} };
+  const empty: NavLayout = { sections: builtinSections([]), hidden: [], text: {} };
   if (typeof raw !== "string" || !raw.trim()) return empty;
   try {
-    const data = JSON.parse(raw) as Partial<NavLayout>;
-    const strings = (v: unknown) =>
-      Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-    return { order: strings(data.order), hidden: strings(data.hidden), text: cleanText(data.text) };
+    const data = JSON.parse(raw) as Record<string, unknown>;
+    const saved = Array.isArray(data["sections"]) ? cleanSections(data["sections"]) : [];
+    return {
+      // Layouts saved before sections were editable hold one flat page `order`.
+      sections: saved.length ? saved : builtinSections(strings(data["order"])),
+      hidden: strings(data["hidden"]),
+      text: cleanText(data["text"]),
+    };
   } catch {
     return empty;
   }
 }
 
 /**
- * Every nav item in the saved order, flagged hidden or not, with its renamed
- * texts. Pages the saved layout does not mention (added since it was saved)
- * keep their built-in position; routes that no longer exist are dropped.
+ * The whole menu: every section in the saved order, empty ones included, and
+ * every page exactly once, flagged hidden or not, with its renamed texts.
+ * Pages the layout does not mention (added since it was saved) go to their
+ * built-in section, or to where that section's pages went if it was removed;
+ * routes that no longer exist are dropped.
  */
-export function arrangeNav(layout: NavLayout): NavRow[] {
-  const byRoute = new Map(NAV_ITEMS.map((i) => [i.to, i]));
-  const ordered: NavItem[] = [];
-  for (const to of layout.order) {
-    const item = byRoute.get(to);
-    if (item && !ordered.includes(item)) ordered.push(item);
-  }
-  NAV_ITEMS.forEach((item, index) => {
-    if (ordered.includes(item)) return;
-    // Slot it after the nearest built-in predecessor that is already placed.
-    const before = NAV_ITEMS.slice(0, index)
-      .reverse()
-      .find((p) => ordered.includes(p));
-    ordered.splice(before ? ordered.indexOf(before) + 1 : 0, 0, item);
+export function arrangeNav(layout: NavLayout): NavMenuSection[] {
+  const unplaced = new Map(NAV_ITEMS.map((i) => [i.to, i]));
+  const placed = layout.sections.map(({ id, label, pages }) => {
+    const items: NavItem[] = [];
+    for (const to of pages) {
+      const item = unplaced.get(to);
+      if (!item) continue;
+      unplaced.delete(to);
+      items.push(item);
+    }
+    return { id, label, items };
   });
-  // Sections are fixed; the saved order applies within each one.
-  ordered.sort((a, b) => (GROUP_INDEX.get(a.group) ?? 0) - (GROUP_INDEX.get(b.group) ?? 0));
+  for (const item of unplaced.values()) {
+    const home =
+      placed.find((s) => s.id === item.group) ??
+      placed.find((s) => s.items.some((i) => i.group === item.group)) ??
+      placed[placed.length - 1]!;
+    // Slot it after the nearest built-in predecessor in that section.
+    const before = NAV_ITEMS.slice(0, NAV_ITEMS.indexOf(item))
+      .reverse()
+      .find((p) => home.items.includes(p));
+    home.items.splice(before ? home.items.indexOf(before) + 1 : 0, 0, item);
+  }
   const hidden = new Set(layout.hidden);
-  return ordered.map((item) => ({
-    item,
-    hidden: hidden.has(item.to) && !LOCKED_NAV.has(item.to),
-    text: layout.text[item.to] ?? {},
+  return placed.map(({ id, label, items }) => ({
+    id,
+    label,
+    rows: items.map((item) => ({
+      item,
+      hidden: hidden.has(item.to) && !LOCKED_NAV.has(item.to),
+      text: layout.text[item.to] ?? {},
+    })),
   }));
 }
 
-/** Rows split into the sidebar's sections, in section order; empty sections are left out. */
-export function groupRows<T extends { item: NavItem }>(
-  rows: T[],
-): { group: (typeof NAV_GROUPS)[number]; rows: T[] }[] {
-  return NAV_GROUPS.map((group) => ({
-    group,
-    rows: rows.filter((r) => r.item.group === group.id),
-  })).filter((g) => g.rows.length > 0);
-}
-
-/** Back to the setting's text; the built-in layout is saved as "" (no override). */
-export function serializeNavLayout(rows: NavRow[]): string {
-  const order = rows.map((r) => r.item.to);
+/** Back to the setting's text; the built-in menu is saved as "" (no override). */
+export function serializeNavLayout(menu: NavMenuSection[]): string {
+  const sections = menu.map((s) => ({
+    id: s.id,
+    label: s.label,
+    pages: s.rows.map((r) => r.item.to),
+  }));
+  const rows = menu.flatMap((s) => s.rows);
   const hidden = rows.filter((r) => r.hidden).map((r) => r.item.to);
   const text = cleanText(Object.fromEntries(rows.map((r) => [r.item.to, r.text])));
-  const isDefault =
-    !hidden.length && !Object.keys(text).length && order.every((to, i) => NAV_ITEMS[i]?.to === to);
-  if (isDefault) return "";
-  return JSON.stringify(Object.keys(text).length ? { order, hidden, text } : { order, hidden });
+  const renamed = Object.keys(text).length > 0;
+  const builtin = builtinSections(NAV_ITEMS.map((i) => i.to));
+  if (!hidden.length && !renamed && JSON.stringify(sections) === JSON.stringify(builtin)) return "";
+  return JSON.stringify(renamed ? { sections, hidden, text } : { sections, hidden });
+}
+
+/** A section's name as shown; one left blank falls back to its built-in name. */
+export function sectionLabel(section: { id: string; label: string }): string {
+  return (
+    section.label.trim() || NAV_GROUPS.find((g) => g.id === section.id)?.label || "Untitled section"
+  );
 }
 
 /** Built-in tab name → renamed one, for every feature with a renamed tab. */

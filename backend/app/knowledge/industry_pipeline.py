@@ -81,7 +81,26 @@ def record_refs(ctx, layer: str, data: Any, *, target: Optional[str] = None) -> 
         if not any(e["ref"] == ref and e.get("target") == target for e in bucket):
             bucket.append(entry)
             kept.append(entry)
+    if any(e.get("category") == industry.RULE for e in kept):
+        emit_rules_applied(ctx)
     return kept
+
+
+def rules_usage(ctx) -> dict[str, list[dict]]:
+    """``{layer: [entry, …]}`` for business rules only."""
+    out = {layer: [e for e in entries if e.get("category") == industry.RULE]
+           for layer, entries in all_usage(ctx).items()}
+    return {layer: entries for layer, entries in out.items() if entries}
+
+
+def emit_rules_applied(ctx) -> None:
+    """Tell the planning page which rules the plan has used so far. Never raises."""
+    import json
+
+    try:
+        ctx.emit("business_rules_applied", json.dumps({"usage": rules_usage(ctx)}, default=str))
+    except Exception as e:
+        logger.debug("Business rule usage could not be shown: %s", e)
 
 
 def record_items(ctx, layer: str, refs: list[str], *, target: Optional[str] = None,

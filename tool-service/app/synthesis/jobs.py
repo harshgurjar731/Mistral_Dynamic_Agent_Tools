@@ -49,6 +49,8 @@ class _Job:
     api_key: Optional[str] = field(default=None, repr=False)
     #: The Mistral base URL that key belongs to (None: this service's own).
     base_url: Optional[str] = None
+    #: The submitting workspace, whose settings the job runs with.
+    workspace_id: Optional[str] = None
     #: What identical in-flight requests are matched on: spec and workspace.
     flight: str = ""
 
@@ -92,16 +94,18 @@ class JobManager:
     def submit(self, spec: SynthesisSpec) -> tuple[str, bool]:
         """Queue ``spec``. Returns ``(job_id, joined_existing)``.
 
-        Runs with the caller's Mistral key (``app.workspace_key``), captured
-        here because the job outlives the request. Identical specs from two
+        Runs with the caller's Mistral key and settings (``app.workspace_key``),
+        captured here because the job outlives the request. Identical specs from two
         workspaces do not share a job: each is billed to its own workspace.
         """
-        from app.workspace_key import fingerprint, request_base_url, request_key
+        from app.workspace_key import (current_workspace_id, fingerprint, request_base_url,
+                                       request_key)
 
         spec_hash = spec.content_hash()
         api_key = request_key()
         base_url = request_base_url()
-        flight = f"{spec_hash}:{fingerprint(api_key)}"
+        workspace_id = current_workspace_id()
+        flight = f"{spec_hash}:{fingerprint(api_key)}:{workspace_id or ''}"
         with self._lock:
             # Finished jobs stay readable from the database; memory keeps an hour.
             cutoff = time.time() - 3600
@@ -112,7 +116,7 @@ class JobManager:
                 return existing, True
 
             job = _Job(id=uuid.uuid4().hex, spec_hash=spec_hash, name=spec.name, purpose=spec.purpose,
-                       api_key=api_key, base_url=base_url, flight=flight)
+                       api_key=api_key, base_url=base_url, workspace_id=workspace_id, flight=flight)
             self._jobs[job.id] = job
             self._in_flight[flight] = job.id
 
@@ -133,7 +137,7 @@ class JobManager:
 
         self._set_status(job, "running")
         try:
-            with use_api_key(job.api_key, job.base_url):
+            with use_api_key(job.api_key, job.base_url, job.workspace_id):
                 result = self._runner(spec, self._session_factory,
                                       emit=lambda stage, msg, data: self._emit(job, stage, msg, data),
                                       job_id=job.id)

@@ -67,6 +67,8 @@ export { processesApi } from "./processes";
 export { knowledgeApi, recommendationsApi, reviewsApi } from "./knowledge";
 export { industryApi } from "./industry";
 export type * from "./industry";
+export { businessRulesApi } from "./businessRules";
+export type * from "./businessRules";
 export type * from "./knowledge";
 export { safetyApi } from "./safety";
 export { vaultApi, vaultToken } from "./vault";
@@ -402,7 +404,7 @@ export const ontologyApi = {
       written?: boolean;
       detail?: string;
     }>("/api/ontology/classify", body),
-  // Industry knowledge has its own page and client — see `industryApi`. It is
+  // Industry knowledge has its own Catalog view and client — see `industryApi`. It is
   // used while planning, not searched by agents at run time.
   // Governance rules moved out of the ontology — see `rulesApi`.
 };

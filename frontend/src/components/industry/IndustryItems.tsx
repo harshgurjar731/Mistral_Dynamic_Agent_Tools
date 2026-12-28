@@ -1,6 +1,7 @@
 /**
  * One industry knowledge item, the dialog that creates or edits one, and the
- * list of builds that used it.
+ * list of builds that used it. With `rules` they work on business rules: the
+ * same items, at any of the five levels, through the Business rules API.
  */
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +17,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { errorMessage, industryApi, QK } from "@/api";
+import { businessRulesApi, errorMessage, industryApi, QK } from "@/api";
 import type {
   IndustryCategory,
   IndustryForce,
@@ -45,6 +46,7 @@ import {
   FORCE,
   FORCE_ORDER,
   forceOf,
+  LEVEL,
   RELATION,
   SELECT_CLASS,
   STATUS_LABEL,
@@ -80,6 +82,7 @@ export function IndustryItemCard({
   canManage,
   onEdit,
   onUsage,
+  rules = false,
 }: {
   item: IndustryItem;
   selected: boolean;
@@ -87,7 +90,9 @@ export function IndustryItemCard({
   canManage: boolean;
   onEdit: () => void;
   onUsage: () => void;
+  rules?: boolean;
 }) {
+  const api = rules ? businessRulesApi : industryApi;
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const force = forceOf(item.strength);
@@ -95,7 +100,7 @@ export function IndustryItemCard({
   const invalidate = () => void qc.invalidateQueries({ queryKey: QK.industry() });
 
   const status = useMutation({
-    mutationFn: (next: "active" | "retired" | "proposed") => industryApi.setStatus([item.id], next),
+    mutationFn: (next: "active" | "retired" | "proposed") => api.setStatus([item.id], next),
     onSuccess: (_r, next) => {
       toast.success(
         next === "active"
@@ -109,7 +114,7 @@ export function IndustryItemCard({
     onError: (e) => toast.error(errorMessage(e)),
   });
   const remove = useMutation({
-    mutationFn: () => industryApi.remove(item.id),
+    mutationFn: () => api.remove(item.id),
     onSuccess: () => {
       toast.success("Deleted.");
       invalidate();
@@ -144,9 +149,15 @@ export function IndustryItemCard({
             <Chip className={FORCE[force].tone} title={FORCE[force].hint}>
               {FORCE[force].label}
             </Chip>
-            <Chip className={category.tone} title={category.hint}>
-              {category.label}
-            </Chip>
+            {rules ? (
+              item.level ? (
+                <Chip className="border-cyan/25 bg-cyan/10 text-cyan">{LEVEL[item.level]}</Chip>
+              ) : null
+            ) : (
+              <Chip className={category.tone} title={category.hint}>
+                {category.label}
+              </Chip>
+            )}
             {item.jurisdiction && item.jurisdiction !== "global" ? (
               <Chip className="border-border bg-muted/30 text-foreground">{item.jurisdiction}</Chip>
             ) : null}
@@ -285,6 +296,7 @@ export function IndustryItemDialog({
   index,
   item,
   defaultNode,
+  rules = false,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -292,7 +304,9 @@ export function IndustryItemDialog({
   /** Edit this item; create a new one when absent. */
   item?: IndustryItem | null;
   defaultNode?: string | null;
+  rules?: boolean;
 }) {
+  const api = rules ? businessRulesApi : industryApi;
   const qc = useQueryClient();
   const [form, setForm] = useState<IndustryItemInput>(EMPTY);
   const [tags, setTags] = useState("");
@@ -312,10 +326,14 @@ export function IndustryItemDialog({
       });
       setTags(item.tags.join(", "));
     } else {
-      setForm({ ...EMPTY, concept_id: defaultNode ?? "" });
+      setForm({
+        ...EMPTY,
+        concept_id: defaultNode ?? "",
+        ...(rules ? { category: "business_rule" as const } : {}),
+      });
       setTags("");
     }
-  }, [open, item, defaultNode]);
+  }, [open, item, defaultNode, rules]);
 
   const set = <K extends keyof IndustryItemInput>(key: K, value: IndustryItemInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -331,7 +349,7 @@ export function IndustryItemDialog({
           .map((t) => t.trim())
           .filter(Boolean),
       };
-      return item ? industryApi.update(item.id, body) : industryApi.create(body);
+      return item ? api.update(item.id, body) : api.create(body);
     },
     onSuccess: () => {
       toast.success(item ? "Saved." : "Added — plans in scope use it from the next build.");
@@ -346,11 +364,13 @@ export function IndustryItemDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{item ? "Edit industry knowledge" : "New industry knowledge"}</DialogTitle>
+          <DialogTitle>
+            {item ? "Edit" : "New"} {rules ? "business rule" : "industry knowledge"}
+          </DialogTitle>
           <DialogDescription>
-            One rule, formula, threshold, obligation, risk, standard or term — short and
-            self-contained, so a planner or a code generator can apply it on its own. File it at the
-            most general level it is true at.
+            {rules
+              ? "One rule, stated so that a planner can apply it on its own. File it on the industry, domain, process or subprocess it holds for."
+              : "One rule, formula, threshold, obligation, risk, standard or term — short and self-contained, so a planner or a code generator can apply it on its own. File it at the most general level it is true at."}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -363,21 +383,23 @@ export function IndustryItemDialog({
             />
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="eyebrow mb-1.5 block">Category</label>
-              <select
-                className={`${SELECT_CLASS} w-full`}
-                value={form.category}
-                onChange={(e) => set("category", e.target.value as IndustryCategory)}
-              >
-                {CATEGORY_ORDER.map((c) => (
-                  <option key={c} value={c}>
-                    {CATEGORY[c].label}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1 text-[10px] text-muted-foreground">{category.hint}</p>
-            </div>
+            {rules ? null : (
+              <div>
+                <label className="eyebrow mb-1.5 block">Category</label>
+                <select
+                  className={`${SELECT_CLASS} w-full`}
+                  value={form.category}
+                  onChange={(e) => set("category", e.target.value as IndustryCategory)}
+                >
+                  {CATEGORY_ORDER.map((c) => (
+                    <option key={c} value={c}>
+                      {CATEGORY[c].label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[10px] text-muted-foreground">{category.hint}</p>
+              </div>
+            )}
             <div>
               <label className="eyebrow mb-1.5 block">Force</label>
               <select
@@ -458,13 +480,16 @@ export function IndustryItemDialog({
 export function IndustryUsageDialog({
   itemId,
   onClose,
+  rules = false,
 }: {
   itemId: number | null;
   onClose: () => void;
+  rules?: boolean;
 }) {
+  const api = rules ? businessRulesApi : industryApi;
   const usage = useQuery({
     queryKey: QK.industryUsage(itemId ?? 0),
-    queryFn: () => industryApi.usage(itemId!),
+    queryFn: () => api.usage(itemId!),
     enabled: itemId !== null,
   });
   const rows = usage.data?.usage ?? [];

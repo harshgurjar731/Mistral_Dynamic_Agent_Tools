@@ -2,7 +2,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { canOpen, useCurrentUser } from "@/lib/auth";
 import { useUiConfig } from "@/lib/uiConfig";
-import { arrangeNav, groupRows, navLabel, parseNavLayout, type NavItem } from "./nav-items";
+import { arrangeNav, navLabel, parseNavLayout, sectionLabel, type NavItem } from "./nav-items";
 
 export type ShownNavItem = NavItem & { label: string };
 
@@ -18,15 +18,16 @@ export function useNavSections() {
 
   const sections = useMemo(
     () =>
-      // Order, visibility and labels come from Settings → Layout → Navigation menu.
-      groupRows(
-        arrangeNav(parseNavLayout(ui.UI_NAV_LAYOUT))
-          .filter((r) => !r.hidden)
-          .filter((r) => canOpen(user, r.item.to)),
-      ).map(({ group, rows }) => ({
-        group,
-        items: rows.map((r): ShownNavItem => ({ ...r.item, label: navLabel(r) })),
-      })),
+      // Sections, order, visibility and labels come from the admin console's
+      // Navigation menu page. A section with nothing to show is left out.
+      arrangeNav(parseNavLayout(ui.UI_NAV_LAYOUT))
+        .map((section) => ({
+          group: { id: section.id, label: sectionLabel(section) },
+          items: section.rows
+            .filter((r) => !r.hidden && canOpen(user, r.item.to))
+            .map((r): ShownNavItem => ({ ...r.item, label: navLabel(r) })),
+        }))
+        .filter((section) => section.items.length > 0),
     [ui.UI_NAV_LAYOUT, user],
   );
 

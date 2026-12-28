@@ -1,8 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import {
-  ArrowLeft,
   ArrowRight,
   Bot,
   Check,
@@ -11,7 +10,6 @@ import {
   FilePen,
   GitBranch,
   Layers,
-  Loader2,
   Lock,
   MousePointer2,
   Plus,
@@ -30,8 +28,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useElapsed } from "@/lib/runs/useRun";
-import { formatElapsed } from "@/components/runs/runMeta";
+import {
+  AtAGlance,
+  CreatePage,
+  Edge,
+  EDGE_TONE,
+  LiveRunRow,
+  NODE_TONE,
+  PathCard,
+  SvgNode,
+  type CompareRow,
+  type Tone,
+} from "@/components/shared/CreatePaths";
 import { formatRelative } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { useRunsStore } from "@/stores/runs";
@@ -55,78 +63,6 @@ export const Route = createFileRoute("/workflows/new/")({
 });
 
 /* ── Illustrations: a tiny workflow drawn the way each path produces it ── */
-
-type Tone = "purple" | "pink" | "indigo" | "cyan" | "emerald" | "muted";
-
-const NODE_TONE: Record<Tone, string> = {
-  purple: "fill-purple/15 stroke-purple/70 text-purple",
-  pink: "fill-pink/15 stroke-pink/70 text-pink",
-  indigo: "fill-indigo/15 stroke-indigo/70 text-indigo",
-  cyan: "fill-cyan/15 stroke-cyan/70 text-cyan",
-  emerald: "fill-emerald/15 stroke-emerald/70 text-emerald",
-  muted: "fill-muted/40 stroke-border-strong text-muted-foreground",
-};
-const EDGE_TONE: Record<Tone, string> = {
-  purple: "stroke-purple/70",
-  pink: "stroke-pink/70",
-  indigo: "stroke-indigo/70",
-  cyan: "stroke-cyan/70",
-  emerald: "stroke-emerald/70",
-  muted: "stroke-border-strong",
-};
-
-function SvgNode({
-  x,
-  y,
-  tone,
-  icon: Icon,
-  dashed,
-}: {
-  x: number;
-  y: number;
-  tone: Tone;
-  icon: typeof Bot;
-  dashed?: boolean;
-}) {
-  return (
-    <g className={NODE_TONE[tone]}>
-      <rect
-        x={x}
-        y={y}
-        width={36}
-        height={26}
-        rx={8}
-        strokeWidth={1.25}
-        strokeDasharray={dashed ? "3 3" : undefined}
-      />
-      <Icon x={x + 11} y={y + 6} width={14} height={14} className="fill-none" />
-    </g>
-  );
-}
-
-/** An edge; `flow` animates data moving along it. */
-function Edge({ d, tone = "muted", flow }: { d: string; tone?: Tone; flow?: boolean }) {
-  return (
-    <path
-      d={d}
-      fill="none"
-      strokeWidth={1.4}
-      strokeLinecap="round"
-      className={EDGE_TONE[tone]}
-      strokeDasharray={flow ? "4 5" : undefined}
-    >
-      {flow ? (
-        <animate
-          attributeName="stroke-dashoffset"
-          from="0"
-          to="-18"
-          dur="1.1s"
-          repeatCount="indefinite"
-        />
-      ) : null}
-    </path>
-  );
-}
 
 function PlannerArt() {
   return (
@@ -262,145 +198,9 @@ function CopyArt() {
   );
 }
 
-/* ── One path ─────────────────────────────────────────────────────────── */
-
-const PATH_TONE = {
-  purple: {
-    glow: "var(--purple)",
-    text: "text-purple",
-    chip: "border-purple/25 bg-purple/10 text-purple",
-    hover: "hover:border-purple/45 hover:shadow-[0_24px_50px_-28px_var(--purple)]",
-  },
-  cyan: {
-    glow: "var(--cyan)",
-    text: "text-cyan",
-    chip: "border-cyan/25 bg-cyan/10 text-cyan",
-    hover: "hover:border-cyan/45 hover:shadow-[0_24px_50px_-28px_var(--cyan)]",
-  },
-  emerald: {
-    glow: "var(--emerald)",
-    text: "text-emerald",
-    chip: "border-emerald/25 bg-emerald/10 text-emerald",
-    hover: "hover:border-emerald/45 hover:shadow-[0_24px_50px_-28px_var(--emerald)]",
-  },
-} as const;
-
-function PathCard({
-  tone,
-  step,
-  icon: Icon,
-  kicker,
-  title,
-  description,
-  art,
-  traits,
-  recommended,
-  children,
-}: {
-  tone: keyof typeof PATH_TONE;
-  step: string;
-  icon: typeof Sparkles;
-  kicker: string;
-  title: string;
-  description: string;
-  art: ReactNode;
-  traits: Array<{ icon: typeof Clock; label: string }>;
-  recommended?: boolean;
-  children: ReactNode;
-}) {
-  const t = PATH_TONE[tone];
-  const artStyle: CSSProperties = {
-    background: `radial-gradient(120% 100% at 50% 0%, color-mix(in oklch, ${t.glow} 24%, transparent), transparent 72%)`,
-  };
-  return (
-    <article
-      className={cn(
-        "group glass relative flex flex-col overflow-hidden rounded-2xl transition duration-300 hover:-translate-y-1",
-        t.hover,
-        recommended && "border-purple/35",
-      )}
-    >
-      <div className="relative h-52 border-b border-border/60" style={artStyle}>
-        <div className="absolute inset-x-4 top-8 bottom-2 transition duration-500 group-hover:scale-[1.04]">
-          {art}
-        </div>
-        <span className="technical-label absolute top-3 left-4">{step}</span>
-        {recommended ? (
-          <span className="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-purple px-2.5 py-1 text-[10px] font-semibold text-white shadow-[0_6px_20px_-6px_var(--purple)]">
-            <Sparkles className="size-3" /> Recommended
-          </span>
-        ) : null}
-      </div>
-
-      <div className="flex flex-1 flex-col p-5">
-        <p className={cn("flex items-center gap-1.5 text-[11px] font-semibold uppercase", t.text)}>
-          <Icon className="size-3.5" /> {kicker}
-        </p>
-        <h3 className="mt-1.5 font-display text-xl font-bold text-foreground">{title}</h3>
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{description}</p>
-
-        <ul className="mt-4 flex flex-wrap gap-1.5">
-          {traits.map((tr) => (
-            <li
-              key={tr.label}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium",
-                t.chip,
-              )}
-            >
-              <tr.icon className="size-3" /> {tr.label}
-            </li>
-          ))}
-        </ul>
-
-        <div className="mt-auto pt-6">{children}</div>
-      </div>
-    </article>
-  );
-}
-
-/* ── Plans still going ────────────────────────────────────────────────── */
-
-function PlanningRunRow({
-  id,
-  title,
-  createdAt,
-  label,
-}: {
-  id: string;
-  title: string;
-  createdAt: string | null;
-  label: string | null | undefined;
-}) {
-  const elapsed = useElapsed(createdAt, true);
-  return (
-    <Link
-      to="/workflows/new/ai"
-      search={{ run: id }}
-      className="group flex items-center gap-3 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2.5 transition hover:border-primary/50 hover:bg-primary/10"
-    >
-      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/15">
-        <Loader2 className="size-3.5 animate-spin text-primary" />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs font-medium text-foreground">{title}</span>
-        <span className="block truncate text-[11px] text-muted-foreground">
-          {label ?? "Starting…"}
-        </span>
-      </span>
-      <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-        {formatElapsed(elapsed)}
-      </span>
-      <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-        Watch <ArrowRight className="size-3 transition group-hover:translate-x-0.5" />
-      </span>
-    </Link>
-  );
-}
-
 /* ── At a glance ──────────────────────────────────────────────────────── */
 
-const COMPARE: Array<{ label: string; values: [string, string, string] }> = [
+const COMPARE: CompareRow[] = [
   { label: "What you provide", values: ["One sentence", "Every step", "What differs"] },
   {
     label: "Creates missing agents & activities",
@@ -417,34 +217,6 @@ const COMPARE_HEAD = [
   { label: "Builder", className: "text-cyan" },
   { label: "Copy", className: "text-emerald" },
 ];
-
-function AtAGlance() {
-  return (
-    <section className="glass overflow-hidden rounded-2xl">
-      <div className="grid grid-cols-[1.4fr_repeat(3,1fr)] gap-2 border-b border-border/60 bg-background/40 px-5 py-3 text-[11px] font-semibold uppercase">
-        <span className="text-muted-foreground">At a glance</span>
-        {COMPARE_HEAD.map((h) => (
-          <span key={h.label} className={h.className}>
-            {h.label}
-          </span>
-        ))}
-      </div>
-      {COMPARE.map((row) => (
-        <div
-          key={row.label}
-          className="grid grid-cols-[1.4fr_repeat(3,1fr)] items-center gap-2 border-b border-border/40 px-5 py-2.5 text-xs last:border-b-0"
-        >
-          <span className="text-muted-foreground">{row.label}</span>
-          {row.values.map((v, i) => (
-            <span key={i} className="font-medium text-foreground">
-              {v}
-            </span>
-          ))}
-        </div>
-      ))}
-    </section>
-  );
-}
 
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
@@ -471,173 +243,148 @@ function NewWorkflowPage() {
   );
 
   return (
-    <div className="relative mx-auto max-w-6xl px-6 pt-6 pb-12">
-      {/* backdrop */}
-      <div
-        className="grid-backdrop pointer-events-none absolute inset-x-0 top-0 h-[28rem]"
-        style={{
-          maskImage: "radial-gradient(70% 60% at 50% 25%, black, transparent)",
-          WebkitMaskImage: "radial-gradient(70% 60% at 50% 25%, black, transparent)",
-        }}
-      />
-      <div
-        className="pointer-events-none absolute top-0 left-1/2 h-64 w-[44rem] -translate-x-1/2 rounded-full opacity-20 blur-3xl"
-        style={{
-          background: "linear-gradient(90deg, var(--purple), var(--cyan) 50%, var(--emerald))",
-        }}
-      />
+    <CreatePage
+      backTo="/workflows"
+      backLabel="All workflows"
+      icon={GitBranch}
+      kicker="New workflow"
+      title={
+        <>
+          How do you want to <span className="text-gradient-brand">build</span> it?
+        </>
+      }
+      description="Three ways in, one result — a validated workflow the Mistral worker can run. You can switch to the builder at any point to change it by hand."
+    >
+      {planning.length > 0 ? (
+        <section className="mx-auto mt-8 max-w-3xl space-y-2">
+          <h2 className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground uppercase">
+            <span className="pulse-dot size-1.5 rounded-full bg-primary text-primary" /> Still
+            planning ({planning.length})
+          </h2>
+          <div className="grid grid-cols-1 gap-2">
+            {planning.map((r) => (
+              <LiveRunRow
+                to="/workflows/new/ai"
+                key={r.id}
+                id={r.id}
+                title={r.title}
+                createdAt={r.created_at}
+                label={r.progress?.label}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
 
-      <div className="relative">
-        <Button variant="ghost" size="sm" asChild className="-ml-2 text-muted-foreground">
-          <Link to="/workflows">
-            <ArrowLeft className="size-3.5" /> All workflows
-          </Link>
-        </Button>
+      {/* ── The three paths ── */}
+      <div className="mt-10 grid gap-5 lg:grid-cols-3">
+        <PathCard
+          tone="purple"
+          step="01"
+          icon={Sparkles}
+          kicker="AI planner"
+          title="Describe the goal"
+          description="Say what you want in plain words. The planner picks the steps, reuses or builds the agents and activities, wires the data and publishes."
+          art={<PlannerArt />}
+          recommended
+          traits={[
+            { icon: Clock, label: "1–3 min" },
+            { icon: Bot, label: "Builds what's missing" },
+            { icon: Rocket, label: "Published" },
+          ]}
+        >
+          <Button asChild className="w-full bg-purple text-white hover:bg-purple/90">
+            <Link to="/workflows/new/ai">
+              Open the planner <ArrowRight className="size-4" />
+            </Link>
+          </Button>
+        </PathCard>
 
-        {/* ── Hero ── */}
-        <header className="mx-auto mt-4 max-w-3xl text-center">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-semibold text-primary">
-            <GitBranch className="size-3" /> New workflow
-          </span>
-          <h1 className="mt-4 font-display text-3xl leading-tight font-bold text-foreground sm:text-[2.6rem]">
-            How do you want to <span className="text-gradient-brand">build</span> it?
-          </h1>
-          <p className="mx-auto mt-3 max-w-xl text-sm text-muted-foreground sm:text-base">
-            Three ways in, one result — a validated workflow the Mistral worker can run. You can
-            switch to the builder at any point to change it by hand.
-          </p>
-        </header>
+        <PathCard
+          tone="cyan"
+          step="02"
+          icon={Wrench}
+          kicker="Visual builder"
+          title="Build it on a canvas"
+          description="Drag agents, activities and integrations from the palette and connect them yourself — for when you already know the shape."
+          art={<BuilderArt />}
+          traits={[
+            { icon: MousePointer2, label: "Drag & connect" },
+            { icon: ShieldCheck, label: "Live validation" },
+            { icon: FilePen, label: "Draft first" },
+          ]}
+        >
+          <Button
+            asChild
+            variant="outline"
+            className="w-full border-cyan/40 text-cyan hover:bg-cyan/10 hover:text-cyan"
+          >
+            <Link to="/workflows/new/visual">
+              Open the builder <ArrowRight className="size-4" />
+            </Link>
+          </Button>
+        </PathCard>
 
-        {planning.length > 0 ? (
-          <section className="mx-auto mt-8 max-w-3xl space-y-2">
-            <h2 className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground uppercase">
-              <span className="pulse-dot size-1.5 rounded-full bg-primary text-primary" /> Still
-              planning ({planning.length})
-            </h2>
-            <div className="grid gap-2">
-              {planning.map((r) => (
-                <PlanningRunRow
-                  key={r.id}
-                  id={r.id}
-                  title={r.title}
-                  createdAt={r.created_at}
-                  label={r.progress?.label}
+        <PathCard
+          tone="emerald"
+          step="03"
+          icon={Copy}
+          kicker="From a template"
+          title="Copy a workflow"
+          description="Start from something that already works. Its steps, wiring and inputs open in the builder under a new name."
+          art={<CopyArt />}
+          traits={[
+            { icon: Layers, label: "Keeps wiring" },
+            { icon: Zap, label: "Seconds to start" },
+            { icon: Lock, label: "Original untouched" },
+          ]}
+        >
+          <div className="flex gap-2">
+            <Select value={source} onValueChange={setSource}>
+              <SelectTrigger className="h-9 min-w-0 flex-1 rounded-lg border-border/60 bg-background-elevated text-xs">
+                <SelectValue
+                  placeholder={
+                    workflows.isLoading
+                      ? "Loading workflows…"
+                      : copyable.length
+                        ? "Choose a workflow"
+                        : "No workflows yet"
+                  }
                 />
-              ))}
-            </div>
-          </section>
-        ) : null}
-
-        {/* ── The three paths ── */}
-        <div className="mt-10 grid gap-5 lg:grid-cols-3">
-          <PathCard
-            tone="purple"
-            step="01"
-            icon={Sparkles}
-            kicker="AI planner"
-            title="Describe the goal"
-            description="Say what you want in plain words. The planner picks the steps, reuses or builds the agents and activities, wires the data and publishes."
-            art={<PlannerArt />}
-            recommended
-            traits={[
-              { icon: Clock, label: "1–3 min" },
-              { icon: Bot, label: "Builds what's missing" },
-              { icon: Rocket, label: "Published" },
-            ]}
-          >
-            <Button asChild className="w-full bg-purple text-white hover:bg-purple/90">
-              <Link to="/workflows/new/ai">
-                Open the planner <ArrowRight className="size-4" />
-              </Link>
-            </Button>
-          </PathCard>
-
-          <PathCard
-            tone="cyan"
-            step="02"
-            icon={Wrench}
-            kicker="Visual builder"
-            title="Build it on a canvas"
-            description="Drag agents, activities and integrations from the palette and connect them yourself — for when you already know the shape."
-            art={<BuilderArt />}
-            traits={[
-              { icon: MousePointer2, label: "Drag & connect" },
-              { icon: ShieldCheck, label: "Live validation" },
-              { icon: FilePen, label: "Draft first" },
-            ]}
-          >
-            <Button
-              asChild
-              variant="outline"
-              className="w-full border-cyan/40 text-cyan hover:bg-cyan/10 hover:text-cyan"
-            >
-              <Link to="/workflows/new/visual">
-                Open the builder <ArrowRight className="size-4" />
-              </Link>
-            </Button>
-          </PathCard>
-
-          <PathCard
-            tone="emerald"
-            step="03"
-            icon={Copy}
-            kicker="From a template"
-            title="Copy a workflow"
-            description="Start from something that already works. Its steps, wiring and inputs open in the builder under a new name."
-            art={<CopyArt />}
-            traits={[
-              { icon: Layers, label: "Keeps wiring" },
-              { icon: Zap, label: "Seconds to start" },
-              { icon: Lock, label: "Original untouched" },
-            ]}
-          >
-            <div className="flex gap-2">
-              <Select value={source} onValueChange={setSource}>
-                <SelectTrigger className="h-9 min-w-0 flex-1 rounded-lg border-border/60 bg-background-elevated text-xs">
-                  <SelectValue
-                    placeholder={
-                      workflows.isLoading
-                        ? "Loading workflows…"
-                        : copyable.length
-                          ? "Choose a workflow"
-                          : "No workflows yet"
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent className="max-h-72 rounded-lg border-border-strong bg-popover/95 backdrop-blur-xl">
-                  {copyable.map((w) => (
-                    <SelectItem key={w.name} value={w.name} className="text-xs">
-                      <span className="flex items-center gap-2">
-                        <GitBranch className="size-3 text-muted-foreground" />
-                        <span className="truncate">{w.name}</span>
-                        <span className="text-[10px] text-muted-foreground">
-                          {w.steps.length} steps
-                          {w.created_at ? ` · ${formatRelative(w.created_at)}` : ""}
-                        </span>
+              </SelectTrigger>
+              <SelectContent className="max-h-72 rounded-lg border-border-strong bg-popover/95 backdrop-blur-xl">
+                {copyable.map((w) => (
+                  <SelectItem key={w.name} value={w.name} className="text-xs">
+                    <span className="flex items-center gap-2">
+                      <GitBranch className="size-3 text-muted-foreground" />
+                      <span className="truncate">{w.name}</span>
+                      <span className="text-[10px] text-muted-foreground">
+                        {w.steps.length} steps
+                        {w.created_at ? ` · ${formatRelative(w.created_at)}` : ""}
                       </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                variant="outline"
-                aria-label="Copy and edit"
-                className="border-emerald/40 text-emerald hover:bg-emerald/10 hover:text-emerald"
-                disabled={!source}
-                onClick={() =>
-                  void navigate({ to: "/workflows/new/visual", search: { from: source } })
-                }
-              >
-                Copy <ArrowRight className="size-4" />
-              </Button>
-            </div>
-          </PathCard>
-        </div>
-
-        <div className="mt-8 hidden md:block">
-          <AtAGlance />
-        </div>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              variant="outline"
+              aria-label="Copy and edit"
+              className="border-emerald/40 text-emerald hover:bg-emerald/10 hover:text-emerald"
+              disabled={!source}
+              onClick={() =>
+                void navigate({ to: "/workflows/new/visual", search: { from: source } })
+              }
+            >
+              Copy <ArrowRight className="size-4" />
+            </Button>
+          </div>
+        </PathCard>
       </div>
-    </div>
+
+      <div className="mt-8 hidden md:block">
+        <AtAGlance head={COMPARE_HEAD} rows={COMPARE} />
+      </div>
+    </CreatePage>
   );
 }

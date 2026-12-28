@@ -567,6 +567,9 @@ app.include_router(knowledge_routes.router, prefix=settings.API_PREFIX)
 from app.routes import industry_knowledge as industry_knowledge_routes  # noqa: E402
 app.include_router(industry_knowledge_routes.router, prefix=settings.API_PREFIX)
 
+from app.routes import business_rules as business_rules_routes  # noqa: E402
+app.include_router(business_rules_routes.router, prefix=settings.API_PREFIX)
+
 from app.routes import reviews as reviews_routes  # noqa: E402
 app.include_router(reviews_routes.router, prefix=settings.API_PREFIX)
 

@@ -65,6 +65,10 @@ SECTIONS = [
             "How uploaded industry documents and packs are read: the largest file, how much of "
             "a document is read, the model that extracts facts, and whether they wait for review.",
             "box", "industry"),
+    Section("business_rules", "Business rules",
+            "Whether plans fetch the business rules that match their use case, how many reach each "
+            "build, decision and piece of code, and how rules extracted from documents are approved.",
+            "scale", "industry"),
     # ── Vault & build prerequisites ────────────────────────────────────
     Section("vault", "Vault behaviour",
             "How stored credentials are protected, shown, kept and handed to the code that "
@@ -977,6 +981,39 @@ DEFS: list[SettingDef] = [
                type="int", minimum=0, maximum=12, unit="items", impact=("Tool & activity code",),
                used_in=("knowledge/industry.py — code_items",)),
 
+    # ── Business rules ─────────────────────────────────────────────────
+    SettingDef("BUSINESS_RULES_MODE", "business_rules", "Use business rules in planning",
+               "Auto: every agent and workflow plan fetches the approved rules of the industry, "
+               "domain, process and subprocess its request matches. Off: plans are made without them.",
+               type="enum", options=("auto", "off"),
+               option_labels=(("auto", "Auto — rules that match the use case"), ("off", "Off")),
+               impact=("Agent creation", "Workflow planning", "Refine with AI", "Tool & activity code"),
+               used_in=("knowledge/industry.py — resolve",)),
+    SettingDef("BUSINESS_RULES_PACK_SIZE", "business_rules", "Rules per build",
+               "How many of the best-matching rules one build takes into account.",
+               type="int", minimum=1, maximum=200, unit="rules",
+               impact=("Agent creation", "Workflow planning"),
+               used_in=("knowledge/industry.py — select_all",)),
+    SettingDef("BUSINESS_RULES_VIEW_SIZE", "business_rules", "Rules per decision",
+               "The most rules shown to any one planning decision.",
+               type="int", minimum=1, maximum=40, unit="rules",
+               impact=("Agent creation", "Workflow planning"),
+               used_in=("knowledge/industry.py — view_items",)),
+    SettingDef("BUSINESS_RULES_CODE_ITEMS", "business_rules", "Rules per tool or activity",
+               "The most rules one tool or activity's code is written against.",
+               type="int", minimum=0, maximum=20, unit="rules", impact=("Tool & activity code",),
+               used_in=("knowledge/industry.py — code_items",)),
+    SettingDef("BUSINESS_RULES_FROM_PROCESSES", "business_rules", "Extract from process documents",
+               "On: a process document is read for business rules when it becomes the active version "
+               "of its process. A newer version replaces the rules of the one before it.",
+               type="bool", impact=("Processes", "Business rules"),
+               used_in=("knowledge/business_rules.py — schedule_document",)),
+    SettingDef("BUSINESS_RULES_AUTO_APPROVE", "business_rules", "Auto-approve checked rules",
+               "On: a rule extracted with high confidence, whose quote and numbers are found in the "
+               "document, is used by plans at once; the others wait for review. Off: every "
+               "extracted rule waits for review.", type="bool", impact=("Business rules",),
+               used_in=("knowledge/business_rules.py — distil_source",)),
+
     # ── Industry documents ─────────────────────────────────────────────
     SettingDef("INDUSTRY_AUTO_APPROVE", "industry_sources", "Auto-approve extracted facts",
                "Off: facts extracted from an uploaded document wait for review on the Industry "
@@ -984,7 +1021,7 @@ DEFS: list[SettingDef] = [
                "Structured packs are always imported as approved.", type="bool",
                impact=("Industry documents",), used_in=("knowledge/industry_ingest.py — distil_source",)),
     SettingDef("INDUSTRY_SOURCE_MAX_MB", "industry_sources", "Max document size",
-               "Largest file accepted on the Industry knowledge page.",
+               "Largest file accepted in the Catalog's Industry knowledge.",
                type="int", minimum=1, maximum=500, unit="MB", impact=("Industry documents",),
                used_in=("routes/industry_knowledge.py — add_source",)),
     SettingDef("INDUSTRY_MAX_EXCERPTS", "industry_sources", "Excerpts read per document",
@@ -1410,13 +1447,16 @@ DEFS: list[SettingDef] = [
                "Whether the navigation opens as an icon rail or fully expanded.", type="bool",
                default=True, impact=("Sidebar",), used_in=("frontend routes/__root.tsx",)),
     SettingDef("UI_NAV_LAYOUT", "ui_layout", "Navigation menu",
-               "Order of the sidebar's pages, which are shown, and what each feature is called. "
-               "Drag to reorder; switch a page off to hide it from the sidebar — it still opens "
+               "The sidebar's sections, the pages in each, which pages are shown, and what each "
+               "feature is called. Add, rename, reorder or delete sections and move any page to "
+               "any of them; switch a page off to hide it from the sidebar — it still opens "
                "from a link; the pencil renames a feature's sidebar label, page title, page "
-               "description and browser tab name. Empty: the built-in menu and texts.",
+               "description and browser tab name. Also in the admin console, under Navigation "
+               "menu. Empty: the built-in menu and texts.",
                type="json", default="",
                impact=("Sidebar", "Page titles", "Browser tab titles"),
                used_in=("frontend components/layout/nav-items.ts",
+                        "frontend routes/admin.navigation.tsx",
                         "frontend components/layout/FeatureText.tsx")),
     SettingDef("UI_TOAST_POSITION", "ui_layout", "Notification position",
                "Where success and error notifications appear.", type="enum",
@@ -1439,10 +1479,6 @@ DEFS: list[SettingDef] = [
                type="int", default=30, minimum=5, maximum=3600, unit="seconds",
                impact=("Sidebar status indicator",),
                used_in=("frontend components/layout/HealthIndicator.tsx",)),
-    SettingDef("UI_HEALTH_PAGE_POLL_SECONDS", "ui_behavior", "Health page refresh",
-               "How often the Health page refreshes service status.",
-               type="int", default=15, minimum=5, maximum=3600, unit="seconds",
-               impact=("Health page",), used_in=("frontend routes/health.tsx",)),
 ]
 
 _ROUTE_JOBS = {
@@ -1781,6 +1817,15 @@ EFFECTS: dict[str, tuple[str, str]] = {
     "INDUSTRY_CODE_ITEMS": (
         "0: tool and activity code gets no industry knowledge.",
         "Up to 12 items per specification."),
+    "BUSINESS_RULES_PACK_SIZE": (
+        "One rule per build — only the single best match is used.",
+        "Up to 200 rules considered per build; each decision still sees its own few."),
+    "BUSINESS_RULES_VIEW_SIZE": (
+        "Each decision sees one business rule — others may be missed.",
+        "Up to 40 rules per decision — long prompts, more to follow."),
+    "BUSINESS_RULES_CODE_ITEMS": (
+        "0: tool and activity code gets no business rules.",
+        "Up to 20 rules per specification."),
     "INDUSTRY_SOURCE_MAX_MB": (
         "Files over 1 MB are refused — most PDFs of regulations will not fit.",
         "Files up to 500 MB are accepted; very large ones take minutes to read."),
@@ -1805,9 +1850,6 @@ EFFECTS: dict[str, tuple[str, str]] = {
     "UI_HEALTH_POLL_SECONDS": (
         "Status checked every 5 s — current, but constant requests.",
         "Status checked hourly — the indicator can be badly out of date."),
-    "UI_HEALTH_PAGE_POLL_SECONDS": (
-        "Health page refreshes every 5 s.",
-        "Health page refreshes hourly — reload it to see changes."),
 }
 
 #: Every model route's timeout (one per route) shares these.
@@ -1829,7 +1871,9 @@ def _with_effects(defs: list[SettingDef]) -> list[SettingDef]:
 
 
 def all_defs() -> list[SettingDef]:
-    return _with_effects(DEFS + _route_defs())
+    from app.app_settings.levels import with_level
+
+    return [with_level(d) for d in _with_effects(DEFS + _route_defs())]
 
 
 #: Settings the frontend reads from /settings/public.

@@ -64,6 +64,8 @@ import {
 } from "@/components/pipeline/usePipelineRun";
 import { formatElapsed } from "@/components/runs/runMeta";
 import { stopRun, trackStartedRun } from "@/lib/runs/connections";
+import { rulesLayerOpen } from "@/components/business-rules/BusinessRulesCard";
+import type { FetchedBusinessRules } from "@/api/businessRules";
 import { useElapsed, useRunReducer, useRunView, useTrackedRun } from "@/lib/runs/useRun";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -144,6 +146,15 @@ function reducePlanner(view: PlannerView, event: SSEEvent): PlannerView {
   if (PLANNER_CARD_EVENTS.has(event.type)) {
     const parsed = parseEventData<unknown>(event);
     if (typeof parsed === "string") return view;
+    // Sent again, whole, each time a decision uses a rule: only the last one counts.
+    if (event.type === "business_rules_applied")
+      return {
+        ...view,
+        steps: [
+          ...view.steps.filter((s) => s.type !== event.type),
+          { id: event.type, type: event.type, content: parsed },
+        ],
+      };
     return { ...view, steps: withStep(event.type as PlannerStepType, parsed) };
   }
 
@@ -858,6 +869,10 @@ function AiPlannerPage() {
                           activeNote={pipeline.activeNote}
                           activeFraction={pipeline.activeFraction}
                           rewinds={pipeline.rewinds}
+                          openLayers={rulesLayerOpen(
+                            steps.find((s) => s.type === "business_rules")?.content as
+                              FetchedBusinessRules | undefined,
+                          )}
                           cards={layerCards}
                           raw={layerRaw}
                         />

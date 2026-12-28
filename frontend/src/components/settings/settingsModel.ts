@@ -3,6 +3,48 @@ import type { CatalogModel, SettingItem, SettingsSection, SettingValue } from "@
 /** Draft and override keys: the same key can exist on both services. */
 export const draftKey = (s: Pick<SettingItem, "target" | "key">) => `${s.target}:${s.key}`;
 
+export type SettingLevel = "platform" | "workspace";
+export type LevelFilter = "all" | SettingLevel;
+
+export const levelOf = (item: SettingItem): SettingLevel => item.scope ?? "platform";
+
+/** Changed on this page, for whom the page shows: the platform, or the picked workspaces. */
+export const isCustom = (item: SettingItem) =>
+  !item.locked && (item.source === "override" || item.source === "workspace");
+
+/** "A", "A and B", "A, B and 3 more". */
+export function listNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length <= 3) return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+}
+
+/** The value a workspace uses: its own, else the platform's. */
+export const valueIn = (item: SettingItem, workspaceId: string): SettingValue => {
+  const own = item.workspace_values ?? {};
+  return workspaceId in own ? (own[workspaceId] ?? null) : item.value;
+};
+
+/**
+ * A setting as the picked workspaces have it: their value (none when they
+ * differ), and the platform's as what a reset returns to. No workspaces: as is.
+ */
+export function inScope(item: SettingItem, workspaceIds: string[]): SettingItem {
+  const [first, ...rest] = workspaceIds;
+  if (first === undefined) return item;
+  if (levelOf(item) === "platform") return { ...item, editable: false, locked: true };
+  const value = valueIn(item, first);
+  const mixed = rest.some((id) => !sameValue(valueIn(item, id), value));
+  const own = workspaceIds.some((id) => id in (item.workspace_values ?? {}));
+  return {
+    ...item,
+    value: mixed ? null : value,
+    mixed,
+    default: item.value,
+    source: own ? "workspace" : "inherited",
+  };
+}
+
 /** Capability a setting asks for → the catalog flag that satisfies it. */
 const CAPABILITY_FLAG: Record<string, string> = {
   chat: "completion_chat",

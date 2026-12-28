@@ -281,6 +281,38 @@ EFFECTS: dict[str, tuple[str, str]] = {
         "8 GB per execution — a single tool can starve the container."),
 }
 
+#: Settings with one value for everyone, and why; the Settings page shows it. The
+#: rest are read while working for one workspace (app.workspace_key), which may
+#: have its own value. Anything .env-only or read at start is platform level too.
+_HOST = "It protects the machine every workspace's code runs on."
+_SHARED_TOOLS = "Tools are shared by every workspace."
+PLATFORM_KEYS = {
+    "AUTO_APPROVE_DYNAMIC_TOOLS": _SHARED_TOOLS,
+    "SECRETS_ALLOWLIST": _SHARED_TOOLS,
+    "SYNTHESIS_LIVE_SANDBOX": _HOST,
+    "SYNTHESIS_LIVE_SANDBOX_IMAGE": _HOST,
+    "SYNTHESIS_LIVE_SANDBOX_TIMEOUT": _HOST,
+    "SANDBOX_TIMEOUT_SECONDS": _HOST,
+    "SANDBOX_MEMORY_MB": _HOST,
+    "RUNNER_URL": "Every workspace's code is tested in the same step runner.",
+    "LEGACY_ACTIVITIES_IN_PROCESS": _HOST,
+}
+
+
+def _with_level(defn: SettingDef) -> SettingDef:
+    from dataclasses import replace
+
+    if not defn.editable or defn.type == "secret":
+        return replace(defn, scope_reason="Set in the deployment's environment (.env), "
+                                          "not on this page.")
+    if defn.apply == "restart":
+        return replace(defn, scope_reason="Read once when the service starts, and every "
+                                          "workspace uses the same service.")
+    if defn.key in PLATFORM_KEYS:
+        return replace(defn, scope_reason=PLATFORM_KEYS[defn.key])
+    return replace(defn, scope="workspace")
+
+
 #: Every model route's timeout shares these.
 ROUTE_TIMEOUT_EFFECT = (
     "5 s — a reasoning model rarely answers in time; calls fail or fall back.",
@@ -296,7 +328,7 @@ def all_defs() -> list[SettingDef]:
             ROUTE_TIMEOUT_EFFECT if d.key.startswith("ROUTE_") and d.key.endswith("_TIMEOUT_MS")
             else None)
         out.append(replace(d, low_effect=effect[0], high_effect=effect[1]) if effect else d)
-    return out
+    return [_with_level(d) for d in out]
 
 
 def _code_guard(role: str) -> dict:
@@ -349,7 +381,14 @@ def get_store() -> SettingsStore:
     if _store is None:
         path = os.environ.get("RUNTIME_SETTINGS_PATH") or os.path.join("db", "runtime_settings.json")
         _store = SettingsStore(SECTIONS, all_defs(), path, target="tool_service")
+        _store.workspace_of = _current_workspace
     return _store
+
+
+def _current_workspace() -> Optional[str]:
+    from app.workspace_key import current_workspace_id
+
+    return current_workspace_id()
 
 
 def apply_overrides(settings_obj: Any) -> None:
@@ -357,8 +396,14 @@ def apply_overrides(settings_obj: Any) -> None:
 
 
 def override(key: str) -> Optional[str]:
+    from app.runtime_config import MISSING
+
     store = get_store()
-    if key not in store.defs or not store.is_saved(key):
+    if key not in store.defs:
         return None
-    value = store.value(key)
+    value = store.workspace_value(key)
+    if value is MISSING:
+        if not store.is_saved(key):
+            return None
+        value = store.value(key)
     return None if value is None else str(value)

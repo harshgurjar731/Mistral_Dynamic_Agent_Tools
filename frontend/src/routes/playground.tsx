@@ -1,12 +1,12 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { FeatureTitle } from "@/components/layout/FeatureText";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, MessageSquare, Settings2, Sparkles, X } from "lucide-react";
+import { MessageSquare, Plus, Settings2, Sparkles, X } from "lucide-react";
 import { z } from "zod";
 import { toast } from "@/lib/notify";
 import { createSSEStream, parseEventData } from "@/api/sse";
 import { Composer } from "@/components/chat/Composer";
 import { MessageList } from "@/components/chat/MessageList";
+import { PlaygroundHome } from "@/components/chat/PlaygroundHome";
 import {
   AttachmentButton,
   PendingAttachments,
@@ -43,12 +43,12 @@ export const Route = createFileRoute("/playground")({
       { title: "Playground — Agentic AI Design Patterns" },
       {
         name: "description",
-        content: "Raw chat-completions playground, bypassing the orchestrator.",
+        content: "Chat with any model, or start building an agent or a workflow.",
       },
       { property: "og:title", content: "Playground — Agentic AI Design Patterns" },
       {
         property: "og:description",
-        content: "Raw chat-completions playground, bypassing the orchestrator.",
+        content: "Chat with any model, or start building an agent or a workflow.",
       },
     ],
   }),
@@ -116,6 +116,7 @@ function PlaygroundPage() {
 
   const stopRef = useRef<(() => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -239,6 +240,42 @@ function PlaygroundPage() {
   const hasMessages = activeSession && activeSession.messages.length > 0;
   const activeModel = modelChoices.find((m) => m.value === model);
 
+  // In the middle of the landing view until the first message, then docked.
+  const composer = (
+    <div ref={composerRef}>
+      <Composer
+        autoFocus
+        value={input}
+        onChange={setInput}
+        onSubmit={submit}
+        onStop={() => {
+          stopRef.current?.();
+          setIsProcessing(false);
+        }}
+        isProcessing={isProcessing}
+        placeholder="Send a message…"
+        allowEmpty={attachments.length > 0}
+        above={
+          <PendingAttachments
+            attachments={attachments}
+            support={support}
+            onRemove={(id) => setAttachments((a) => a.filter((x) => x.upload_id !== id))}
+          />
+        }
+        leading={
+          <AttachmentButton
+            attachments={attachments}
+            onAdd={(a) => setAttachments((list) => [...list, a])}
+            uploading={uploading}
+            setUploading={setUploading}
+            support={support}
+            disabled={isProcessing}
+          />
+        }
+      />
+    </div>
+  );
+
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
       {/* ── Top Bar ── */}
@@ -276,22 +313,32 @@ function PlaygroundPage() {
           />
         </div>
 
-        <div className="h-5 w-px bg-border/60" />
+        {hasMessages ? <div className="h-5 w-px bg-border/60" /> : null}
 
-        {/* Title */}
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
-            {activeSession?.title || (
-              <FeatureTitle route="/playground" gradient={false}>
-                Playground
-              </FeatureTitle>
-            )}
-          </h1>
+        {/* Title: the landing view has its own heading */}
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {hasMessages ? (
+            <>
+              <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
+                {activeSession.title}
+              </h1>
+              <button
+                type="button"
+                onClick={() => void navigate({ search: {} })}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-muted-foreground transition hover:bg-surface-hover hover:text-foreground"
+              >
+                <Plus className="size-3.5" /> New chat
+              </button>
+            </>
+          ) : null}
         </div>
 
         {/* Right: Model badge + Settings */}
         <div className="flex items-center gap-2">
-          <span className="hidden items-center gap-1.5 rounded-lg border border-blue/20 bg-blue/8 px-2 py-1 text-[10px] font-medium text-blue sm:inline-flex">
+          <span
+            title="The model that answers. Change it in Settings."
+            className="hidden items-center gap-1.5 rounded-lg border border-blue/20 bg-blue/8 px-2.5 py-1.5 text-xs font-medium text-blue sm:inline-flex"
+          >
             <Sparkles className="size-3" />
             {activeModel?.label ?? model}
           </span>
@@ -318,39 +365,15 @@ function PlaygroundPage() {
           {/* Messages */}
           <div className="custom-scrollbar flex-1 overflow-y-auto">
             {!hasMessages ? (
-              <div className="flex h-full flex-col items-center justify-center px-6 pb-16">
-                <div className="relative mb-6">
-                  <div
-                    className="absolute -inset-8 rounded-full opacity-15 blur-2xl"
-                    style={{ background: "var(--gradient-brand)" }}
-                  />
-                  <div className="relative grid size-14 place-items-center rounded-2xl border border-border/60 glass">
-                    <Bot className="size-6 text-primary" />
-                  </div>
-                </div>
-                <h2 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                  Start a <span className="text-gradient-brand">conversation.</span>
-                </h2>
-                <p className="mt-2 max-w-sm text-center text-sm leading-relaxed text-muted-foreground">
-                  Send a message below to begin. Use Settings to adjust model and parameters.
-                </p>
-                <div className="mt-6 flex flex-wrap justify-center gap-2">
-                  {[
-                    "Explain quantum computing",
-                    "Write a Python sort function",
-                    "Translate to French",
-                  ].map((hint) => (
-                    <button
-                      key={hint}
-                      type="button"
-                      onClick={() => setInput(hint)}
-                      className="rounded-xl border border-border/60 px-3 py-1.5 text-xs text-muted-foreground transition hover:border-primary/30 hover:bg-surface-hover hover:text-foreground"
-                    >
-                      {hint}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <PlaygroundHome
+                composer={composer}
+                sessions={generalSessions}
+                onPrompt={(text) => {
+                  setInput(text);
+                  composerRef.current?.querySelector("textarea")?.focus();
+                }}
+                onOpenSession={handleSelect}
+              />
             ) : (
               <div className="mx-auto w-full max-w-3xl px-6 py-6">
                 <MessageList messages={activeSession!.messages} />
@@ -359,40 +382,12 @@ function PlaygroundPage() {
             )}
           </div>
 
-          {/* Composer */}
-          <div className="border-t border-border bg-background/80 px-4 py-3 backdrop-blur-md sm:px-6">
-            <div className="mx-auto max-w-3xl">
-              <Composer
-                value={input}
-                onChange={setInput}
-                onSubmit={submit}
-                onStop={() => {
-                  stopRef.current?.();
-                  setIsProcessing(false);
-                }}
-                isProcessing={isProcessing}
-                placeholder="Send a message…"
-                allowEmpty={attachments.length > 0}
-                above={
-                  <PendingAttachments
-                    attachments={attachments}
-                    support={support}
-                    onRemove={(id) => setAttachments((a) => a.filter((x) => x.upload_id !== id))}
-                  />
-                }
-                leading={
-                  <AttachmentButton
-                    attachments={attachments}
-                    onAdd={(a) => setAttachments((list) => [...list, a])}
-                    uploading={uploading}
-                    setUploading={setUploading}
-                    support={support}
-                    disabled={isProcessing}
-                  />
-                }
-              />
+          {/* Composer, docked under the conversation */}
+          {hasMessages ? (
+            <div className="border-t border-border bg-background/80 px-4 py-3 backdrop-blur-md sm:px-6">
+              <div className="mx-auto max-w-3xl">{composer}</div>
             </div>
-          </div>
+          ) : null}
         </div>
 
         {/* ── Settings Panel ── */}

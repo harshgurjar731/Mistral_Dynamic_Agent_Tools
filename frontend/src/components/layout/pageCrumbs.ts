@@ -123,6 +123,12 @@ export function routeCrumbs(pathname: string, base: string): Crumb[] {
       ...parts.slice(1).map((p) => ({ label: word(p) })),
     ];
   }
+  if (base === "/agents" && parts[0] === "new") {
+    return [
+      { label: "New agent", to: parts[1] ? "/agents/new" : undefined },
+      ...(parts[1] ? [{ label: "Design with AI" }] : []),
+    ];
+  }
   if (base === "/mcp")
     return [{ label: parts[0]! }, ...parts.slice(1).map((p) => ({ label: word(p) }))];
   if (base === "/remote-servers" && parts[0] === "new") return [{ label: "New server" }];

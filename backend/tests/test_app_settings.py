@@ -170,6 +170,16 @@ def test_nav_layout_is_a_public_ui_setting():
     assert json.loads(get_store().value("UI_NAV_LAYOUT"))["hidden"] == ["/logs"]
 
 
+def test_nav_layout_keeps_custom_sections_and_their_order():
+    layout = {"sections": [{"id": "s-ops", "label": "Équipe Ops", "pages": ["/logs", "/agents"]},
+                           {"id": "build", "label": "Create", "pages": ["/"]}],
+              "hidden": []}
+    get_store().update({"UI_NAV_LAYOUT": json.dumps(layout)})
+    assert json.loads(get_store().value("UI_NAV_LAYOUT")) == layout
+    get_store().update({"UI_NAV_LAYOUT": ""})
+    assert get_store().value("UI_NAV_LAYOUT") == ""
+
+
 def test_tier_labels_resolve_to_configured_models():
     get_store().update({"AGENT_MODEL_SMALL": "ministral-8b-latest",
                         "DEFAULT_AGENT_MODEL": "mistral-medium-latest"})

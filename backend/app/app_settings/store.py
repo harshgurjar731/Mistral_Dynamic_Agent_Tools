@@ -24,9 +24,16 @@ def get_store() -> SettingsStore:
 
         path = os.environ.get("RUNTIME_SETTINGS_PATH") or _DEFAULT_PATH
         _store = SettingsStore(SECTIONS, all_defs(), path, target="backend")
+        _store.workspace_of = _current_workspace
         _store.on_change(["TOOL_SERVICE_URL"], _retarget_tool_service)
         _store.on_change(["NEO4J_URI", "NEO4J_USER", "NEO4J_DATABASE"], _reconnect_graph)
     return _store
+
+
+def _current_workspace() -> Optional[str]:
+    from app.auth.context import current_workspace_id
+
+    return current_workspace_id()
 
 
 # Hooks: rebuild what was built once from a value, so the change is live.
@@ -57,9 +64,16 @@ def apply_overrides(settings_obj: Any) -> None:
 
 
 def override(key: str) -> Optional[str]:
-    """A value saved on the Settings page (override or saved default) as a string, for readers that only know env vars."""
+    """A value saved on the Settings page (the caller's workspace's own, an override or a
+    saved default) as a string, for readers that only know env vars."""
+    from app.app_settings.core import MISSING
+
     store = get_store()
-    if key not in store.defs or not store.is_saved(key):
+    if key not in store.defs:
         return None
-    value = store.value(key)
+    value = store.workspace_value(key)
+    if value is MISSING:
+        if not store.is_saved(key):
+            return None
+        value = store.value(key)
     return None if value is None else str(value)

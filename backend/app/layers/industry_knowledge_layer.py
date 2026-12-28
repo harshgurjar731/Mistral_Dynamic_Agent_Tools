@@ -8,6 +8,10 @@ use both what inventory matched and what process knowledge found:
   narrows agents with), plus the domain of the process document in use. Each
   is widened to the nodes above it (what it inherits) and, when Settings
   allow, the nodes below it that match the request.
+* **Business rules** — the same pack, matched one level finer: the processes
+  and subprocesses the goal is about, found from its words. Shown on the
+  planning page (``business_rules``), then again as decisions use them
+  (``business_rules_applied``).
 * **Pack** — the best-ranked approved items in scope
   (``app.knowledge.industry``), set on the context for every later layer.
 
@@ -43,9 +47,10 @@ def run_concepts(scope: Optional[dict], process: Optional[dict]) -> list[str]:
 
 class IndustryKnowledgeLayer(Layer):
     name = "industry_knowledge"
-    label = "Industry knowledge"
-    detail = ("Finds the reviewed facts about the industry this request belongs to — regulations, "
-              "standards, rules, metrics, risks — and gives each later decision the ones it needs.")
+    label = "Business rules & industry knowledge"
+    detail = ("Fetches the business rules for this use case — from its industry, domain, process and "
+              "subprocess — and the reviewed facts about its industry, and gives each later decision "
+              "the ones it needs.")
 
     def __init__(self, pipeline: str):
         #: "workflow" | "agent" — where scope and goal are read from.
@@ -80,7 +85,7 @@ class IndustryKnowledgeLayer(Layer):
         goal, scope = self._goal_and_scope(ctx)
         pc = pk.active(ctx)
         concepts = run_concepts(scope, pc)
-        ctx.emit("status", "Looking for industry knowledge…")
+        ctx.emit("status", "Looking for business rules and industry knowledge…")
         pack = await industry.resolve(ctx.client, goal=goal, concept_ids=concepts, process=pc, mode=mode)
         # Replaces a pack resolved early for a tool built before planning (it
         # is now ranked against the process too); usage recorded so far stays.
@@ -92,6 +97,7 @@ class IndustryKnowledgeLayer(Layer):
                        "No approved industry knowledge for this industry yet.")
         ctx.emit("industry_knowledge", json.dumps(industry.to_event(pack, mode=mode, message=message),
                                                   default=str))
+        ctx.emit("business_rules", json.dumps(industry.rules_event(pack), default=str))
         ctx.set_layer_summary(self.name, industry.summary_line(pack) if pack else message)
 
         result = await next(ctx)

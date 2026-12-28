@@ -226,9 +226,11 @@ export function ModelCatalogBrowser({ models }: { models: CatalogModel[] }) {
 /** What the last refresh found, with one-click replacements. */
 export function RefreshReportCard({
   report,
+  workspaceName,
   onUseReplacement,
 }: {
   report: RefreshReport;
+  workspaceName: (id: string) => string;
   onUseReplacement: (issue: CatalogIssue) => void;
 }) {
   return (
@@ -255,10 +257,11 @@ export function RefreshReportCard({
           <ul className="mt-1 space-y-0.5">
             {report.upgraded.map((u) => (
               <li
-                key={`${u.target}:${u.key}`}
+                key={`${u.target}:${u.key}:${u.workspace_id ?? ""}`}
                 className="font-mono text-[11px] text-muted-foreground"
               >
                 {TARGET_LABEL[u.target]} · {u.key} → {u.model}
+                {u.workspace_id ? ` (${workspaceName(u.workspace_id)})` : ""}
               </li>
             ))}
           </ul>
@@ -273,12 +276,13 @@ export function RefreshReportCard({
           <ul className="mt-1.5 space-y-1.5">
             {report.issues.map((i) => (
               <li
-                key={`${i.target}:${i.key}:${i.model}`}
+                key={`${i.target}:${i.key}:${i.model}:${i.workspace_id ?? ""}`}
                 className="flex flex-wrap items-center gap-2"
               >
                 <AlertTriangle className="size-3.5 shrink-0 text-amber" />
                 <span className="text-foreground">
                   {TARGET_LABEL[i.target]} · {i.label}
+                  {i.workspace_id ? ` (${workspaceName(i.workspace_id)})` : ""}
                 </span>
                 <span className="text-muted-foreground">{i.message}</span>
                 {i.replacement ? (

@@ -24,7 +24,9 @@ export interface SettingItem {
   /** What "Reset to default" gives: the saved default, else .env, else built-in. */
   default: SettingValue;
   builtin_default: SettingValue;
-  source: "override" | "saved_default" | "env" | "default";
+  /** "workspace" and "inherited" are set by the page (settingsModel.inScope): the
+   * picked workspaces' own value, or the platform's value they use. */
+  source: "override" | "saved_default" | "env" | "default" | "workspace" | "inherited";
   /** "Save as my defaults" set this one. Absent on an older Tool Service. */
   has_saved_default?: boolean;
   apply: "live" | "restart";
@@ -48,6 +50,22 @@ export interface SettingItem {
   exclude_models?: string[];
   exclude_reason?: string;
   model_status?: Record<string, ModelStatus>;
+  /** workspace: a workspace may have its own value. Absent on an older Tool Service. */
+  scope?: "platform" | "workspace";
+  /** Why a platform-level setting cannot differ per workspace. */
+  scope_reason?: string;
+  /** Workspace id → its own value, for those that have one. `value` is the platform's. */
+  workspace_values?: Record<string, SettingValue>;
+  /** Set by the page: the picked workspaces have different values. */
+  mixed?: boolean;
+  /** Set by the page: platform level, so not editable for picked workspaces. */
+  locked?: boolean;
+}
+
+export interface SettingsWorkspace {
+  id: string;
+  name: string;
+  disabled: boolean;
 }
 
 export interface SettingsSection {
@@ -71,6 +89,8 @@ export interface CatalogMeta {
 
 export interface SettingsPayload {
   sections: SettingsSection[];
+  /** Every workspace for an admin; for anyone else, the one they are in. */
+  workspaces: SettingsWorkspace[];
   tool_service: { reachable: boolean; error: string | null; url: string };
   catalog: CatalogMeta;
   restart_pending: boolean;
@@ -111,11 +131,13 @@ export interface CatalogIssue {
   status: ModelStatus["status"];
   message: string;
   replacement?: string | null;
+  /** The workspace whose own value this is; absent for the platform's. */
+  workspace_id?: string;
 }
 
 export interface RefreshReport {
   issues: CatalogIssue[];
-  upgraded: { target: SettingTarget; key: string; model: string }[];
+  upgraded: { target: SettingTarget; key: string; model: string; workspace_id?: string }[];
   fetched_at: number;
   model_count: number;
   added: string[];
@@ -183,11 +205,28 @@ export interface CleanupResult {
 
 export type SettingsChanges = Partial<Record<SettingTarget, Record<string, SettingValue>>>;
 
+/** Where a save goes. Neither: the platform's values. */
+export interface ApplyTo {
+  /** Save as these workspaces' own values. */
+  workspace_ids?: string[];
+  /** Also drop what workspaces had set for the same settings. */
+  replace_workspace_values?: boolean;
+}
+
 export const settingsApi = {
   get: () => get<SettingsPayload>("/api/settings"),
-  update: (changes: SettingsChanges) =>
-    put<SettingsPayload & { changed: Record<SettingTarget, string[]> }>("/api/settings", changes),
-  reset: (body: { target?: SettingTarget; section?: string; keys?: string[] }) =>
+  update: (changes: SettingsChanges, to: ApplyTo = {}) =>
+    put<SettingsPayload & { changed: Record<SettingTarget, string[]> }>("/api/settings", {
+      ...changes,
+      ...to,
+    }),
+  /** With `workspace_ids`: drop those workspaces' own values instead of the platform's. */
+  reset: (body: {
+    target?: SettingTarget;
+    section?: string;
+    keys?: string[];
+    workspace_ids?: string[];
+  }) =>
     post<SettingsPayload & { reset: Record<SettingTarget, string[]> }>("/api/settings/reset", body),
   /** Make every value changed on this page the default, on both services. */
   saveDefaults: () =>
@@ -213,7 +252,9 @@ export const settingsApi = {
     post<{ issues: CatalogIssue[]; upgraded: RefreshReport["upgraded"] }>(
       `/api/settings/models/review?apply=${apply}`,
     ),
+  /** The values of the workspace the signed-in user is in, else the platform's. */
   public: () => get<PublicConfig>("/api/settings/public"),
+  publicPlatform: () => get<PublicConfig>("/api/settings/public?platform=true"),
   cleanupPreview: () => get<CleanupPreview>("/api/settings/cleanup"),
   /** The vault token rides along: wiping the vault is a vault write. */
   cleanup: async (

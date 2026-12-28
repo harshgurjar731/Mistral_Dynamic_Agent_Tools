@@ -1,6 +1,9 @@
 """
 Settings — every configurable value of the backend and the Tool Service in one
 place, plus the Mistral model catalog they are checked against.
+
+A change applies to the whole platform, or — for workspace-level settings
+(``app.app_settings.levels``) — to the workspaces named in ``workspace_ids``.
 """
 
 from __future__ import annotations
@@ -8,7 +11,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.app_settings import catalog, tool_service, versions
@@ -25,6 +29,12 @@ Target = Literal["backend", "tool_service"]
 class UpdateRequest(BaseModel):
     backend: dict[str, Any] = {}
     tool_service: dict[str, Any] = {}
+    #: Save as these workspaces' own values. None: the platform's values, which
+    #: every workspace without its own uses.
+    workspace_ids: Optional[list[str]] = None
+    #: With no ``workspace_ids``: also drop the values workspaces set for the
+    #: same settings, so the change reaches every workspace.
+    replace_workspace_values: bool = False
 
 
 class VersionRequest(BaseModel):
@@ -36,6 +46,56 @@ class ResetRequest(BaseModel):
     target: Optional[Target] = None
     section: Optional[str] = None
     keys: Optional[list[str]] = None
+    #: Drop these workspaces' own values instead of the platform's.
+    workspace_ids: Optional[list[str]] = None
+
+
+def _known_workspaces(ids: list[str]) -> list[str]:
+    """``ids`` without repeats, or a 400 that says what is wrong with them."""
+    from app.auth import store as auth_store
+
+    if not ids:
+        raise HTTPException(status_code=400, detail="Choose at least one workspace")
+    known = {w["id"] for w in auth_store.list_workspaces()}
+    unknown = [i for i in ids if i not in known]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"No such workspace: {', '.join(unknown)}")
+    return list(dict.fromkeys(ids))
+
+
+async def _is_admin(request: Optional[Request]) -> bool:
+    """An admin, also one who is signed in to the app as a user in this browser."""
+    from app.auth import middleware
+    from app.auth.context import current_principal
+
+    principal = current_principal()
+    if principal is None or principal.is_admin or request is None:
+        return principal is not None and principal.is_admin
+    return await middleware._resolve_admin(middleware.cookies(request.scope), principal,
+                                           user_known=True) is not None
+
+
+def _visible_workspaces(admin: bool) -> list[dict]:
+    """The workspaces the caller may see values of: all for an admin, else their own."""
+    from app.auth import store as auth_store
+    from app.auth.context import current_principal
+
+    if admin:
+        return [{"id": w["id"], "name": w["name"], "disabled": bool(w.get("disabled"))}
+                for w in auth_store.list_workspaces()]
+    principal = current_principal()
+    if principal is None or not principal.workspace_id:
+        return []
+    return [{"id": principal.workspace_id, "name": principal.workspace_name or "", "disabled": False}]
+
+
+def _only_visible(sections: list[dict], workspaces: list[dict]) -> list[dict]:
+    visible = {w["id"] for w in workspaces}
+    for section in sections:
+        for item in section.get("settings", []):
+            item["workspace_values"] = {ws: v for ws, v in (item.get("workspace_values") or {}).items()
+                                        if ws in visible}
+    return sections
 
 
 def _with_status(sections: list[dict], idx: dict) -> list[dict]:
@@ -43,7 +103,9 @@ def _with_status(sections: list[dict], idx: dict) -> list[dict]:
         for item in section.get("settings", []):
             if item.get("type") not in ("model", "model_list"):
                 continue
-            values = item["value"] if isinstance(item["value"], list) else [item["value"]]
+            values: set[str] = set()
+            for value in (item["value"], *(item.get("workspace_values") or {}).values()):
+                values.update(value if isinstance(value, list) else [value])
             item["model_status"] = {
                 v: catalog.model_status(v, item.get("capability"), idx)
                 for v in values if v and v != "none"
@@ -63,15 +125,18 @@ def _catalog_meta() -> dict:
     }
 
 
-async def _payload() -> dict:
+async def _payload(admin: Optional[bool] = None) -> dict:
+    """Every setting with the platform's value, and the values of the workspaces
+    the caller may see beside it."""
     idx = catalog.index()
-    backend = get_store().export()
-    sections = _with_status(backend["sections"], idx)
+    workspaces = await run_in_threadpool(
+        _visible_workspaces, await _is_admin(None) if admin is None else admin)
+    sections = _with_status(_only_visible(get_store().export()["sections"], workspaces), idx)
 
     remote: dict = {"reachable": False, "error": None, "url": settings.TOOL_SERVICE_URL}
     try:
         ts = await tool_service.get_settings()
-        sections += _with_status(ts.get("sections", []), idx)
+        sections += _with_status(_only_visible(ts.get("sections", []), workspaces), idx)
         remote["reachable"] = True
     except Exception as e:
         remote["error"] = str(e) or type(e).__name__
@@ -79,6 +144,7 @@ async def _payload() -> dict:
     pending = any(item.get("restart_pending") for s in sections for item in s["settings"])
     return {
         "sections": sections,
+        "workspaces": workspaces,
         "tool_service": remote,
         "catalog": _catalog_meta(),
         "restart_pending": pending,
@@ -86,42 +152,51 @@ async def _payload() -> dict:
 
 
 @router.get("")
-async def get_settings():
-    return await _payload()
+async def get_settings(request: Request):
+    return await _payload(await _is_admin(request))
 
 
 @router.put("")
 async def update_settings(body: UpdateRequest):
     changed: dict[str, list[str]] = {"backend": [], "tool_service": []}
     store = get_store()
+    targets = (None if body.workspace_ids is None
+               else await run_in_threadpool(_known_workspaces, body.workspace_ids))
+    everywhere = {"everywhere": True} if body.replace_workspace_values else {}
     # What to put back if the Tool Service half fails, so one save never
     # leaves the two services half-applied.
-    previous = {k: store.value(k) for k in body.backend if k in store.defs and store.is_overridden(k)}
+    previous = store.capture(body.backend)
     try:
         if body.backend:
-            changed["backend"] = store.update(body.backend)
+            changed["backend"] = store.update(body.backend, workspaces=targets, **everywhere)
         if body.tool_service:
-            result = await tool_service.update(body.tool_service)
+            result = await (tool_service.update(body.tool_service, **everywhere) if targets is None
+                            else tool_service.update_workspaces(body.tool_service, targets))
             changed["tool_service"] = result.get("changed", [])
     except Exception as e:
         if changed["backend"]:
-            store.reset(keys=[k for k in changed["backend"] if k not in previous])
-            store.update({k: v for k, v in previous.items() if k in changed["backend"]})
+            store.restore({k: previous[k] for k in changed["backend"]})
         if isinstance(e, ValueError):
             raise HTTPException(status_code=400, detail=str(e))
         raise HTTPException(status_code=502, detail=f"Tool Service: {e}")
-    logger.info("Settings updated: %s", changed)
+    logger.info("Settings updated (%s): %s",
+                "platform" if targets is None else f"workspaces {', '.join(targets)}", changed)
     return {"changed": changed, **(await _payload())}
 
 
 @router.post("/reset")
 async def reset_settings(body: ResetRequest):
     reset: dict[str, list[str]] = {"backend": [], "tool_service": []}
+    targets = (None if body.workspace_ids is None
+               else await run_in_threadpool(_known_workspaces, body.workspace_ids))
+    which = {"keys": body.keys, "section": body.section}
     if body.target in (None, "backend"):
-        reset["backend"] = get_store().reset(keys=body.keys, section=body.section)
+        reset["backend"] = (get_store().reset(**which) if targets is None
+                            else get_store().reset_workspaces(targets, **which))
     if body.target in (None, "tool_service"):
         try:
-            result = await tool_service.reset(keys=body.keys, section=body.section)
+            result = await (tool_service.reset(**which) if targets is None
+                            else tool_service.reset_workspaces(targets, **which))
             reset["tool_service"] = result.get("reset", [])
         except Exception as e:
             if body.target == "tool_service":
@@ -247,9 +322,25 @@ async def review_models(apply: bool = False):
 
 
 @router.get("/public")
-async def public_config():
+async def public_config(request: Request, platform: bool = False):
     """What the UI reads — model pickers, defaults, the model list and the
-    frontend's own settings. Small, and safe to poll."""
+    frontend's own settings. Small, and safe to poll.
+
+    Open to everyone (the sign-in page needs it). A signed-in user gets the
+    values of the workspace they are in; ``platform`` asks for the platform's.
+    """
+    from app.auth import config as auth_config, middleware
+    from app.auth.context import use_principal
+
+    user = None
+    if not platform:
+        user = await middleware.resolve(
+            "user", middleware.cookies(request.scope).get(auth_config.USER_COOKIE))
+    with use_principal(user):
+        return _public_config()
+
+
+def _public_config() -> dict:
     from app.app_settings.registry import UI_KEYS
 
     def label(model: str) -> str:
@@ -292,7 +383,7 @@ async def public_config():
             "providers": providers.describe(),
             "catalog": models,
         },
-        "ui": {key: store.value(key) for key in UI_KEYS},
+        "ui": {key: store.effective(key) for key in UI_KEYS},
         # Backend features the interface offers only when they are on.
         "features": {"http_connectors": bool(getattr(settings, "HTTP_CONNECTORS_ENABLED", False))},
         "catalog": _catalog_meta(),

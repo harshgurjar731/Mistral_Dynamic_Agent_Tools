@@ -24,10 +24,12 @@ def test_headers_follow_the_callers_workspace(ws_keys):
     assert dependencies.tool_service_key_headers() == {}
     with context.use_workspace("ws-a"):
         assert dependencies.tool_service_key_headers() == {
-            "X-Mistral-Api-Key": "key-a", "X-Mistral-Base-Url": "https://api.mistral.ai"}
+            "X-Mistral-Api-Key": "key-a", "X-Mistral-Base-Url": "https://api.mistral.ai",
+            "X-Workspace-Id": "ws-a"}
     with context.use_workspace("ws-b"):
         assert dependencies.tool_service_key_headers() == {
-            "X-Mistral-Api-Key": "key-b", "X-Mistral-Base-Url": "https://dev.mistral.example"}
+            "X-Mistral-Api-Key": "key-b", "X-Mistral-Base-Url": "https://dev.mistral.example",
+            "X-Workspace-Id": "ws-b"}
 
 
 def test_a_workspace_without_a_key_never_falls_back_to_the_platform_key(ws_keys):

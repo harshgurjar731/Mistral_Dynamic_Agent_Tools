@@ -99,7 +99,7 @@ async def drain(timeout: float = 10.0) -> None:
 
 # ── Per-key FIFO gates ──────────────────────────────────────────────────────
 
-_gates: dict[tuple[int, str, str], tuple[int, asyncio.Semaphore]] = {}
+_gates: dict[tuple[int, str, str, int], asyncio.Semaphore] = {}
 
 
 def current_key_id() -> str:
@@ -118,13 +118,13 @@ def key_gate(name: str, limit: int, key_id: Optional[str] = None) -> asyncio.Sem
 
     asyncio's Semaphore wakes waiters in the order they arrived, so this is a
     fair queue. A new limit (from the Settings page) takes effect for waiters
-    that arrive after the change.
+    that arrive after the change. Each limit has its own semaphore: the
+    platform and the Default workspace share a key but may have different limits.
     """
     limit = max(1, int(limit))
     # Keyed by loop too: a semaphore belongs to the loop that first awaits it.
-    k = (id(asyncio.get_running_loop()), name, key_id or current_key_id())
-    hit = _gates.get(k)
-    if hit is None or hit[0] != limit:
-        hit = (limit, asyncio.Semaphore(limit))
-        _gates[k] = hit
-    return hit[1]
+    k = (id(asyncio.get_running_loop()), name, key_id or current_key_id(), limit)
+    gate = _gates.get(k)
+    if gate is None:
+        gate = _gates[k] = asyncio.Semaphore(limit)
+    return gate

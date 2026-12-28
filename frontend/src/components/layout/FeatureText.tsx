@@ -1,5 +1,5 @@
 /**
- * A feature's renamable texts (Settings → Layout → Navigation menu): sidebar
+ * A feature's renamable texts (Admin console → Navigation menu): sidebar
  * label, page title, page description and browser tab name.
  *
  * Pages keep their own styled defaults as children; these components swap in

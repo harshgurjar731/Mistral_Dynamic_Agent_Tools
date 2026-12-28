@@ -12,6 +12,12 @@ One value per setting, resolved in this order:
 4. "Remove my defaults" drops 2. Keep the file on a volume: it is what makes
 both survive a rebuild.
 
+That is the platform's value. A setting with ``scope="workspace"`` can also be
+given a value for one workspace (same file, under ``workspaces``), which wins
+over all four for work done in that workspace. ``value`` is always the
+platform's value; :meth:`SettingsStore.effective` and ``settings.X`` follow the
+workspace the caller is working in (:attr:`SettingsStore.workspace_of`).
+
 Settings that are fields of the pydantic ``Settings`` object are written back
 onto it, so every existing ``settings.X`` read picks the new value up on its
 next call. Settings that are not fields (model routes, frontend options) are
@@ -97,7 +103,14 @@ class SettingDef:
     #: short sentence each — shown under the control next to default/min/max.
     low_effect: str = ""
     high_effect: str = ""
+    #: platform: one value for everyone. workspace: a workspace may have its own.
+    scope: str = "platform"
+    #: Why a platform-level setting cannot differ per workspace — shown on the page.
+    scope_reason: str = ""
 
+
+#: "No value of its own" — None is a possible value.
+MISSING: Any = object()
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -173,6 +186,17 @@ def excluded_model(name: str, prefixes) -> bool:
     return bool(low) and any(low.startswith(p.lower()) for p in prefixes or ())
 
 
+def _replace(source: Path, target: Path) -> None:
+    """``os.replace``, tried again for a moment: Windows refuses it while another
+    process — a worker re-reading the settings, a virus scanner — has the file open."""
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.4):
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(source, target)
+
+
 class SettingsStore:
     """Definitions + overrides for one service."""
 
@@ -186,6 +210,11 @@ class SettingsStore:
         self._settings: Any = None
         self._overrides: dict[str, Any] = {}
         self._saved_defaults: dict[str, Any] = {}
+        #: workspace id → its own values. Replaced, never changed in place:
+        #: ``workspace_value`` reads it without the lock.
+        self._workspaces: dict[str, dict[str, Any]] = {}
+        #: The workspace the caller is working in, or None. Set by the application.
+        self.workspace_of: Callable[[], Optional[str]] = lambda: None
         self._baseline: dict[str, Any] = {}
         self._builtin: dict[str, Any] = {}
         self._running: dict[str, Any] = {}
@@ -194,7 +223,7 @@ class SettingsStore:
         self._mtime: Optional[float] = None
         self._watcher: Optional[threading.Thread] = None
         self._lock = threading.RLock()
-        self._overrides, self._saved_defaults = self._read()
+        self._overrides, self._saved_defaults, self._workspaces = self._read()
 
     # ── persistence ────────────────────────────────────────────────────
     def _file_mtime(self) -> Optional[float]:
@@ -203,17 +232,23 @@ class SettingsStore:
         except OSError:
             return None
 
-    def _read(self) -> tuple[dict[str, Any], dict[str, Any]]:
-        """(overrides, saved defaults) from the file."""
+    def _read(self) -> tuple[dict[str, Any], dict[str, Any], dict[str, dict[str, Any]]]:
+        """(overrides, saved defaults, values per workspace) from the file."""
         self._mtime = self._file_mtime()
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {}, {}
+            return {}, {}, {}
         if not isinstance(data, dict):
-            return {}, {}
+            return {}, {}, {}
         self._updated_at = data.get("updated_at")
-        return self._valid(data.get("overrides")), self._valid(data.get("defaults"))
+        saved = data.get("workspaces")
+        workspaces = {}
+        for ws, values in (saved.items() if isinstance(saved, dict) else ()):
+            own = {k: v for k, v in self._valid(values).items() if self.defs[k].scope == "workspace"}
+            if own:
+                workspaces[ws] = own
+        return self._valid(data.get("overrides")), self._valid(data.get("defaults")), workspaces
 
     def _valid(self, values: Any) -> dict[str, Any]:
         """The saved values that still fit a setting."""
@@ -232,10 +267,11 @@ class SettingsStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._updated_at = time.time()
         payload = {"version": 1, "updated_at": self._updated_at,
-                   "overrides": self._overrides, "defaults": self._saved_defaults}
+                   "overrides": self._overrides, "defaults": self._saved_defaults,
+                   "workspaces": self._workspaces}
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-        os.replace(tmp, self.path)
+        _replace(tmp, self.path)
         self._mtime = self._file_mtime()
 
     # ── the settings object ────────────────────────────────────────────
@@ -289,6 +325,30 @@ class SettingsStore:
         self._hooks.append((frozenset(keys), fn))
 
     # ── reads ──────────────────────────────────────────────────────────
+    def workspace_value(self, key: str) -> Any:
+        """The caller's workspace's own value of ``key``, or MISSING.
+
+        On the path of every ``settings.X`` read, so it does nothing at all
+        until some workspace has a value of its own."""
+        workspaces = self._workspaces
+        if not workspaces:
+            return MISSING
+        return workspaces.get(self.workspace_of() or "", {}).get(key, MISSING)
+
+    def workspace_attr(self, key: str) -> Any:
+        """:meth:`workspace_value` in the shape the ``Settings`` field holds."""
+        value = self.workspace_value(key)
+        return value if value is MISSING else self._to_attr(self.defs[key], value)
+
+    def effective(self, key: str) -> Any:
+        """The value where the caller is working: its workspace's own, else the platform's."""
+        own = self.workspace_value(key)
+        return self.value(key) if own is MISSING else own
+
+    def workspace_values(self, key: str) -> dict[str, Any]:
+        """Workspace id → its own value, for the workspaces that have one."""
+        return {ws: own[key] for ws, own in self._workspaces.items() if key in own}
+
     def value(self, key: str) -> Any:
         with self._lock:
             if key in self._overrides:
@@ -356,6 +416,9 @@ class SettingsStore:
             "allow_none": defn.allow_none,
             "exclude_models": list(defn.exclude_models),
             "exclude_reason": defn.exclude_reason,
+            "scope": defn.scope,
+            "scope_reason": defn.scope_reason,
+            "workspace_values": self.workspace_values(key),
         }
 
     def export(self) -> dict:
@@ -388,8 +451,29 @@ class SettingsStore:
                 except Exception as e:  # a hook must never fail a save
                     logger.warning("Settings hook for %s failed: %s", sorted(watched), e)
 
-    def update(self, values: dict[str, Any]) -> list[str]:
-        """Validate every value first, then save them together."""
+    def _changed_workspaces(self, change: Callable[[str, dict[str, Any]], None],
+                            only: Optional[Iterable[str]] = None) -> set[str]:
+        """Run ``change(workspace, its values)`` on copies, keep the result, and
+        return the keys that differ. Call with the lock held."""
+        before = self._workspaces
+        after = {ws: dict(own) for ws, own in before.items()}
+        for ws in (list(after) if only is None else only):
+            change(ws, after.setdefault(ws, {}))
+        self._workspaces = {ws: own for ws, own in after.items() if own}
+        changed: set[str] = set()
+        for ws in {*before, *after}:
+            old, new = before.get(ws, {}), after.get(ws, {})
+            changed |= {k for k in {*old, *new} if old.get(k, MISSING) != new.get(k, MISSING)}
+        return changed
+
+    def update(self, values: dict[str, Any], workspaces: Optional[Iterable[str]] = None,
+               everywhere: bool = False) -> list[str]:
+        """Validate every value first, then save them together.
+
+        ``workspaces``: save them as those workspaces' own values, leaving the
+        platform's alone. ``everywhere``: save them as the platform's values and
+        drop what workspaces had set for the same settings, so all follow.
+        """
         unknown = [k for k in values if k not in self.defs]
         if unknown:
             raise ValueError(f"Unknown setting(s): {', '.join(sorted(unknown))}")
@@ -398,8 +482,17 @@ class SettingsStore:
             defn = self.defs[key]
             if not defn.editable or defn.type == "secret":
                 raise ValueError(f"{defn.label} can only be changed in the environment (.env)")
+            if workspaces is not None and defn.scope != "workspace":
+                raise ValueError(f"{defn.label} is a platform-level setting: it has one value "
+                                 "for every workspace")
             cleaned[key] = coerce(defn, raw)
+        if workspaces is not None:
+            return self._update_workspaces(cleaned, workspaces)
         with self._lock:
+            dropped: set[str] = set()
+            if everywhere:
+                dropped = self._changed_workspaces(
+                    lambda _ws, own: [own.pop(key, None) for key in cleaned])
             changed = []
             for key, value in cleaned.items():
                 if value == self.default(key):
@@ -409,13 +502,74 @@ class SettingsStore:
                 elif self._overrides.get(key) != value:
                     self._overrides[key] = value
                     changed.append(key)
-            if changed:
+            if changed or dropped:
                 self._save()
                 self._apply_live(changed)
-            return changed
+            return changed + sorted(dropped - set(changed))
+
+    def _update_workspaces(self, cleaned: dict[str, Any], workspaces: Iterable[str]) -> list[str]:
+        def change(_ws: str, own: dict[str, Any]) -> None:
+            for key, value in cleaned.items():
+                if value == self.value(key):
+                    own.pop(key, None)  # same as the platform's: follow it
+                else:
+                    own[key] = value
+
+        with self._lock:
+            changed = self._changed_workspaces(change, only=list(workspaces))
+            if changed:
+                self._save()
+            return sorted(changed)
+
+    def reset_workspaces(self, workspaces: Optional[Iterable[str]] = None,
+                         keys: Optional[Iterable[str]] = None,
+                         section: Optional[str] = None) -> list[str]:
+        """Drop workspaces' own values (None: every workspace's), so they follow
+        the platform's again — all, one section's, or the named keys."""
+        wanted = None if keys is None else set(keys)
+
+        def change(_ws: str, own: dict[str, Any]) -> None:
+            for key in list(own):
+                if (wanted is None or key in wanted) and section in (None, self.defs[key].section):
+                    del own[key]
+
+        with self._lock:
+            changed = self._changed_workspaces(
+                change, only=None if workspaces is None else list(workspaces))
+            if changed:
+                self._save()
+            return sorted(changed)
+
+    def capture(self, keys: Iterable[str]) -> dict[str, tuple[Any, dict[str, Any]]]:
+        """What is saved now for ``keys``, for :meth:`restore` to put back."""
+        with self._lock:
+            return {k: (self._overrides.get(k, MISSING), self.workspace_values(k))
+                    for k in keys if k in self.defs}
+
+    def restore(self, captured: dict[str, tuple[Any, dict[str, Any]]]) -> None:
+        """Undo a change: put back what :meth:`capture` saw."""
+        with self._lock:
+            for key, (override, _own) in captured.items():
+                if override is MISSING:
+                    self._overrides.pop(key, None)
+                else:
+                    self._overrides[key] = override
+
+            def change(ws: str, own: dict[str, Any]) -> None:
+                for key, (_override, before) in captured.items():
+                    if ws in before:
+                        own[key] = before[ws]
+                    else:
+                        own.pop(key, None)
+
+            self._changed_workspaces(
+                change, only={*self._workspaces, *(ws for _o, own in captured.values() for ws in own)})
+            self._save()
+            self._apply_live(captured)
 
     def reset(self, keys: Optional[Iterable[str]] = None, section: Optional[str] = None) -> list[str]:
-        """Drop overrides — all, one section's, or the named keys."""
+        """Drop overrides — all, one section's, or the named keys. Workspaces'
+        own values stay (:meth:`reset_workspaces`)."""
         with self._lock:
             if keys is not None:
                 targets = [k for k in keys if k in self._overrides]
@@ -432,7 +586,8 @@ class SettingsStore:
 
     def apply_version(self, values: dict[str, Any]) -> tuple[list[str], list[str]]:
         """Make ``values`` the whole configuration: every setting not named goes
-        back to .env / built-in. Saved defaults are kept, not used.
+        back to .env / built-in. Saved defaults are kept, not used, and so are
+        workspaces' own values.
 
         Returns (changed, skipped); skipped are values this release no longer
         accepts — an old version must stay usable."""
@@ -497,7 +652,7 @@ class SettingsStore:
                 return []
             saved = {*self._overrides, *self._saved_defaults}
             before = {k: self.value(k) for k in saved}
-            self._overrides, self._saved_defaults = self._read()
+            self._overrides, self._saved_defaults, self._workspaces = self._read()
             changed = [k for k in {*saved, *self._overrides, *self._saved_defaults}
                        if before.get(k, self._baseline.get(k)) != self.value(k)]
             if changed:

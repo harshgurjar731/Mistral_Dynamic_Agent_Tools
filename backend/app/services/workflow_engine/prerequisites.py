@@ -78,7 +78,6 @@ async def check_prerequisites(definition: WorkflowDefinition, client: Any) -> di
                 "Check that the backend's TOOL_SERVICE_URL points at it.",
                 "Then check the prerequisites again.",
             ],
-            action=None if tool_service_up else _link("/health", "Open system health"),
         ))
 
     checks = [*(_activity_items(s) for s in tool_steps if tool_service_up or s not in service_steps),

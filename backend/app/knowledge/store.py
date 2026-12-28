@@ -414,14 +414,15 @@ def has_active_industry() -> bool:
             KnowledgeItem.kind == "reference", KnowledgeItem.status == "active").first() is not None
 
 
-def industry_counts_by_concept() -> dict[str, dict[str, int]]:
+def industry_counts_by_concept(category: Optional[str] = None) -> dict[str, dict[str, int]]:
     """``{concept_id: {status: n}}`` for industry knowledge — the tree's badges."""
     with _session() as db:
         if db is None:
             return {}
         out: dict[str, dict[str, int]] = {}
-        rows = db.query(KnowledgeItem.concept_id, KnowledgeItem.status).filter(
-            KnowledgeItem.kind == "reference").all()
+        q = db.query(KnowledgeItem.concept_id, KnowledgeItem.status).filter(
+            KnowledgeItem.kind == "reference")
+        rows = (q.filter(KnowledgeItem.category == category) if category else q).all()
         for concept_id, status in rows:
             bucket = out.setdefault(concept_id or "", {})
             bucket[status] = bucket.get(status, 0) + 1
@@ -440,6 +441,7 @@ def _source_dict(row: KnowledgeSource, *, text: bool = False) -> dict:
         "item_count": row.item_count or 0, "version": row.version or 1,
         "text_chars": len(row.text or ""),
         "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
     if text:
         out["text"] = row.text or ""
@@ -481,7 +483,7 @@ def get_source(source_id: int, *, text: bool = False) -> Optional[dict]:
 
 
 def list_sources(purpose: Optional[str] = None) -> list[dict]:
-    """Sources, newest first; ``purpose`` (guidance | industry) narrows to one page's."""
+    """Sources, newest first; ``purpose`` (guidance | industry | business_rules) narrows to one page's."""
     with _session() as db:
         if db is None:
             return []

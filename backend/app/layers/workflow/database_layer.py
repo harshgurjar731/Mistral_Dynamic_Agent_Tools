@@ -45,6 +45,7 @@ from app.core.context import PipelineContext
 from app.core.layer import NextFn
 from app.layers.workflow.base import WorkflowStepLayer
 from app.core.decision import fit_json
+from app.requirements import ledger
 from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
@@ -103,6 +104,10 @@ Rules:
   needs a column SCHEMA does not have is left out, never guessed. A decision a
   later step makes from the data is not made here; an outcome is computed (CASE
   WHEN … AS <field>) only when OUTPUT has a field for it.
+- REQUIREMENTS, when given, are the user's own words for what this step does. Apply
+  them the same way, with exactly the numbers, dates, statuses and boundaries they
+  state (over 43 is > 43, at least 43 is >= 43). One that needs a column SCHEMA does
+  not have is never guessed: name it in "description" as not applied.
 
 Return ONLY JSON:
 {{"sql": "<the statement>", "mode": "read" | "write", "returns": "one" | "many",
@@ -110,6 +115,7 @@ Return ONLY JSON:
   "output_path": "<dot path into OUTPUT>",
   "description": "<one sentence: what it returns>",
   "process_refs": ["<[stage:…]/[control:…]/[exception:…] refs from PROCESS STAGE the statement applies>"],
+  "requirement_refs": ["<[req:…] ids from REQUIREMENTS the statement applies>"],
   "probe": "<writes only: one SELECT over the same parameters that returns a row only once this write
             has been applied (SELECT 1 FROM customer_receipts r JOIN shipments s ON … WHERE
             s.shipment_no = :shipment_no) — how a retry after a crash tells whether it already
@@ -134,7 +140,7 @@ OUTPUT (what the step must return as data — JSON Schema):
 
 REQUIRED OUTPUT FIELDS (dot paths into OUTPUT; [] = each item of a list):
 {required}
-{sources}{process}{feedback}"""
+{sources}{process}{requirements}{feedback}"""
 
 #: Writes tried per step before it is handed to an agent.
 ATTEMPTS = 3
@@ -471,6 +477,7 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                     process_knowledge.record(ctx, self.name, [
                         {"ref": r, "how": f"applied in the SQL of {q['name']}", "target": cid}
                         for r in result["process_refs"]])
+                ledger.record_refs(ctx, self.name, result)
                 emit_sublayer(ctx, self.name, f"query:{cid}", "completed",
                               label=f"Query for {cap.name}", summary=f"{q['name']} ({q['mode']})")
                 report.append({"capability": cid, "name": q["name"], "connection": connection,
@@ -563,6 +570,10 @@ class DatabaseQueryLayer(WorkflowStepLayer):
         stage_text = process_knowledge.code_text(ctx, cap.process_stage)
         process = (f"\nPROCESS STAGE THIS STEP PERFORMS (from the business's process document):\n"
                    f"{stage_text}\n" if stage_text else "")
+        # The user's own requirements this step carries out: a long request
+        # reaches this prompt only as a summary.
+        requirements = ledger.block(ctx, "all", capability_id=cap.id, quotes=True)
+        requirements = requirements + "\n" if requirements else ""
         sources = field_sources(ctx, cap.id)
         feedback, last_error = "", ""
         for attempt in range(ATTEMPTS):
@@ -573,13 +584,14 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                     write_set=(_WRITE_SET_RULE.format(limit=_write_set_limit())
                                if _write_set_allowed(str(info.get("access") or "")) else "")),
                 user=_USER.format(
-                    name=cap.name, purpose=cap.purpose, goal=goal_text(spec), connection=connection,
+                    name=cap.name, purpose=cap.purpose,
+                    goal=goal_text(spec, capability_id=cap.id), connection=connection,
                     engine=info.get("engine") or "", database=info.get("database") or "",
                     access=info.get("access"), schema=info["schema"],
                     input_schema=fit_json(input_schema or _loose_inputs(cap), 4000, indent=1),
                     output_schema=fit_json(output_schema or _loose_outputs(cap), 4000, indent=1),
                     required="\n".join(f"- {r}" for r in required[:80]) or "(none)",
-                    sources=sources, process=process, feedback=feedback))
+                    sources=sources, process=process, requirements=requirements, feedback=feedback))
             data = parse_json(raw, None)
             if not isinstance(data, dict):
                 last_error = "the answer was not JSON"
@@ -652,7 +664,8 @@ class DatabaseQueryLayer(WorkflowStepLayer):
                 await asyncio.to_thread(_save_probe, connection, q["name"], probe)
             return {"query": q, "tested": tested, "write_record": write_record,
                     **({"probe": probe} if probe else {}),
-                    "process_refs": process_knowledge.applied_refs(stage_text, data.get("process_refs"))}
+                    "process_refs": process_knowledge.applied_refs(stage_text, data.get("process_refs")),
+                    "requirement_refs": data.get("requirement_refs") if requirements else []}
         return {"error": last_error or "no statement was written"}
 
 
@@ -706,6 +719,7 @@ async def rewrite_query(client, query_name: str, changes: list[str], *, goal: st
                 input_schema=fit_json(input_schema or {"note": "no contract"}, 4000, indent=1),
                 output_schema=fit_json(output_schema or {"note": "no contract"}, 4000, indent=1),
                 required="\n".join(f"- {r}" for r in required[:80]) or "(none)", sources="", process="",
+                requirements="",
                 feedback=feedback))
         data = parse_json(raw, None)
         if not isinstance(data, dict):

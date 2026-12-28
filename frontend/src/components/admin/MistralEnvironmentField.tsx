@@ -150,7 +150,7 @@ export function MistralEnvironmentField({
             No URL is suggested for {environmentLabel(value.environment)} yet. Enter it here, or set
             it once for everyone in{" "}
             <Link to="/settings" className="underline underline-offset-2">
-              Platform settings
+              Settings
             </Link>{" "}
             (Model catalog sync).
           </p>

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
+  Building2,
   Crosshair,
   FlaskConical,
   Layers,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { z } from "zod";
 import { ontologyApi, QK } from "@/api";
+import { IndustryKnowledgePanel } from "@/components/industry/IndustryKnowledgePanel";
 import { OverviewTab } from "@/components/ontology/OverviewTab";
 import { VocabularyTab } from "@/components/ontology/VocabularyTab";
 import { AnnotationsTab } from "@/components/ontology/AnnotationsTab";
@@ -27,6 +29,7 @@ import { RetrievalTab } from "@/components/ontology/RetrievalTab";
 import { QueryTab } from "@/components/ontology/QueryTab";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { kindColor, kindLabel } from "@/components/ontology/graphTones";
+import { useCurrentUser } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import type { OntologyOverview } from "@/types";
 
@@ -35,6 +38,9 @@ const searchSchema = z.object({
   view: z.string().optional(),
   /** A concept to open the graph narrowed to — linked from the Processes page. */
   focus: z.string().optional(),
+  /** Industry knowledge: the industry, domain or subdomain open, and its tab. */
+  node: z.string().optional(),
+  tab: z.string().optional(),
 });
 
 export const Route = createFileRoute("/ontology")({
@@ -74,7 +80,7 @@ interface SectionDef {
 }
 
 /**
- * Eight views in three groups, by what you are actually doing: defining the
+ * The views in groups, by what you are actually doing: defining the
  * vocabulary, feeding it documents, or rehearsing how it behaves.
  */
 const SECTIONS: SectionDef[] = [
@@ -116,6 +122,12 @@ const SECTIONS: SectionDef[] = [
     label: "Knowledge",
     icon: Library,
     views: [
+      {
+        value: "industry",
+        icon: Building2,
+        label: "Industry knowledge",
+        hint: "Reviewed facts about each industry, domain and subdomain — regulations, standards, business rules and metrics — that plans and generated code follow.",
+      },
       {
         value: "libraries",
         icon: Library,
@@ -181,6 +193,7 @@ const SECTION_TONE: Record<string, { text: string; tile: string; glow: string; h
 
 function OntologyPage() {
   const { view } = Route.useSearch();
+  const canSeeIndustry = useCurrentUser()?.permissions.includes("knowledge.view") ?? false;
   const navigate = useNavigate({ from: Route.fullPath });
 
   const overview = useQuery({ queryKey: QK.ontology(), queryFn: ontologyApi.overview });
@@ -190,13 +203,17 @@ function OntologyPage() {
     annotations: counts ? `${counts.annotations} annotations` : undefined,
   };
 
-  const all = SECTIONS.flatMap((s) => s.views.map((v) => ({ section: s, view: v })));
+  const sections = SECTIONS.map((s) => ({
+    ...s,
+    views: s.views.filter((v) => v.value !== "industry" || canSeeIndustry),
+  }));
+  const all = sections.flatMap((s) => s.views.map((v) => ({ section: s, view: v })));
   const active = view ? all.find((a) => a.view.value === view) : undefined;
   const open = (value: string | undefined) =>
     void navigate({ search: value ? { view: value } : {}, replace: !value });
 
   if (!active) {
-    return <OntologyHub stat={stat} counts={counts} onOpen={open} />;
+    return <OntologyHub sections={sections} stat={stat} counts={counts} onOpen={open} />;
   }
 
   const tone = SECTION_TONE[active.section.value]!;
@@ -258,7 +275,7 @@ function OntologyPage() {
             fillsFrame ? "flex flex-col" : "custom-scrollbar overflow-y-auto",
           )}
         >
-          {overview.isError ? (
+          {overview.isError && active.view.value !== "industry" ? (
             <ErrorState error={overview.error} onRetry={() => overview.refetch()} />
           ) : (
             <ActiveView view={active.view.value} overview={overview.data} />
@@ -271,10 +288,12 @@ function OntologyPage() {
 
 /** The landing view: every feature as a card, grouped by what you are doing. */
 function OntologyHub({
+  sections,
   stat,
   counts,
   onOpen,
 }: {
+  sections: SectionDef[];
   stat: Record<string, string | undefined>;
   counts: OntologyOverview["counts"] | undefined;
   onOpen: (view: string) => void;
@@ -291,8 +310,8 @@ function OntologyHub({
           <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
             <FeatureDescription route="/ontology">
               Where everything belongs: one tree of industries, domains and processes, and the tags
-              that file agents, tools, connectors, workflows and libraries under it. Build guidance
-              lives on the Knowledge page, and the facts about each industry on Industry knowledge.
+              that file agents, tools, connectors, workflows and libraries under it — with the
+              reviewed facts about each industry. Build guidance lives on the Knowledge page.
             </FeatureDescription>
           </p>
         </div>
@@ -321,7 +340,7 @@ function OntologyHub({
         ) : null}
       </header>
 
-      {SECTIONS.map((section) => {
+      {sections.map((section) => {
         const tone = SECTION_TONE[section.value]!;
         return (
           <section key={section.value} className="space-y-3">
@@ -458,7 +477,8 @@ function FeatureBanner({
 }
 
 function ActiveView({ view, overview }: { view: string; overview: OntologyOverview | undefined }) {
-  const { focus } = Route.useSearch();
+  const { focus, node, tab } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
   switch (view) {
     case "graph":
       return <OverviewTab key={focus ?? ""} focus={focus} />;
@@ -466,6 +486,16 @@ function ActiveView({ view, overview }: { view: string; overview: OntologyOvervi
       return <VocabularyTab />;
     case "annotations":
       return <AnnotationsTab overview={overview} />;
+    case "industry":
+      return (
+        <IndustryKnowledgePanel
+          node={node}
+          tab={tab}
+          onNavigate={(next) =>
+            void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true })
+          }
+        />
+      );
     case "libraries":
       return <RagTab />;
     case "scoping":

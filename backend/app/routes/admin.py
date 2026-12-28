@@ -12,7 +12,7 @@ import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -222,8 +222,22 @@ def update_workspace(workspace_id: str, body: WorkspaceUpdate):
 
 
 @router.delete("/workspaces/{workspace_id}")
-def delete_workspace(workspace_id: str):
-    return store.delete_workspace(workspace_id, actor=_me())
+def delete_workspace(workspace_id: str, background: BackgroundTasks):
+    result = store.delete_workspace(workspace_id, actor=_me())
+    background.add_task(_forget_settings, workspace_id)
+    return result
+
+
+async def _forget_settings(workspace_id: str) -> None:
+    """Drop the settings a deleted workspace had of its own."""
+    from app.app_settings import tool_service
+    from app.app_settings.store import get_store
+
+    get_store().reset_workspaces([workspace_id])
+    try:
+        await tool_service.reset_workspaces([workspace_id])
+    except Exception as e:  # noqa: BLE001 — nothing reads them once the workspace is gone
+        logger.info("Tool Service settings of deleted workspace %s stay: %s", workspace_id, e)
 
 
 @router.post("/workspaces/{workspace_id}/check")

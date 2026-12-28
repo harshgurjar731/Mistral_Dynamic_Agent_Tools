@@ -53,6 +53,7 @@ export const QK = {
   cleanup: () => ["cleanup"] as const,
   // Under "settings" so saving the Settings page refreshes every picker.
   publicConfig: () => ["settings", "public"] as const,
+  platformConfig: () => ["settings", "public", "platform"] as const,
   modelCatalog: () => ["settings", "catalog"] as const,
   settingsVersions: () => ["settings", "versions"] as const,
   runs: () => ["runs"] as const,
@@ -125,6 +126,12 @@ export const QK = {
   industryItems: (params: Record<string, unknown>) => ["industry", "items", params] as const,
   industrySources: () => ["industry", "sources"] as const,
   industryUsage: (id: number) => ["industry", "usage", id] as const,
+  // Business rules are industry items too, so one change refreshes both pages.
+  businessRulesConfig: () => ["industry", "rules", "config"] as const,
+  businessRulesTree: () => ["industry", "rules", "tree"] as const,
+  businessRuleItems: (params: Record<string, unknown>) =>
+    ["industry", "rules", "items", params] as const,
+  businessRuleSources: () => ["industry", "rules", "sources"] as const,
   reviews: (status: string | null = "pending") => ["reviews", status] as const,
   executionReviews: (executionId: string) => ["reviews", "execution", executionId] as const,
   review: (id: number) => ["reviews", "one", id] as const,

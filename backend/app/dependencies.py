@@ -167,6 +167,8 @@ class MistralKeyAuth(httpx.Auth):
 #: base URL from (tool-service/app/workspace_key.py).
 TOOL_SERVICE_KEY_HEADER = "X-Mistral-Api-Key"
 TOOL_SERVICE_BASE_URL_HEADER = "X-Mistral-Base-Url"
+#: Which workspace is calling, so the Tool Service uses that workspace's settings.
+TOOL_SERVICE_WORKSPACE_HEADER = "X-Workspace-Id"
 
 
 def tool_service_key_headers() -> dict[str, str]:
@@ -175,15 +177,18 @@ def tool_service_key_headers() -> dict[str, str]:
     Inside a workspace (a user's request, a run it started, a per-workspace
     worker) the Tool Service is handed that workspace's key, so the tools it
     builds and the model answers it gives are billed to the caller's Mistral
-    workspace. Outside one (admin console, boot tasks) nothing is sent, and
-    the Tool Service uses its own platform key.
+    workspace, and are made with that workspace's settings. Outside one (admin
+    console, boot tasks) nothing is sent, and the Tool Service uses its own
+    platform key and the platform's settings.
     """
     from app.auth.context import current_workspace_id
 
-    if not current_workspace_id():
+    workspace_id = current_workspace_id()
+    if not workspace_id:
         return {}
     return {TOOL_SERVICE_KEY_HEADER: current_mistral_api_key(),
-            TOOL_SERVICE_BASE_URL_HEADER: current_mistral_base_url()}
+            TOOL_SERVICE_BASE_URL_HEADER: current_mistral_base_url(),
+            TOOL_SERVICE_WORKSPACE_HEADER: workspace_id}
 
 
 class ToolServiceKeyAuth(httpx.Auth):

@@ -34,9 +34,36 @@ async def get_settings() -> dict:
     return resp.json()
 
 
-async def update(values: dict[str, Any]) -> dict:
+async def update(values: dict[str, Any], everywhere: bool = False) -> dict:
+    """Save the platform's values; ``everywhere`` also drops workspaces' own."""
+    body: dict[str, Any] = {"values": values}
+    if everywhere:
+        body["everywhere"] = True
     async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
-        resp = await http.put(_url("/settings"), json={"values": values})
+        resp = await http.put(_url("/settings"), json=body)
+    _raise_for(resp)
+    return resp.json()
+
+
+# Workspaces' own values have their own endpoints: a Tool Service too old to know
+# them answers 404, instead of saving the values for the whole platform.
+
+async def update_workspaces(values: dict[str, Any], workspace_ids: Iterable[str]) -> dict:
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
+        resp = await http.put(_url("/settings/workspaces"),
+                              json={"values": values, "workspace_ids": list(workspace_ids)})
+    _raise_for(resp)
+    return resp.json()
+
+
+async def reset_workspaces(workspace_ids: Optional[Iterable[str]] = None,
+                           keys: Optional[Iterable[str]] = None,
+                           section: Optional[str] = None) -> dict:
+    """Drop workspaces' own values (None: every workspace's)."""
+    body = {"workspace_ids": None if workspace_ids is None else list(workspace_ids),
+            "keys": None if keys is None else list(keys), "section": section}
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as http:
+        resp = await http.post(_url("/settings/workspaces/reset"), json=body)
     _raise_for(resp)
     return resp.json()
 

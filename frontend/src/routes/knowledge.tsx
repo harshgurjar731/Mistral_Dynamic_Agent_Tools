@@ -60,8 +60,8 @@ function KnowledgePage() {
       </p>
       <p className="mt-1 text-xs text-muted-foreground">
         <Building2 className="mr-1 inline size-3.5 align-[-2px]" />
-        What an industry involves — its regulations, standards, rules and metrics — is on{" "}
-        <Link to="/industry-knowledge" className="text-primary hover:underline">
+        What an industry involves — its regulations, standards, rules and metrics — is in the Catalog, under{" "}
+        <Link to="/ontology" search={{ view: "industry" }} className="text-primary hover:underline">
           Industry knowledge
         </Link>
         , filed by industry, domain and subdomain.

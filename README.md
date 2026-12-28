@@ -210,8 +210,10 @@ and Caddy does the same in production (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.
 #### Main areas (routes)
 | Path | Purpose |
 |---|---|
-| `/` | Orchestrator chat with SSE streaming |
-| `/playground` | Direct chat without orchestration |
+| `/` | Home: opens the playground (signed-out visitors see the landing page) |
+| `/playground` | Landing page after sign-in: chat with any model, shortcuts to create agents and workflows |
+| `/agents/new` | New agent: design with AI, set up by hand, or copy an agent |
+| `/agents/new/ai` | Orchestrator chat with SSE streaming |
 | `/agents`, `/agents/:id` | Agent studio and agent detail |
 | `/tools`, `/tools/:id` | Tool registry, synthesis and review |
 | `/workflows`, `/workflows/new/*` | Workflow list; AI, visual and blank workflow creation |
@@ -219,7 +221,7 @@ and Caddy does the same in production (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.
 | `/workflows/activities`, `/workflows/archived` | Activity gallery and archived workflows |
 | `/connectors`, `/mcp`, `/remote-servers`, `/databases` | Integrations, MCP servers, deploy targets, database connections |
 | `/knowledge`, `/ontology`, `/libraries`, `/industry-knowledge`, `/processes` | Documents, knowledge graph, libraries and industry processes |
-| `/rules`, `/reviews`, `/logs`, `/health`, `/settings` | Rules, reviews, run logs, health and settings |
+| `/rules`, `/reviews`, `/logs`, `/settings` | Rules, reviews, run logs and settings |
 | `/admin/*` | Admin console: users, roles, workspaces, audit, logs |
 
 #### Key Libraries

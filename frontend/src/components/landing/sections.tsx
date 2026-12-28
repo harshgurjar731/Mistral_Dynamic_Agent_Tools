@@ -389,7 +389,7 @@ const CAPTIONS: { eyebrow: string; title: ReactNode; body: string }[] = [
 ];
 
 const MOCK_NAV: { icon: LucideIcon; label: string }[] = [
-  { icon: MessageSquare, label: "Orchestrator" },
+  { icon: MessageSquare, label: "Playground" },
   { icon: GitBranch, label: "Workflows" },
   { icon: Bot, label: "Agents" },
   { icon: Wrench, label: "Tools" },

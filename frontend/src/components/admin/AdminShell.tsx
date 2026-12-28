@@ -10,6 +10,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  PanelLeft,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -68,7 +69,10 @@ const NAV: { label: string; items: AdminLink[] }[] = [
   },
   {
     label: "Platform",
-    items: [{ to: "/settings", label: "Platform settings", icon: Settings }],
+    items: [
+      { to: "/admin/navigation", label: "Navigation menu", icon: PanelLeft },
+      { to: "/settings", label: "Settings", icon: Settings },
+    ],
   },
 ];
 

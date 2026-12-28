@@ -244,12 +244,15 @@ async def extract(client: Any, text: str, *, source: str = "request",
 # ── What prompts see ────────────────────────────────────────────────────────
 
 
-def goal_text(spec: Any) -> str:
+def goal_text(spec: Any, *, capability_id: Optional[str] = None) -> str:
     """The goal as planning prompts should state it.
 
     A long request is replaced by its summary — its requirements list, given to
     each prompt as a block, carries every detail. A short one is kept whole.
     Without a requirements list: the request as it was.
+
+    ``capability_id``: the prompt is about one step and is given that step's
+    requirements only (``block(..., capability_id=)``), so the text says so.
     """
     goal = str(getattr(spec, "goal", "") or "")
     summary = str(getattr(spec, "goal_summary", "") or "")
@@ -259,6 +262,11 @@ def goal_text(spec: Any) -> str:
 
     if len(goal) < int(getattr(settings, "LEDGER_SUMMARY_FROM_CHARS", 2500) or 2500):
         return goal
+    if capability_id is not None:
+        return (summary + f"\n(Summary of a {len(goal):,}-character request."
+                + (" The requirements this step carries out are listed under REQUIREMENTS below; "
+                   "they are authoritative." if view_items(spec, "all", capability_id=capability_id) else "")
+                + ")")
     return (summary + f"\n(Summary of a {len(goal):,}-character request. Its requirements are "
             "listed in full under REQUIREMENTS below; they are authoritative.)")
 
@@ -286,8 +294,10 @@ def view_items(spec: Any, view: str, *, capability_id: Optional[str] = None) -> 
 
 
 def block(ctx: Any, view: str, *, capability_id: Optional[str] = None,
-          extra_instruction: str = "") -> str:
-    """The prompt text for ``view``; "" when the run has no requirements list."""
+          extra_instruction: str = "", quotes: bool = False) -> str:
+    """The prompt text for ``view``; "" when the run has no requirements list.
+
+    ``quotes``: also show the user's own words where they differ from the item's text."""
     if not active(ctx):
         return ""
     entries = view_items(ctx.workflow_spec, view, capability_id=capability_id)
@@ -296,7 +306,7 @@ def block(ctx: Any, view: str, *, capability_id: Optional[str] = None,
     return ("\n\n## REQUIREMENTS (from the user's request — authoritative)\n"
             "Each line is one requirement, quoted from what the user wrote. Your answer must "
             "respect every one that concerns your decision.\n"
-            + render(entries)
+            + render(entries, quotes=quotes)
             + "\n\nAlso return \"requirement_refs\": the [req:…] ids your answer applies "
               "(without brackets; empty if none)." + (extra_instruction or ""))
 

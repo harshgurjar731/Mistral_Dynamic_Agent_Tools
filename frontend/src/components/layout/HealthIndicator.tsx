@@ -1,12 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { authKeys, statusApi } from "@/api/auth";
 import { StatusPill } from "@/components/ui/StatusPill";
-import { cn } from "@/lib/utils";
 import { useUiConfig } from "@/lib/uiConfig";
 
 /** Is the platform live? Polls the user-level status (the caller's workspace). */
-export function useSystemStatus() {
+function useSystemStatus() {
   const ui = useUiConfig();
   return useQuery({
     queryKey: authKeys.status(),
@@ -16,14 +14,8 @@ export function useSystemStatus() {
   });
 }
 
-export function HealthIndicator({
-  variant = "pill",
-  collapsed = false,
-}: {
-  /** "rail" is a full-width row for the sidebar; "pill" sits in a header. */
-  variant?: "pill" | "rail";
-  collapsed?: boolean;
-} = {}) {
+/** The header's live badge. It names what is affected on hover. */
+export function HealthIndicator() {
   const { data, isError, isLoading } = useSystemStatus();
   const problems = data?.issues.filter((i) => i.state === "down" || i.state === "degraded") ?? [];
 
@@ -54,34 +46,11 @@ export function HealthIndicator({
               border: "border-amber/30",
             };
 
-  if (variant === "rail") {
-    return (
-      <Link
-        to="/health"
-        aria-label={`System status: ${identity.label}`}
-        title={collapsed ? identity.label : "System status"}
-        className={cn(
-          "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-xs font-medium transition hover:bg-surface-hover",
-          collapsed && "justify-center",
-          identity.text,
-        )}
-      >
-        <span className="grid size-4 shrink-0 place-items-center">
-          <span
-            className={cn(
-              "size-2 rounded-full bg-current",
-              (identity.pulse || data?.status === "operational") && "animate-pulse",
-            )}
-          />
-        </span>
-        {collapsed ? null : <span className="truncate">{identity.label}</span>}
-      </Link>
-    );
-  }
+  const affected = problems.map((p) => `${p.name}: ${p.message}`).join("\n");
 
   return (
-    <Link to="/health" aria-label="System status">
+    <span role="status" title={affected || "System status"}>
       <StatusPill identity={identity} size="xs" />
-    </Link>
+    </span>
   );
 }

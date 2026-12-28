@@ -106,6 +106,15 @@ def _level_of(concept: dict) -> str:
     return concept.get("level_name") or "concept"
 
 
+def _with_rules(result: Any) -> Any:
+    """Read a document that became its process's active version for business rules (in the
+    background), and return ``result`` unchanged."""
+    from app.knowledge import business_rules
+
+    business_rules.on_document_active(result)
+    return result
+
+
 # ── Config ─────────────────────────────────────────────────────────────────
 
 
@@ -358,19 +367,19 @@ async def upload_document(concept_id: str, file: UploadFile = File(...),
                           replace_id: Optional[int] = Form(None)):
     _guard(_process_concept, concept_id)
     data = await _read(file)
-    return await asyncio.to_thread(
+    return _with_rules(await asyncio.to_thread(
         _guard, store.save_document, data, concept_id=concept_id,
         filename=file.filename or "", source="upload", template_id=template_id,
-        replace_id=replace_id)
+        replace_id=replace_id))
 
 
 @router.post("/concepts/{concept_id}/documents/json", status_code=201)
 async def save_document_json(concept_id: str, body: DocumentJson):
     _guard(_process_concept, concept_id)
-    return await asyncio.to_thread(
+    return _with_rules(await asyncio.to_thread(
         _guard, store.save_document, _content_arg(body.content), concept_id=concept_id,
         filename=body.filename, source=body.source if body.source in _SOURCES else "upload",
-        template_id=body.template_id, replace_id=body.replace_id)
+        template_id=body.template_id, replace_id=body.replace_id))
 
 
 def _save_unfiled(data: Any, *, filename: str, source: str, goal: str = "",
@@ -402,9 +411,9 @@ async def upload_unfiled(file: UploadFile = File(...), concept_id: Optional[str]
     data = await _read(file)
     if concept_id:
         _guard(_process_concept, concept_id)
-        return await asyncio.to_thread(
+        return _with_rules(await asyncio.to_thread(
             _guard, store.save_document, data, concept_id=concept_id,
-            filename=file.filename or "", source="upload", template_id=template_id)
+            filename=file.filename or "", source="upload", template_id=template_id))
     return await asyncio.to_thread(
         _guard, _save_unfiled, data, filename=file.filename or "", source="orchestration",
         goal=goal, classify_as=classify_as or None, template_id=template_id)
@@ -502,15 +511,15 @@ async def reupload_document(document_id: int, file: UploadFile = File(...)):
     replace = document_id if existing["status"] != "valid" else None
     # An unfiled one keeps where it was classified, and so its template.
     classification = None if existing["concept_id"] else store._stored_classification(document_id)
-    return await asyncio.to_thread(
+    return _with_rules(await asyncio.to_thread(
         _guard, store.save_document, data, concept_id=existing["concept_id"],
         filename=file.filename or "", source=existing["source"], replace_id=replace,
-        classification=classification)
+        classification=classification))
 
 
 @router.post("/documents/{document_id}/activate")
 async def activate_document(document_id: int):
-    return _guard(store.activate, document_id)
+    return _with_rules(_guard(store.activate, document_id))
 
 
 class FileRequest(BaseModel):
@@ -520,12 +529,16 @@ class FileRequest(BaseModel):
 @router.post("/documents/{document_id}/file")
 async def file_document(document_id: int, body: FileRequest):
     _guard(_process_concept, body.concept_id)
-    return await asyncio.to_thread(_guard, store.file_document, document_id, body.concept_id)
+    return _with_rules(await asyncio.to_thread(_guard, store.file_document, document_id, body.concept_id))
 
 
 @router.delete("/documents/{document_id}")
 async def delete_document(document_id: int, force: bool = Query(False)):
-    return _guard(store.delete_document, document_id, force=force)
+    from app.knowledge import business_rules
+
+    result = _guard(store.delete_document, document_id, force=force)
+    await asyncio.to_thread(business_rules.retire_document, document_id)
+    return result
 
 
 # ── AI ─────────────────────────────────────────────────────────────────────

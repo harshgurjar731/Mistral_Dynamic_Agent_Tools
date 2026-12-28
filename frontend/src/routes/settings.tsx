@@ -28,6 +28,7 @@ import {
   RotateCw,
   Route as RouteIcon,
   Save,
+  Scale,
   Search,
   Server,
   ShieldAlert,
@@ -50,6 +51,7 @@ import type {
   SettingsChanges,
   SettingsPayload,
   SettingsSection,
+  SettingsWorkspace,
   SettingTarget,
   SettingValue,
 } from "@/api/settings";
@@ -78,13 +80,20 @@ import {
   ModelUsageMap,
   RefreshReportCard,
 } from "@/components/settings/ModelPanels";
+import { LevelChip, SettingsScopeBar } from "@/components/settings/SettingsScopeBar";
 import {
   draftKey,
   formatWhen,
   indexCatalog,
+  inScope,
+  isCustom,
+  levelOf,
+  listNames,
   matchesQuery,
   sameValue,
+  type LevelFilter,
 } from "@/components/settings/settingsModel";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { LivePercent } from "@/components/activity/LiveProgress";
 import { EditGuard, useAllowed, ViewOnlyNote } from "@/lib/policy";
@@ -97,6 +106,8 @@ const searchSchema = z.object({
   /** Vault: the entry to show, or a name to add (from a prerequisite's action). */
   secret: z.string().optional(),
   create: z.string().optional(),
+  /** Open on this workspace's values (admins). */
+  workspace: z.string().optional(),
 });
 
 export const Route = createFileRoute("/settings")({
@@ -126,6 +137,7 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   shield: ShieldCheck,
   wrench: Wrench,
   box: Box,
+  scale: Scale,
   palette: Palette,
   layout: LayoutTemplate,
   monitor: Monitor,
@@ -166,7 +178,7 @@ const CATEGORIES: { id: CategoryId; title: string; blurb: string; icon: LucideIc
   },
   {
     id: "platform",
-    title: "Platform",
+    title: "System",
     blurb: "Pacing, workflows, knowledge graph, observability and security.",
     icon: ShieldCheck,
   },
@@ -181,7 +193,7 @@ const CATEGORIES: { id: CategoryId; title: string; blurb: string; icon: LucideIc
     id: "industry",
     title: "Industry knowledge",
     blurb:
-      "Whether plans and generated code use the reviewed facts about their industry, how many, from which jurisdictions, and how uploaded industry documents are read.",
+      "Whether plans and generated code use the reviewed facts about their industry, how many, from which jurisdictions, how uploaded industry documents are read, and how business rules are extracted and used.",
     icon: Building2,
   },
   {
@@ -214,6 +226,12 @@ const CATEGORIES: { id: CategoryId; title: string; blurb: string; icon: LucideIc
   },
 ];
 
+/** Categories whose own panel (not a list of settings) holds data every workspace shares. */
+const SHARED_PANELS: Partial<Record<CategoryId, string>> = {
+  safety: "Every workspace follows the same tool safety rules.",
+  cleanup: "It deletes the data of every workspace.",
+};
+
 type ResetBody = { target?: SettingTarget; section?: string; keys?: string[] };
 
 function SettingsPage() {
@@ -237,6 +255,12 @@ function SettingsPage() {
   const [draft, setDraft] = useState<Record<string, SettingValue>>({});
   const [report, setReport] = useState<RefreshReport | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [level, setLevel] = useState<LevelFilter>("all");
+  /** Workspaces to show and change; empty means the platform's values, for all. */
+  const [wanted, setWanted] = useState<string[]>(() =>
+    search.workspace ? [search.workspace] : [],
+  );
+  const [replaceOwn, setReplaceOwn] = useState(true);
   const searchRef = useRef<HTMLInputElement>(null);
 
   // "/" focuses search, Escape clears it.
@@ -254,7 +278,19 @@ function SettingsPage() {
 
   const models = useMemo(() => catalogQ.data?.models ?? [], [catalogQ.data]);
   const catalog = useMemo(() => indexCatalog(models), [models]);
-  const sections = useMemo(() => settingsQ.data?.sections ?? [], [settingsQ.data]);
+  const workspaces = useMemo(() => settingsQ.data?.workspaces ?? [], [settingsQ.data]);
+  // Without edit rights the page shows the one workspace the server names.
+  const picked = useMemo(
+    () => (canEdit ? workspaces.filter((w) => wanted.includes(w.id)) : workspaces),
+    [canEdit, workspaces, wanted],
+  );
+  const sections = useMemo(() => {
+    const ids = picked.map((w) => w.id);
+    return (settingsQ.data?.sections ?? []).map((s) => ({
+      ...s,
+      settings: s.settings.map((i) => inScope(i, ids)),
+    }));
+  }, [settingsQ.data, picked]);
   const items = useMemo(() => sections.flatMap((s) => s.settings), [sections]);
   const byKey = useMemo(() => new Map(items.map((i) => [draftKey(i), i])), [items]);
 
@@ -264,8 +300,14 @@ function SettingsPage() {
   };
   const dirtyKeys = Object.keys(draft).filter((k) => {
     const item = byKey.get(k);
-    return item && !sameValue(draft[k] ?? null, item.value);
+    return item?.editable && (item.mixed || !sameValue(draft[k] ?? null, item.value));
   });
+  /** Saving for everyone: the workspaces with their own value of a changed setting. */
+  const conflicts = picked.length
+    ? []
+    : workspaces.filter((w) =>
+        dirtyKeys.some((k) => w.id in (byKey.get(k)?.workspace_values ?? {})),
+      );
   const dirtySet = new Set(dirtyKeys);
   const setValue = (item: SettingItem, v: SettingValue) =>
     setDraft((d) => ({ ...d, [draftKey(item)]: v }));
@@ -279,16 +321,29 @@ function SettingsPage() {
         const item = byKey.get(k)!;
         (changes[item.target] ??= {})[item.key] = draft[k] ?? null;
       }
-      return settingsApi.update(changes);
+      return settingsApi.update(
+        changes,
+        picked.length
+          ? { workspace_ids: picked.map((w) => w.id) }
+          : conflicts.length && replaceOwn
+            ? { replace_workspace_values: true }
+            : {},
+      );
     },
-    onSuccess: (res) => {
+    onMutate: () => ({ keys: dirtyKeys, names: picked.map((w) => w.name) }),
+    onSuccess: (res, _vars, sent) => {
       qc.setQueryData(QK.settings(), res);
-      setDraft({});
+      // Only what was sent: an edit locked for these workspaces stays a draft.
+      setDraft((d) =>
+        Object.fromEntries(Object.entries(d).filter(([k]) => !sent.keys.includes(k))),
+      );
       const n = res.changed.backend.length + res.changed.tool_service.length;
       toast.success(`Saved ${n} setting${n === 1 ? "" : "s"}`, {
         description: res.restart_pending
           ? "Live settings are already in effect; ones marked “Restart pending” apply after a restart."
-          : "In effect now on the backend, the Tool Service and this interface.",
+          : sent.names.length
+            ? `In effect now in ${listNames(sent.names)}.`
+            : "In effect now on the backend, the Tool Service and this interface.",
       });
       afterWrite();
     },
@@ -296,8 +351,13 @@ function SettingsPage() {
   });
 
   const reset = useMutation({
-    mutationFn: (body: ResetBody) => settingsApi.reset(body),
-    onSuccess: (res, body) => {
+    mutationFn: (body: ResetBody) =>
+      settingsApi.reset({
+        ...body,
+        ...(picked.length ? { workspace_ids: picked.map((w) => w.id) } : {}),
+      }),
+    onMutate: () => ({ scoped: picked.length > 0 }),
+    onSuccess: (res, body, sent) => {
       qc.setQueryData(QK.settings(), res);
       setDraft((d) => {
         const next = { ...d };
@@ -314,7 +374,13 @@ function SettingsPage() {
       });
       const n = res.reset.backend.length + res.reset.tool_service.length;
       toast.success(
-        n ? `Restored ${n} setting${n === 1 ? "" : "s"} to default` : "Already at defaults",
+        sent.scoped
+          ? n
+            ? `${n} setting${n === 1 ? " now follows" : "s now follow"} the platform`
+            : "Already following the platform"
+          : n
+            ? `Restored ${n} setting${n === 1 ? "" : "s"} to default`
+            : "Already at defaults",
       );
       afterWrite();
     },
@@ -363,13 +429,14 @@ function SettingsPage() {
   const useReplacement = (issue: CatalogIssue) => {
     const item = byKey.get(`${issue.target}:${issue.key}`);
     if (item && issue.replacement) {
+      setWanted(issue.workspace_id ? [issue.workspace_id] : []);
       setValue(item, issue.replacement);
       toast.info(`${item.label} set to ${issue.replacement} — save to apply`);
     }
   };
 
   const resetOne = (item: SettingItem) => {
-    if (item.source !== "override") {
+    if (!isCustom(item)) {
       setDraft((d) => {
         const next = { ...d };
         delete next[draftKey(item)];
@@ -402,17 +469,22 @@ function SettingsPage() {
   const data = settingsQ.data;
   const q = query.trim();
   const searching = q.length > 0;
+  const shown = sections
+    .map((s) => ({
+      ...s,
+      settings: level === "all" ? s.settings : s.settings.filter((i) => levelOf(i) === level),
+    }))
+    .filter((s) => s.settings.length);
   const matches = (s: SettingsSection) => s.settings.filter((i) => matchesQuery(i, s, q));
-  const sectionsIn = (cat: CategoryId) => sections.filter((s) => s.category === cat);
+  const sectionsIn = (cat: CategoryId) => shown.filter((s) => s.category === cat);
   const customIn = (cat: CategoryId) =>
-    sectionsIn(cat).reduce(
-      (n, s) => n + s.settings.filter((i) => i.source === "override").length,
-      0,
-    );
+    sectionsIn(cat).reduce((n, s) => n + s.settings.filter(isCustom).length, 0);
   const hitsIn = (cat: CategoryId) => sectionsIn(cat).reduce((n, s) => n + matches(s).length, 0);
-  const customCount = items.filter((i) => i.source === "override").length;
+  const customCount = items.filter(isCustom).length;
+  const workspaceLevel = items.filter((i) => levelOf(i) === "workspace").length;
+  const pickedNames = listNames(picked.map((w) => w.name));
   const savedDefaultCount = items.filter((i) => i.has_saved_default).length;
-  const totalHits = searching ? sections.reduce((n, s) => n + matches(s).length, 0) : 0;
+  const totalHits = searching ? shown.reduce((n, s) => n + matches(s).length, 0) : 0;
   const active = CATEGORIES.find((c) => c.id === category)!;
 
   const sectionProps = {
@@ -422,12 +494,23 @@ function SettingsPage() {
     onResetOne: resetOne,
     models,
     catalog,
+    picked,
+    workspaces,
+    onOpenWorkspace: (id: string) => setWanted([id]),
   };
   const askResetSection = (section: SettingsSection) =>
     setConfirm({
-      title: `Reset “${section.title}” to defaults?`,
-      body: "Values changed on this page in this section go back to their defaults (yours if saved, else .env, else built-in).",
-      action: "Reset to defaults",
+      ...(picked.length
+        ? {
+            title: `Use the platform's values for “${section.title}”?`,
+            body: `The values ${pickedNames} had set in this section are removed.`,
+            action: "Use the platform's values",
+          }
+        : {
+            title: `Reset “${section.title}” to defaults?`,
+            body: "Values changed on this page in this section go back to their defaults (yours if saved, else .env, else built-in). Workspaces with their own values keep them.",
+            action: "Reset to defaults",
+          }),
       run: () => reset.mutate({ target: section.target, section: section.id }),
     });
 
@@ -461,30 +544,32 @@ function SettingsPage() {
                 <RefreshCw className={cn("size-3.5", refresh.isPending && "animate-spin")} />
                 Refresh from Mistral
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!customCount || dirtyKeys.length > 0 || saveDefaults.isPending}
-                title={
-                  dirtyKeys.length
-                    ? "Save or discard your unsaved changes first"
-                    : customCount
-                      ? "Keep the current custom values as the defaults, also after a rebuild"
-                      : "No custom values to save"
-                }
-                onClick={() =>
-                  setConfirm({
-                    title: `Make ${customCount} custom value${customCount === 1 ? "" : "s"} your defaults?`,
-                    body: "Nothing changes in how the app runs now. These values are kept when the app is rebuilt, and “Reset” returns to them instead of the built-in defaults.",
-                    action: "Save as my defaults",
-                    run: () => saveDefaults.mutate(),
-                  })
-                }
-              >
-                <BookmarkCheck className="size-3.5" />
-                Save as my defaults
-              </Button>
-              {savedDefaultCount ? (
+              {picked.length ? null : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!customCount || dirtyKeys.length > 0 || saveDefaults.isPending}
+                  title={
+                    dirtyKeys.length
+                      ? "Save or discard your unsaved changes first"
+                      : customCount
+                        ? "Keep the current custom values as the defaults, also after a rebuild"
+                        : "No custom values to save"
+                  }
+                  onClick={() =>
+                    setConfirm({
+                      title: `Make ${customCount} custom value${customCount === 1 ? "" : "s"} your defaults?`,
+                      body: "Nothing changes in how the app runs now. These values are kept when the app is rebuilt, and “Reset” returns to them instead of the built-in defaults.",
+                      action: "Save as my defaults",
+                      run: () => saveDefaults.mutate(),
+                    })
+                  }
+                >
+                  <BookmarkCheck className="size-3.5" />
+                  Save as my defaults
+                </Button>
+              )}
+              {savedDefaultCount && !picked.length ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -506,24 +591,49 @@ function SettingsPage() {
                 variant="outline"
                 size="sm"
                 className="text-red hover:text-red"
-                disabled={reset.isPending}
+                disabled={reset.isPending || (picked.length > 0 && !customCount)}
                 onClick={() =>
                   setConfirm({
-                    title: "Reset every setting to default?",
-                    body: "All values changed on this page — backend, Tool Service and interface — go back to their defaults (yours if saved, else .env, else built-in).",
-                    action: "Reset to defaults",
+                    ...(picked.length
+                      ? {
+                          title: `Use the platform's values in ${pickedNames}?`,
+                          body: "Every value set for these workspaces is removed, on the backend, the Tool Service and the interface.",
+                          action: "Use the platform's values",
+                        }
+                      : {
+                          title: "Reset every setting to default?",
+                          body: "All values changed on this page — backend, Tool Service and interface — go back to their defaults (yours if saved, else .env, else built-in). Workspaces with their own values keep them.",
+                          action: "Reset to defaults",
+                        }),
                     run: () => reset.mutate({}),
                   })
                 }
               >
                 <RotateCcw className="size-3.5" />
-                Reset all
+                {picked.length ? "Remove own values" : "Reset all"}
               </Button>
             </div>
           ) : null}
         </div>
 
-        <SettingsVersions canEdit={canEdit} unsaved={dirtyKeys.length > 0} onConfirm={setConfirm} />
+        <SettingsScopeBar
+          workspaces={workspaces}
+          selected={picked.map((w) => w.id)}
+          onSelect={setWanted}
+          canEdit={canEdit}
+          level={level}
+          onLevel={setLevel}
+          counts={{ workspace: workspaceLevel, platform: items.length - workspaceLevel }}
+        />
+
+        {/* A version is a configuration of the whole platform. */}
+        {picked.length ? null : (
+          <SettingsVersions
+            canEdit={canEdit}
+            unsaved={dirtyKeys.length > 0}
+            onConfirm={setConfirm}
+          />
+        )}
 
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
           <div className="relative flex-1">
@@ -551,7 +661,11 @@ function SettingsPage() {
               </kbd>
             )}
           </div>
-          <StatusStrip data={data} customCount={customCount} />
+          <StatusStrip
+            data={data}
+            customCount={customCount}
+            customLabel={picked.length ? "own values" : "custom"}
+          />
         </div>
 
         {data.restart_pending ? (
@@ -640,7 +754,7 @@ function SettingsPage() {
                   <span className="font-mono"> TOOL_SERVICE_URL</span>.
                 </div>
               ) : null}
-              {sections.map((s) => {
+              {shown.map((s) => {
                 const hits = matches(s);
                 return hits.length ? (
                   <SectionCard
@@ -663,6 +777,7 @@ function SettingsPage() {
               onRefresh={() => refresh.mutate()}
               onUseReplacement={useReplacement}
               valueOf={valueOf}
+              workspaces={workspaces}
               onJump={(item) => {
                 const cat = sections.find((s) => s.id === item.section && s.target === item.target)
                   ?.category as CategoryId | undefined;
@@ -683,6 +798,9 @@ function SettingsPage() {
                   <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
                     <active.icon className="size-5 text-primary" />
                     {active.title}
+                    {SHARED_PANELS[category] ? (
+                      <LevelChip level="platform" reason={SHARED_PANELS[category]} />
+                    ) : null}
                   </h2>
                   <p className="mt-0.5 text-sm text-muted-foreground">{active.blurb}</p>
                 </div>
@@ -723,6 +841,13 @@ function SettingsPage() {
               {category === "vault" ? (
                 <VaultPanel focusId={search.secret} createName={search.create} />
               ) : null}
+              {level !== "all" &&
+              !sectionsIn(category).length &&
+              sections.some((s) => s.category === category) ? (
+                <p className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+                  No {level}-level settings here.
+                </p>
+              ) : null}
               <EditGuard allowed={canEdit} note={false} className="space-y-6">
                 {sectionsIn(category).map((s) => (
                   <SectionCard
@@ -746,7 +871,21 @@ function SettingsPage() {
             <p className="text-sm font-medium text-foreground">
               {dirtyKeys.length} unsaved change{dirtyKeys.length > 1 ? "s" : ""}
             </p>
-            <p className="text-[11px] text-muted-foreground">Applied immediately when saved.</p>
+            <p className="text-[11px] text-muted-foreground">
+              {picked.length
+                ? `For ${pickedNames} only. Applied immediately when saved.`
+                : "For all workspaces. Applied immediately when saved."}
+            </p>
+            {conflicts.length ? (
+              <label className="mt-1.5 flex max-w-sm cursor-pointer items-start gap-2 text-xs text-foreground">
+                <Checkbox
+                  className="mt-px"
+                  checked={replaceOwn}
+                  onCheckedChange={(on) => setReplaceOwn(on === true)}
+                />
+                Also replace the value set for {listNames(conflicts.map((w) => w.name))}
+              </label>
+            ) : null}
           </div>
           <div className="flex gap-2">
             <Button
@@ -766,7 +905,11 @@ function SettingsPage() {
               ) : (
                 <Save className="size-3.5" />
               )}
-              Save changes
+              {picked.length === 1
+                ? "Save for this workspace"
+                : picked.length
+                  ? `Save for ${picked.length} workspaces`
+                  : "Save for all workspaces"}
             </Button>
           </div>
         </div>
@@ -797,7 +940,15 @@ function SettingsPage() {
 
 /* ── Status strip ───────────────────────────────────────────────────── */
 
-function StatusStrip({ data, customCount }: { data: SettingsPayload; customCount: number }) {
+function StatusStrip({
+  data,
+  customCount,
+  customLabel,
+}: {
+  data: SettingsPayload;
+  customCount: number;
+  customLabel: string;
+}) {
   const pill =
     "flex items-center gap-2 rounded-lg border border-border/60 bg-background-elevated/50 px-3 py-2 text-xs";
   return (
@@ -824,7 +975,7 @@ function StatusStrip({ data, customCount }: { data: SettingsPayload; customCount
       <div className={pill}>
         <SlidersHorizontal className="size-3.5 text-muted-foreground" />
         <span className="text-foreground">{customCount}</span>
-        <span className="text-muted-foreground">custom</span>
+        <span className="text-muted-foreground">{customLabel}</span>
       </div>
       {data.restart_pending ? (
         <div className={cn(pill, "border-amber/30 text-amber")}>
@@ -846,6 +997,7 @@ function Overview({
   onRefresh,
   onUseReplacement,
   valueOf,
+  workspaces,
   onJump,
 }: {
   data: SettingsPayload;
@@ -856,6 +1008,7 @@ function Overview({
   onRefresh: () => void;
   onUseReplacement: (issue: CatalogIssue) => void;
   valueOf: (item: SettingItem) => SettingValue;
+  workspaces: SettingsWorkspace[];
   onJump: (item: SettingItem) => void;
 }) {
   const modelItems = items.filter((i) => i.type === "model" || i.type === "model_list");
@@ -926,7 +1079,11 @@ function Overview({
             </p>
           ) : null}
           {report ? (
-            <RefreshReportCard report={report} onUseReplacement={onUseReplacement} />
+            <RefreshReportCard
+              report={report}
+              workspaceName={(id) => workspaces.find((w) => w.id === id)?.name ?? id}
+              onUseReplacement={onUseReplacement}
+            />
           ) : null}
           <ModelCatalogBrowser models={models} />
         </div>
@@ -1038,6 +1195,9 @@ function SectionCard({
   onResetSection,
   models,
   catalog,
+  picked,
+  workspaces,
+  onOpenWorkspace,
 }: {
   section: SettingsSection;
   items: SettingItem[];
@@ -1048,12 +1208,16 @@ function SectionCard({
   onResetSection: () => void;
   models: CatalogModel[];
   catalog: ReturnType<typeof indexCatalog>;
+  picked: SettingsWorkspace[];
+  workspaces: SettingsWorkspace[];
+  onOpenWorkspace: (id: string) => void;
 }) {
   const Icon = SECTION_ICONS[section.icon] ?? SlidersHorizontal;
   const plain = items.filter((s) => !s.group);
   const groups = new Map<string, SettingItem[]>();
   for (const s of items) if (s.group) groups.set(s.group, [...(groups.get(s.group) ?? []), s]);
-  const custom = section.settings.filter((s) => s.source === "override").length;
+  const custom = section.settings.filter(isCustom).length;
+  const customLabel = picked.length ? "own" : "custom";
 
   /** A route asking for reasoning on a model that has none. */
   const effortHint = (rows: SettingItem[], row: SettingItem): string | null => {
@@ -1078,6 +1242,9 @@ function SectionCard({
       catalog={catalog}
       compact={compact}
       hint={hint}
+      picked={picked}
+      workspaces={workspaces}
+      onOpenWorkspace={onOpenWorkspace}
     />
   );
 
@@ -1112,7 +1279,7 @@ function SectionCard({
             </span>
             {custom ? (
               <span className="rounded-full bg-primary/15 px-1.5 font-mono text-[10px] text-primary">
-                {custom} custom
+                {custom} {customLabel}
               </span>
             ) : null}
           </div>
@@ -1123,7 +1290,7 @@ function SectionCard({
           size="sm"
           onClick={onResetSection}
           disabled={custom === 0}
-          title={custom ? `${custom} custom value(s)` : "Nothing to reset"}
+          title={custom ? `${custom} ${customLabel} value(s)` : "Nothing to reset"}
         >
           <RotateCcw className="size-3.5" />
           Reset section
@@ -1138,7 +1305,7 @@ function SectionCard({
           <div className="grid gap-3 2xl:grid-cols-2">
             {[...groups.entries()].map(([group, rows]) => {
               const lead = rows.find((r) => r.key.endsWith("_MODEL")) ?? rows[0]!;
-              const custom = rows.filter((r) => r.source === "override").length;
+              const custom = rows.filter(isCustom).length;
               return (
                 <div
                   key={group}
@@ -1147,9 +1314,10 @@ function SectionCard({
                   <div className="flex flex-wrap items-center gap-2">
                     <Sparkles className="size-3.5 text-primary" />
                     <p className="text-sm font-semibold text-foreground">{group}</p>
+                    <LevelChip level={levelOf(lead)} reason={lead.scope_reason} />
                     {custom ? (
                       <span className="rounded-full bg-primary/15 px-1.5 font-mono text-[10px] text-primary">
-                        {custom} custom
+                        {custom} {customLabel}
                       </span>
                     ) : null}
                   </div>

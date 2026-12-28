@@ -176,15 +176,18 @@ async def refresh() -> dict:
 
 
 async def review(apply: bool = False) -> dict:
-    """Check every configured model; with ``apply``, upgrade deprecated ones."""
+    """Check every configured model — the platform's and each workspace's own;
+    with ``apply``, upgrade deprecated ones."""
     from app.app_settings import tool_service
     from app.app_settings.store import get_store
 
     idx = index()
     issues: list[dict] = []
-    upgrades: dict[str, dict[str, Any]] = {"backend": {}, "tool_service": {}}
+    #: (service, workspace or None for the platform) → setting → new model.
+    upgrades: dict[tuple[str, Optional[str]], dict[str, Any]] = {}
 
-    def check(target: str, key: str, label: str, model: Any, capability: Optional[str]):
+    def check(target: str, key: str, label: str, model: Any, capability: Optional[str],
+              workspace_id: Optional[str] = None):
         names = model if isinstance(model, list) else [model]
         for name in names:
             if not name or name == "none":
@@ -192,37 +195,49 @@ async def review(apply: bool = False) -> dict:
             st = model_status(name, capability, idx)
             if st["status"] in ("ok", "unchecked"):
                 continue
-            issues.append({"target": target, "key": key, "label": label, "model": name, **st})
+            issues.append({"target": target, "key": key, "label": label, "model": name,
+                           **({"workspace_id": workspace_id} if workspace_id else {}), **st})
             if st.get("replacement") and not isinstance(model, list):
-                upgrades[target][key] = st["replacement"]
+                upgrades.setdefault((target, workspace_id), {})[key] = st["replacement"]
 
     store = get_store()
     for key, defn in store.defs.items():
         if defn.type in ("model", "model_list"):
             check("backend", key, defn.label, store.value(key), defn.capability)
+            for ws, model in store.workspace_values(key).items():
+                check("backend", key, defn.label, model, defn.capability, ws)
 
     try:
         remote = await tool_service.get_settings()
         for section in remote.get("sections", []):
             for item in section.get("settings", []):
                 if item.get("type") in ("model", "model_list"):
-                    check("tool_service", item["key"], item.get("label") or item["key"],
-                          item.get("value"), item.get("capability"))
+                    label = item.get("label") or item["key"]
+                    check("tool_service", item["key"], label, item.get("value"),
+                          item.get("capability"))
+                    for ws, model in (item.get("workspace_values") or {}).items():
+                        check("tool_service", item["key"], label, model, item.get("capability"), ws)
     except Exception as e:
         logger.info("Catalog review skipped the Tool Service: %s", e)
 
     upgraded: list[dict] = []
     if apply:
-        if upgrades["backend"]:
-            store.update(upgrades["backend"])
-        if upgrades["tool_service"]:
+        # The platform first: a workspace's value equal to it is then dropped.
+        for (target, ws), changes in sorted(upgrades.items(), key=lambda u: u[0][1] or ""):
             try:
-                await tool_service.update(upgrades["tool_service"])
+                if target == "backend":
+                    store.update(changes, workspaces=[ws] if ws else None)
+                elif ws:
+                    await tool_service.update_workspaces(changes, [ws])
+                else:
+                    await tool_service.update(changes)
             except Exception as e:
+                if target == "backend":
+                    raise
                 logger.warning("Could not upgrade Tool Service models: %s", e)
-                upgrades["tool_service"] = {}
-        upgraded = [{"target": t, "key": k, "model": v}
-                    for t, changes in upgrades.items() for k, v in changes.items()]
+                continue
+            upgraded += [{"target": target, "key": k, "model": v,
+                          **({"workspace_id": ws} if ws else {})} for k, v in changes.items()]
     return {"issues": issues, "upgraded": upgraded}
 
 

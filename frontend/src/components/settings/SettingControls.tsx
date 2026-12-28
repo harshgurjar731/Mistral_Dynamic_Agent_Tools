@@ -10,7 +10,13 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { CatalogModel, ModelStatus, SettingItem, SettingValue } from "@/api/settings";
+import type {
+  CatalogModel,
+  ModelStatus,
+  SettingItem,
+  SettingsWorkspace,
+  SettingValue,
+} from "@/api/settings";
 import { ModelPicker } from "@/components/shared/ModelPicker";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -22,8 +28,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { displayValue, formatContext, supports } from "./settingsModel";
+import { displayValue, formatContext, isCustom, levelOf, supports, valueIn } from "./settingsModel";
 import { NavLayoutEditor } from "./NavLayoutEditor";
+import { LevelChip } from "./SettingsScopeBar";
 
 /* ── Badges ─────────────────────────────────────────────────────────── */
 
@@ -51,6 +58,24 @@ function Chip({
 
 export function SourceChip({ item, dirty }: { item: SettingItem; dirty: boolean }) {
   if (dirty) return <Chip className="border-blue/30 bg-blue/10 text-blue">Unsaved</Chip>;
+  if (item.mixed)
+    return (
+      <Chip
+        className="border-amber/30 bg-amber/10 text-amber"
+        title="The picked workspaces have different values"
+      >
+        Mixed
+      </Chip>
+    );
+  if (item.source === "workspace")
+    return (
+      <Chip
+        className="border-primary/30 bg-primary/10 text-primary"
+        title="Set for this workspace; the platform's value is not used"
+      >
+        Own value
+      </Chip>
+    );
   if (item.source === "override")
     return (
       <Chip className="border-primary/30 bg-primary/10 text-primary" title="Changed on this page">
@@ -403,6 +428,11 @@ export interface SettingTileProps {
   hint?: string | null;
   /** Scroll target id. */
   anchorId?: string;
+  /** The workspaces the page shows values for; empty means the platform's. */
+  picked: SettingsWorkspace[];
+  /** Every workspace the viewer may see. */
+  workspaces: SettingsWorkspace[];
+  onOpenWorkspace: (id: string) => void;
 }
 
 export function SettingTile({
@@ -416,9 +446,17 @@ export function SettingTile({
   compact = false,
   hint,
   anchorId,
+  picked,
+  workspaces,
+  onOpenWorkspace,
 }: SettingTileProps) {
   const [showCode, setShowCode] = useState(false);
-  const canReset = item.editable && (item.source === "override" || dirty);
+  const canReset = item.editable && (isCustom(item) || dirty);
+  const resetTo = `${picked.length ? "Use the platform's value" : "Reset to default"} (${displayValue(item.default)})`;
+  // Seen from the platform: who does not follow this value.
+  const owners = picked.length
+    ? []
+    : workspaces.filter((w) => w.id in (item.workspace_values ?? {}));
   const wide = item.type === "model_list" || item.type === "json" || Boolean(SWATCHES[item.key]);
 
   return (
@@ -439,6 +477,7 @@ export function SettingTile({
               {item.label}
             </p>
             <SourceChip item={item} dirty={dirty} />
+            {!compact ? <LevelChip level={levelOf(item)} reason={item.scope_reason} /> : null}
             {item.apply === "restart" ? (
               <Chip
                 className={cn(
@@ -460,7 +499,7 @@ export function SettingTile({
                 Live
               </Chip>
             ) : null}
-            {!item.editable && item.type !== "secret" ? (
+            {!item.editable && !item.locked && item.type !== "secret" ? (
               <Chip className="border-border text-muted-foreground" title="Change it in .env">
                 <Lock className="size-2.5" /> .env only
               </Chip>
@@ -474,8 +513,8 @@ export function SettingTile({
           <button
             type="button"
             onClick={onReset}
-            title={`Reset to default (${displayValue(item.default)})`}
-            aria-label={`Reset ${item.label} to default`}
+            title={resetTo}
+            aria-label={`${item.label}: ${resetTo}`}
             className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <RotateCcw className="size-3.5" />
@@ -503,7 +542,28 @@ export function SettingTile({
           catalog={catalog}
         />
         <ModelWarning item={item} value={value} catalog={catalog} />
-        <NumericRange item={item} />
+        {item.mixed && !dirty ? (
+          <p className="mt-1.5 text-[11px] text-muted-foreground">
+            {picked.map((w) => `${w.name}: ${displayValue(valueInMixed(item, w.id))}`).join(" · ")}
+          </p>
+        ) : null}
+        {owners.length ? (
+          <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
+            Own value in
+            {owners.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                title={`${displayValue(valueIn(item, w.id))} — show this workspace's settings`}
+                onClick={() => onOpenWorkspace(w.id)}
+                className="rounded border border-purple/30 bg-purple/10 px-1.5 text-purple hover:bg-purple/20"
+              >
+                {w.name}
+              </button>
+            ))}
+          </p>
+        ) : null}
+        <NumericRange item={item} inherited={picked.length > 0 && !item.locked} />
         {hint ? (
           <p className="mt-1 flex items-start gap-1 text-[11px] text-amber">
             <AlertTriangle className="mt-px size-3 shrink-0" />
@@ -511,6 +571,12 @@ export function SettingTile({
           </p>
         ) : null}
       </div>
+
+      {!compact && levelOf(item) === "platform" && item.scope_reason ? (
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          Same for every workspace. {item.scope_reason}
+        </p>
+      ) : null}
 
       {!compact ? (
         <div className="mt-auto pt-3">
@@ -532,7 +598,7 @@ export function SettingTile({
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
             {item.type !== "secret" && !isNumeric(item) ? (
               <span>
-                Default{" "}
+                {picked.length && !item.locked ? "Platform value" : "Default"}{" "}
                 <span className="font-mono text-foreground/80">{displayValue(item.default)}</span>
               </span>
             ) : null}
@@ -563,12 +629,17 @@ export function SettingTile({
   );
 }
 
+/** `inScope` moved the platform's value to `default`; read a workspace's value from there. */
+function valueInMixed(item: SettingItem, workspaceId: string): SettingValue {
+  return valueIn({ ...item, value: item.default }, workspaceId);
+}
+
 function isNumeric(item: SettingItem): boolean {
   return item.type === "int" || item.type === "float";
 }
 
 /** Default, minimum and maximum of a numeric setting, and what each end does. */
-function NumericRange({ item }: { item: SettingItem }) {
+function NumericRange({ item, inherited }: { item: SettingItem; inherited: boolean }) {
   if (!isNumeric(item)) return null;
   const unit = item.unit ? ` ${item.unit}` : "";
   const show = (v: SettingValue | undefined) =>
@@ -578,7 +649,8 @@ function NumericRange({ item }: { item: SettingItem }) {
     <div className="mt-2 space-y-1 rounded-md border border-border/50 bg-secondary/30 px-2.5 py-2 text-[11px] text-muted-foreground">
       <div className="flex flex-wrap gap-x-4 gap-y-0.5">
         <span>
-          Default <span className="font-mono text-foreground/85">{show(fallback)}</span>
+          {inherited ? "Platform value" : "Default"}{" "}
+          <span className="font-mono text-foreground/85">{show(fallback)}</span>
         </span>
         <span>
           Min <span className="font-mono text-foreground/85">{show(item.min)}</span>

@@ -168,7 +168,7 @@ export function useOpenRun() {
           void navigate({ to: "/workflows/new/ai", search: { run: run.id } });
           break;
         case "agent":
-          void navigate({ to: "/", search: { run: run.id } });
+          void navigate({ to: "/agents/new/ai", search: { run: run.id } });
           break;
         case "agent_evaluate": {
           const id = run.request?.["agent_id"];

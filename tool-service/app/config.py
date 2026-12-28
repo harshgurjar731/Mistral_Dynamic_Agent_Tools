@@ -7,8 +7,22 @@ import os
 from pydantic_settings import BaseSettings
 
 
+#: Set below, once the settings store exists: a workspace's own value of a setting.
+_workspace_attr = None
+_MISSING = None
+
+
 class Settings(BaseSettings):
     """Tool Service configuration."""
+
+    def __getattribute__(self, name: str):
+        # A workspace's own value (Settings page) wins for work done in that
+        # workspace, so every ``settings.X`` read follows it.
+        if _workspace_attr is not None and name[:1].isupper():
+            own = _workspace_attr(name)
+            if own is not _MISSING:
+                return own
+        return super().__getattribute__(name)
 
     # Mistral Platform
     MISTRAL_API_KEY: str = ""
@@ -153,6 +167,8 @@ def env_file() -> str | None:
 settings = Settings(_env_file=env_file())
 
 # Overrides saved from the backend's Settings page win over the environment.
-from app.runtime_settings import apply_overrides  # noqa: E402
+from app.runtime_config import MISSING as _MISSING  # noqa: E402
+from app.runtime_settings import apply_overrides, get_store  # noqa: E402
 
 apply_overrides(settings)
+_workspace_attr = get_store().workspace_attr

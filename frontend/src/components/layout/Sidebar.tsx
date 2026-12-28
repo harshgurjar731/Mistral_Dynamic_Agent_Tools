@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, Plus, Boxes, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { NavGroupId } from "./nav-items";
 import { NavLink, NavSection } from "./NavSection";
 import { useNavSections } from "./useNav";
 import { useSessionStore } from "@/stores/sessions";
@@ -202,20 +201,20 @@ export function Sidebar({
 const FOLDED_KEY = "nav-folded-sections";
 
 /** Sections folded shut, remembered in this browser. */
-function useFoldedSections(): [Set<NavGroupId>, (id: NavGroupId, fold: boolean) => void] {
-  const [folded, setState] = useState<Set<NavGroupId>>(() => new Set());
+function useFoldedSections(): [Set<string>, (id: string, fold: boolean) => void] {
+  const [folded, setState] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(FOLDED_KEY);
       const ids = raw ? (JSON.parse(raw) as unknown) : [];
       if (Array.isArray(ids)) {
-        setState(new Set(ids.filter((x): x is NavGroupId => typeof x === "string")));
+        setState(new Set(ids.filter((x): x is string => typeof x === "string")));
       }
     } catch {
       // Storage unavailable: every section starts open.
     }
   }, []);
-  const set = (id: NavGroupId, fold: boolean) =>
+  const set = (id: string, fold: boolean) =>
     setState((prev) => {
       const next = new Set(prev);
       if (fold) next.add(id);

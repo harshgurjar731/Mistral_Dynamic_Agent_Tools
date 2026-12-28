@@ -550,8 +550,10 @@ async def _purge_uploads() -> dict[str, Any]:
 
 
 def _overrides(sections: list[dict]) -> int:
+    """Values changed on the Settings page: the platform's and each workspace's own."""
     return sum(
-        1 for s in sections for i in s.get("settings", []) if i.get("source") == "override"
+        (i.get("source") == "override") + len(i.get("workspace_values") or {})
+        for s in sections for i in s.get("settings", [])
     )
 
 
@@ -571,9 +573,12 @@ async def _purge_settings() -> dict[str, Any]:
     from app.app_settings import tool_service
     from app.app_settings.store import get_store
 
-    result: dict[str, Any] = {"backend settings": len(get_store().reset())}
+    store = get_store()
+    result: dict[str, Any] = {"backend settings": len({*store.reset(), *store.reset_workspaces()})}
     try:
-        result["tool service settings"] = len((await tool_service.reset()).get("reset", []))
+        reset = {*(await tool_service.reset()).get("reset", [])}
+        reset |= {*(await tool_service.reset_workspaces()).get("reset", [])}
+        result["tool service settings"] = len(reset)
     except Exception as e:  # noqa: BLE001
         result["errors"] = [f"Tool Service: {str(e)[:200]}"]
     return result

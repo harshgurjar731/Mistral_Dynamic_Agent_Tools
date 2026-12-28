@@ -114,9 +114,9 @@ def test_add_source_extracts_distils_scopes_and_embeds(db, monkeypatch):
                                         content_type="application/pdf"))
     assert client.ocr_calls == 1 and "<!-- page 2 -->" in calls[0]["user"]
     # The industry fact (kind reference) is left out: industry knowledge is filed on an
-    # industry node through the Industry knowledge page, and the note says so.
+    # industry node in the Catalog's Industry knowledge, and the note says so.
     assert out["result"]["created"] == 2 and out["source"]["status"] == "distilled"
-    assert any("Industry knowledge page" in n for n in out["result"]["notes"])
+    assert any("Catalog, under Industry knowledge" in n for n in out["result"]["notes"])
     assert "Three-way match" not in {i["title"] for i in store.list_items()}
 
     items = {i["title"]: i for i in store.list_items()}

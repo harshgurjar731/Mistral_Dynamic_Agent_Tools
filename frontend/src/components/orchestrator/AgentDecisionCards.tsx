@@ -10,6 +10,11 @@ import { cn } from "@/lib/utils";
 import type { RuleOutcome } from "@/types";
 import { PrerequisitesCard, type PrerequisitesEvent } from "@/components/vault/PrerequisitesCard";
 import {
+  BusinessRulesCard,
+  type BusinessRulesAppliedEvent,
+} from "@/components/business-rules/BusinessRulesCard";
+import type { FetchedBusinessRules } from "@/api/businessRules";
+import {
   ProcessAppliedCard,
   ProcessKnowledgeCard,
   type ProcessAppliedEvent,
@@ -67,6 +72,8 @@ export interface AgentDecisions {
   rule_outcomes?: RuleOutcome[];
   process_knowledge?: ProcessKnowledgeEvent;
   process_knowledge_applied?: ProcessAppliedEvent;
+  business_rules?: FetchedBusinessRules;
+  business_rules_applied?: BusinessRulesAppliedEvent;
   prerequisites?: PrerequisitesEvent;
   code_prerequisites?: PrerequisitesEvent;
   agent_evaluation?: AgentEvaluationView;
@@ -121,6 +128,8 @@ export const AGENT_DECISION_EVENTS = new Set<keyof AgentDecisions>([
   "rule_outcomes",
   "process_knowledge",
   "process_knowledge_applied",
+  "business_rules",
+  "business_rules_applied",
   "prerequisites",
   "code_prerequisites",
 ]);
@@ -325,6 +334,10 @@ export function agentLayerCards(d: AgentDecisions): Record<string, ReactNode> {
           ) : null}
         </>
       ) : null,
+    industry_knowledge:
+      d.business_rules || d.business_rules_applied ? (
+        <BusinessRulesCard fetched={d.business_rules} applied={d.business_rules_applied} />
+      ) : null,
     agent_prerequisites: d.prerequisites ? <PrerequisitesCard data={d.prerequisites} /> : null,
     capability_gap:
       d.tool_new || d.code_prerequisites ? (
@@ -364,6 +377,7 @@ export function agentLayerRaw(d: AgentDecisions): Record<string, unknown> {
   return {
     requirement_analysis: d.requirements,
     process_knowledge: d.process_knowledge,
+    industry_knowledge: d.business_rules,
     capability_gap: d.tool_new,
     library_provisioning: d.library_provisioned,
     guardrail_config: d.guardrails,

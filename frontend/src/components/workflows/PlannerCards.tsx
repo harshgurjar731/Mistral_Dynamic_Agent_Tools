@@ -12,6 +12,11 @@ import {
   type ProcessAppliedEvent,
   type ProcessKnowledgeEvent,
 } from "@/components/processes/ProcessKnowledgeCards";
+import {
+  BusinessRulesCard,
+  type BusinessRulesAppliedEvent,
+} from "@/components/business-rules/BusinessRulesCard";
+import type { FetchedBusinessRules } from "@/api/businessRules";
 import { useMutation } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { useState, type ReactNode } from "react";
@@ -61,6 +66,8 @@ import type { PlanBlueprint, PlanScenario } from "@/types";
 export type PlannerStepType =
   | "process_knowledge"
   | "process_knowledge_applied"
+  | "business_rules"
+  | "business_rules_applied"
   | "prerequisites"
   | "code_prerequisites"
   | "capabilities"
@@ -113,6 +120,8 @@ export interface PlannerStep {
 export const PLANNER_CARD_OWNER: Partial<Record<PlannerStepType, string>> = {
   process_knowledge: "process_knowledge",
   process_knowledge_applied: "process_knowledge",
+  business_rules: "industry_knowledge",
+  business_rules_applied: "industry_knowledge",
   capabilities: "goal_decomposition",
   execution_modes: "execution_mode",
   prerequisites: "workflow_prerequisites",
@@ -2177,6 +2186,10 @@ export function renderPlannerCard(step: PlannerStep): ReactNode {
       return <ProcessKnowledgeCard data={c as ProcessKnowledgeEvent} />;
     case "process_knowledge_applied":
       return <ProcessAppliedCard data={c as ProcessAppliedEvent} />;
+    case "business_rules":
+      return <BusinessRulesCard fetched={c as FetchedBusinessRules} />;
+    case "business_rules_applied":
+      return <BusinessRulesCard applied={c as BusinessRulesAppliedEvent} />;
     case "capabilities":
       return <CapabilitiesCard data={c as CapabilitiesData} />;
     case "execution_modes":
@@ -2269,9 +2282,24 @@ export function renderPlannerCard(step: PlannerStep): ReactNode {
 /** Cards grouped under the layer that produced them. */
 export function plannerLayerCards(steps: PlannerStep[]): Record<string, ReactNode> {
   const byLayer: Record<string, ReactNode[]> = {};
+  // The rules fetched and what the plan did with them are one card.
+  const rules = steps.filter((s) => s.type === "business_rules").at(-1);
+  const rulesUsed = steps.filter((s) => s.type === "business_rules_applied").at(-1);
   for (const step of steps) {
     const owner = PLANNER_CARD_OWNER[step.type];
     if (!owner) continue;
+    if (step === rules) {
+      (byLayer[owner] ??= []).push(
+        <BusinessRulesCard
+          key={step.id}
+          fetched={rules.content as FetchedBusinessRules}
+          applied={rulesUsed?.content as BusinessRulesAppliedEvent | undefined}
+        />,
+      );
+      continue;
+    }
+    if (step.type === "business_rules" || (step.type === "business_rules_applied" && rules))
+      continue;
     (byLayer[owner] ??= []).push(<div key={step.id}>{renderPlannerCard(step)}</div>);
   }
   const ready = steps.find((s) => s.type === "workflow_ready");

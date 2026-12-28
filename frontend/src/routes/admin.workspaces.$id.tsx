@@ -1,6 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Globe, KeyRound, Loader2, Power, RefreshCw, Trash2, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  Globe,
+  KeyRound,
+  Loader2,
+  Power,
+  RefreshCw,
+  Settings,
+  Trash2,
+  Users,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "@/lib/notify";
 import { adminApi, authKeys, type Workspace } from "@/api/auth";
@@ -104,6 +114,15 @@ function WorkspaceDetailPage() {
           w
             ? `Created ${formatRelative(w.created_at)}${w.created_by ? ` by ${w.created_by}` : ""}.`
             : undefined
+        }
+        actions={
+          w ? (
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/settings" search={{ workspace: w.id }}>
+                <Settings className="size-3.5" /> Settings for this workspace
+              </Link>
+            </Button>
+          ) : null
         }
       />
 
@@ -388,7 +407,7 @@ function KeyPanel({ w, onSaved }: { w: Workspace; onSaved: (w: Workspace) => voi
       title="Mistral API key"
       description={
         platform
-          ? "The Default workspace uses the platform's MISTRAL_API_KEY. Change it in Platform settings."
+          ? "The Default workspace uses the platform's MISTRAL_API_KEY. Change it in Settings."
           : "Every Mistral call this workspace's members make uses this key."
       }
       actions={
