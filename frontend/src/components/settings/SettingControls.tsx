@@ -1,22 +1,6 @@
 import { useState } from "react";
-import {
-  AlertTriangle,
-  ChevronDown,
-  CircleCheck,
-  Code2,
-  Lock,
-  RotateCcw,
-  RotateCw,
-  X,
-  Zap,
-} from "lucide-react";
-import type {
-  CatalogModel,
-  ModelStatus,
-  SettingItem,
-  SettingsWorkspace,
-  SettingValue,
-} from "@/api/settings";
+import { AlertTriangle, ChevronDown, Lock, RotateCcw, RotateCw, X } from "lucide-react";
+import type { CatalogModel, SettingItem, SettingsWorkspace, SettingValue } from "@/api/settings";
 import { ModelPicker } from "@/components/shared/ModelPicker";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -28,7 +12,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { displayValue, formatContext, isCustom, levelOf, supports, valueIn } from "./settingsModel";
+import {
+  displayValue,
+  formatContext,
+  isCustom,
+  isExternalModel,
+  levelOf,
+  supports,
+  valueIn,
+} from "./settingsModel";
 import { NavLayoutEditor } from "./NavLayoutEditor";
 import { LevelChip } from "./SettingsScopeBar";
 
@@ -98,35 +90,6 @@ export function SourceChip({ item, dirty }: { item: SettingItem; dirty: boolean 
       </Chip>
     );
   return null;
-}
-
-const STATUS_TONE: Record<ModelStatus["status"], string> = {
-  ok: "border-emerald/30 bg-emerald/10 text-emerald",
-  unchecked: "border-border bg-secondary text-muted-foreground",
-  unknown: "border-red/30 bg-red/10 text-red",
-  retired: "border-red/30 bg-red/10 text-red",
-  deprecated: "border-amber/30 bg-amber/10 text-amber",
-  incapable: "border-amber/30 bg-amber/10 text-amber",
-};
-
-export function ModelStatusChip({ status }: { status: ModelStatus | undefined }) {
-  if (!status || status.status === "unchecked") return null;
-  const label =
-    status.status === "ok"
-      ? "Available"
-      : status.status === "incapable"
-        ? "Not suited"
-        : status.status;
-  return (
-    <Chip className={STATUS_TONE[status.status]} title={status.message}>
-      {status.status === "ok" ? (
-        <CircleCheck className="size-3" />
-      ) : (
-        <AlertTriangle className="size-3" />
-      )}
-      {label}
-    </Chip>
-  );
 }
 
 /** Context length, reasoning, tools and default temperature for a model. */
@@ -221,13 +184,13 @@ function ModelListInput({
       <div className="flex flex-wrap gap-1.5">
         {value.map((m) => {
           const status = item.model_status?.[m];
-          const missing = catalog.size > 0 && !catalog.has(m);
+          const missing = catalog.size > 0 && !catalog.has(m) && !isExternalModel(m);
           const bad =
             (status && status.status !== "ok" && status.status !== "unchecked") || missing;
           return (
             <span
               key={m}
-              title={status?.message || (missing ? "Not in the Mistral model list" : "")}
+              title={status?.message || (missing ? "Not on this key's model list" : "")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[11px]",
                 bad
@@ -395,8 +358,8 @@ function ModelWarning({
     message = `'${value}' cannot be used here. ${item.exclude_reason ?? ""}`.trim();
   else if (status && status.status !== "ok" && status.status !== "unchecked")
     message = status.message;
-  else if (!status && catalog.size > 0) {
-    if (!card) message = `'${value}' is not in the Mistral model list for this account`;
+  else if (!status && catalog.size > 0 && !isExternalModel(value)) {
+    if (!card) message = `'${value}' is not on this key's model list`;
     else if (!supports(card, item.capability))
       message = `'${value}' does not support ${item.capability?.replace("_", " ")}`;
   }
@@ -415,7 +378,7 @@ function ModelWarning({
 
 /* ── One setting ────────────────────────────────────────────────────── */
 
-export interface SettingTileProps {
+export interface SettingRowProps {
   item: SettingItem;
   value: SettingValue;
   dirty: boolean;
@@ -423,8 +386,6 @@ export interface SettingTileProps {
   onReset: () => void;
   models: CatalogModel[];
   catalog: Map<string, CatalogModel>;
-  /** Inside a group card: smaller, impact shown once on the card. */
-  compact?: boolean;
   hint?: string | null;
   /** Scroll target id. */
   anchorId?: string;
@@ -435,196 +396,130 @@ export interface SettingTileProps {
   onOpenWorkspace: (id: string) => void;
 }
 
-export function SettingTile({
-  item,
-  value,
-  dirty,
-  onChange,
-  onReset,
-  models,
-  catalog,
-  compact = false,
-  hint,
-  anchorId,
-  picked,
-  workspaces,
-  onOpenWorkspace,
-}: SettingTileProps) {
-  const [showCode, setShowCode] = useState(false);
-  const canReset = item.editable && (isCustom(item) || dirty);
-  const resetTo = `${picked.length ? "Use the platform's value" : "Reset to default"} (${displayValue(item.default)})`;
+function ResetButton({ item, dirty, picked, onReset }: SettingRowProps) {
+  if (!item.editable || !(isCustom(item) || dirty)) return null;
+  const title = `${picked.length ? "Use the platform's value" : "Reset to default"} (${displayValue(item.default)})`;
+  return (
+    <button
+      type="button"
+      onClick={onReset}
+      title={title}
+      aria-label={`${item.label}: ${title}`}
+      className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+    >
+      <RotateCcw className="size-3.5" />
+    </button>
+  );
+}
+
+function RestartChip({ item }: { item: SettingItem }) {
+  if (item.apply !== "restart" || !item.editable) return null;
+  return (
+    <Chip
+      className={
+        item.restart_pending
+          ? "border-amber/30 bg-amber/10 text-amber"
+          : "border-border text-muted-foreground"
+      }
+      title="Saved at once, takes effect when the service restarts"
+    >
+      <RotateCw className="size-2.5" />
+      {item.restart_pending ? "Restart pending" : "Needs a restart"}
+    </Chip>
+  );
+}
+
+/** The control, and what must be known to use it: warnings, limits, who differs. */
+function SettingControl(props: SettingRowProps) {
+  const { item, value, dirty, onChange, models, catalog, hint, picked, workspaces } = props;
   // Seen from the platform: who does not follow this value.
   const owners = picked.length
     ? []
     : workspaces.filter((w) => w.id in (item.workspace_values ?? {}));
-  const wide = item.type === "model_list" || item.type === "json" || Boolean(SWATCHES[item.key]);
+  return (
+    <div className="min-w-0">
+      <ValueInput item={item} value={value} onChange={onChange} models={models} catalog={catalog} />
+      <ModelWarning item={item} value={value} catalog={catalog} />
+      <Limits item={item} />
+      {item.mixed && !dirty ? (
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
+          {picked.map((w) => `${w.name}: ${displayValue(valueInMixed(item, w.id))}`).join(" · ")}
+        </p>
+      ) : null}
+      {owners.length ? (
+        <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
+          Different in
+          {owners.map((w) => (
+            <button
+              key={w.id}
+              type="button"
+              title={`${displayValue(valueIn(item, w.id))} — show this workspace's settings`}
+              onClick={() => props.onOpenWorkspace(w.id)}
+              className="rounded border border-purple/30 bg-purple/10 px-1.5 text-purple hover:bg-purple/20"
+            >
+              {w.name}
+            </button>
+          ))}
+        </p>
+      ) : null}
+      {hint ? (
+        <p className="mt-1 flex items-start gap-1 text-[11px] text-amber">
+          <AlertTriangle className="mt-px size-3 shrink-0" />
+          {hint}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
+/** What it is and does on the left, its control on the right. */
+export function SettingRow(props: SettingRowProps & { showLevel: boolean }) {
+  const { item, dirty, anchorId, showLevel } = props;
+  const wide = item.type === "model_list" || item.type === "json" || Boolean(SWATCHES[item.key]);
   return (
     <div
       id={anchorId}
       className={cn(
-        "flex min-w-0 scroll-mt-24 flex-col",
-        !compact &&
-          "rounded-xl border border-border/50 bg-background-elevated/40 p-4 transition hover:border-border",
-        !compact && dirty && "border-blue/40",
-        !compact && wide && "xl:col-span-2",
+        "grid scroll-mt-24 gap-x-8 gap-y-3 px-5 py-4",
+        !wide && "md:grid-cols-[minmax(0,1fr)_minmax(0,19rem)]",
+        dirty && "bg-blue/5",
       )}
     >
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <p className={cn("font-medium text-foreground", compact ? "text-xs" : "text-sm")}>
-              {item.label}
-            </p>
-            <SourceChip item={item} dirty={dirty} />
-            {!compact ? <LevelChip level={levelOf(item)} reason={item.scope_reason} /> : null}
-            {item.apply === "restart" ? (
-              <Chip
-                className={cn(
-                  item.restart_pending
-                    ? "border-amber/30 bg-amber/10 text-amber"
-                    : "border-border text-muted-foreground",
-                )}
-                title="Saved at once, takes effect when the service restarts"
-              >
-                <RotateCw className="size-2.5" />
-                {item.restart_pending ? "Restart pending" : "On restart"}
-              </Chip>
-            ) : !compact ? (
-              <Chip
-                className="border-emerald/25 text-emerald/90"
-                title="Applied as soon as you save"
-              >
-                <Zap className="size-2.5" />
-                Live
-              </Chip>
-            ) : null}
-            {!item.editable && !item.locked && item.type !== "secret" ? (
-              <Chip className="border-border text-muted-foreground" title="Change it in .env">
-                <Lock className="size-2.5" /> .env only
-              </Chip>
-            ) : null}
-          </div>
-          {!compact ? (
-            <p className="mt-0.5 font-mono text-[10px] text-muted-foreground/70">{item.key}</p>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p className="text-sm font-medium text-foreground">{item.label}</p>
+          <SourceChip item={item} dirty={dirty} />
+          {showLevel ? <LevelChip level={levelOf(item)} reason={item.scope_reason} /> : null}
+          <RestartChip item={item} />
+          {!item.editable && !item.locked && item.type !== "secret" ? (
+            <Chip className="border-border text-muted-foreground" title="Change it in .env">
+              <Lock className="size-2.5" /> .env only
+            </Chip>
           ) : null}
+          <ResetButton {...props} />
         </div>
-        {canReset ? (
-          <button
-            type="button"
-            onClick={onReset}
-            title={resetTo}
-            aria-label={`${item.label}: ${resetTo}`}
-            className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <RotateCcw className="size-3.5" />
-          </button>
-        ) : null}
-      </div>
-
-      {item.description ? (
-        <p
-          className={cn(
-            "text-muted-foreground",
-            compact ? "mt-0.5 text-[11px]" : "mt-1.5 text-xs leading-relaxed",
-          )}
-        >
+        <p className="mt-1 max-w-prose text-xs leading-relaxed text-muted-foreground">
           {item.description}
         </p>
-      ) : null}
-
-      <div className={cn(compact ? "mt-2" : "mt-3")}>
-        <ValueInput
-          item={item}
-          value={value}
-          onChange={onChange}
-          models={models}
-          catalog={catalog}
-        />
-        <ModelWarning item={item} value={value} catalog={catalog} />
-        {item.mixed && !dirty ? (
-          <p className="mt-1.5 text-[11px] text-muted-foreground">
-            {picked.map((w) => `${w.name}: ${displayValue(valueInMixed(item, w.id))}`).join(" · ")}
-          </p>
-        ) : null}
-        {owners.length ? (
-          <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
-            Own value in
-            {owners.map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                title={`${displayValue(valueIn(item, w.id))} — show this workspace's settings`}
-                onClick={() => onOpenWorkspace(w.id)}
-                className="rounded border border-purple/30 bg-purple/10 px-1.5 text-purple hover:bg-purple/20"
-              >
-                {w.name}
-              </button>
-            ))}
-          </p>
-        ) : null}
-        <NumericRange item={item} inherited={picked.length > 0 && !item.locked} />
-        {hint ? (
-          <p className="mt-1 flex items-start gap-1 text-[11px] text-amber">
-            <AlertTriangle className="mt-px size-3 shrink-0" />
-            {hint}
-          </p>
-        ) : null}
+        <Details item={item} />
       </div>
+      <SettingControl {...props} />
+    </div>
+  );
+}
 
-      {!compact && levelOf(item) === "platform" && item.scope_reason ? (
-        <p className="mt-2 text-[11px] text-muted-foreground">
-          Same for every workspace. {item.scope_reason}
-        </p>
-      ) : null}
-
-      {!compact ? (
-        <div className="mt-auto pt-3">
-          {item.impact.length ? (
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="mr-0.5 text-[10px] tracking-wider text-muted-foreground uppercase">
-                Impacts
-              </span>
-              {item.impact.map((a) => (
-                <span
-                  key={a}
-                  className="rounded border border-border/70 bg-secondary/60 px-1.5 py-0.5 text-[10.5px] text-foreground/85"
-                >
-                  {a}
-                </span>
-              ))}
-            </div>
-          ) : null}
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-            {item.type !== "secret" && !isNumeric(item) ? (
-              <span>
-                {picked.length && !item.locked ? "Platform value" : "Default"}{" "}
-                <span className="font-mono text-foreground/80">{displayValue(item.default)}</span>
-              </span>
-            ) : null}
-            {item.used_in.length ? (
-              <button
-                type="button"
-                onClick={() => setShowCode((v) => !v)}
-                className="inline-flex items-center gap-1 hover:text-foreground"
-              >
-                <Code2 className="size-3" />
-                {item.used_in.length} code location{item.used_in.length > 1 ? "s" : ""}
-                <ChevronDown className={cn("size-3 transition", showCode && "rotate-180")} />
-              </button>
-            ) : null}
-          </div>
-          {showCode ? (
-            <ul className="mt-2 space-y-0.5 rounded-md border border-border/60 bg-background/60 p-2">
-              {item.used_in.map((u) => (
-                <li key={u} className="font-mono text-[10.5px] break-words text-muted-foreground">
-                  {u}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
+/** One of several fields that belong together: a model, its fallback, its effort. */
+export function SettingField(props: SettingRowProps) {
+  const { item, dirty, anchorId } = props;
+  return (
+    <div id={anchorId} className="min-w-0 scroll-mt-24">
+      <div className="mb-1.5 flex min-h-6 flex-wrap items-center gap-1.5">
+        <p className="text-xs font-medium text-foreground">{item.label}</p>
+        <SourceChip item={item} dirty={dirty} />
+        <RestartChip item={item} />
+        <ResetButton {...props} />
+      </div>
+      <SettingControl {...props} />
     </div>
   );
 }
@@ -634,40 +529,71 @@ function valueInMixed(item: SettingItem, workspaceId: string): SettingValue {
   return valueIn({ ...item, value: item.default }, workspaceId);
 }
 
-function isNumeric(item: SettingItem): boolean {
-  return item.type === "int" || item.type === "float";
+/** The allowed range, in one line under a number. */
+function Limits({ item }: { item: SettingItem }) {
+  if (item.type !== "int" && item.type !== "float") return null;
+  const { min, max } = item;
+  const range =
+    min != null && max != null
+      ? `${displayValue(min)} to ${displayValue(max)}`
+      : min != null
+        ? `At least ${displayValue(min)}`
+        : max != null
+          ? `At most ${displayValue(max)}`
+          : null;
+  return range ? <p className="mt-1 text-[11px] text-muted-foreground">{range}</p> : null;
 }
 
-/** Default, minimum and maximum of a numeric setting, and what each end does. */
-function NumericRange({ item, inherited }: { item: SettingItem; inherited: boolean }) {
-  if (!isNumeric(item)) return null;
-  const unit = item.unit ? ` ${item.unit}` : "";
-  const show = (v: SettingValue | undefined) =>
-    v === null || v === undefined || v === "" ? "no limit" : `${displayValue(v)}${unit}`;
+/** For whoever wants to know more: effects, default, what it touches, where it is read. */
+export function Details({ item }: { item: SettingItem }) {
+  const [open, setOpen] = useState(false);
   const fallback = item.default ?? item.builtin_default;
+  const rows: [string, React.ReactNode][] = [
+    ["At the lowest", item.min_effect],
+    ["At the highest", item.max_effect],
+    ["Used in", item.impact.join(", ")],
+    ["Same for everyone", levelOf(item) === "platform" ? item.scope_reason : null],
+    [
+      item.source === "inherited" || item.source === "workspace" ? "Platform value" : "Default",
+      item.type === "secret" || item.type === "json" ? null : displayValue(fallback),
+    ],
+    ["Name", <span className="font-mono break-all">{item.key}</span>],
+    [
+      "Read by",
+      item.used_in.length ? (
+        <ul className="font-mono text-[10.5px]">
+          {item.used_in.map((u) => (
+            <li key={u} className="break-words">
+              {u}
+            </li>
+          ))}
+        </ul>
+      ) : null,
+    ],
+  ];
   return (
-    <div className="mt-2 space-y-1 rounded-md border border-border/50 bg-secondary/30 px-2.5 py-2 text-[11px] text-muted-foreground">
-      <div className="flex flex-wrap gap-x-4 gap-y-0.5">
-        <span>
-          {inherited ? "Platform value" : "Default"}{" "}
-          <span className="font-mono text-foreground/85">{show(fallback)}</span>
-        </span>
-        <span>
-          Min <span className="font-mono text-foreground/85">{show(item.min)}</span>
-        </span>
-        <span>
-          Max <span className="font-mono text-foreground/85">{show(item.max)}</span>
-        </span>
-      </div>
-      {item.min_effect ? (
-        <p className="leading-snug">
-          <span className="font-medium text-foreground/80">At min:</span> {item.min_effect}
-        </p>
-      ) : null}
-      {item.max_effect ? (
-        <p className="leading-snug">
-          <span className="font-medium text-foreground/80">At max:</span> {item.max_effect}
-        </p>
+    <div className="mt-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`Details of ${item.group ? `${item.group}, ` : ""}${item.label}`}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+      >
+        Details
+        <ChevronDown className={cn("size-3 transition", open && "rotate-180")} />
+      </button>
+      {open ? (
+        <dl className="mt-2 grid gap-x-4 gap-y-1.5 text-[11.5px] sm:grid-cols-[7.5rem_minmax(0,1fr)]">
+          {rows.map(([name, text]) =>
+            text ? (
+              <div key={name} className="contents">
+                <dt className="text-muted-foreground">{name}</dt>
+                <dd className="text-foreground/85">{text}</dd>
+              </div>
+            ) : null,
+          )}
+        </dl>
       ) : null}
     </div>
   );

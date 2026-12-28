@@ -153,6 +153,17 @@ def _provision_later(workspace_id: str) -> None:
         pass
 
 
+def _read_models_later(workspace_id: str) -> None:
+    """Read the workspace's model list with its own key, for its model settings."""
+    from app.app_settings import catalog
+    from app.core.runtime import spawn
+
+    try:
+        spawn(catalog.refresh_workspace(workspace_id), name=f"models:{workspace_id}")
+    except RuntimeError:
+        pass
+
+
 def _worker_summary(workspaces: list[dict]) -> list[dict]:
     """Each workspace's workflow worker, from the supervisor's status file."""
     from app.auth import workers
@@ -199,6 +210,7 @@ async def create_workspace(body: WorkspaceCreate):
         name=body.name, api_key=body.api_key, description=body.description,
         environment=body.mistral_environment, base_url=body.mistral_base_url, actor=_me()))
     _provision_later(ws["id"])
+    _read_models_later(ws["id"])
     return ws
 
 
@@ -215,10 +227,13 @@ def get_workspace(workspace_id: str):
 
 
 @router.patch("/workspaces/{workspace_id}")
-def update_workspace(workspace_id: str, body: WorkspaceUpdate):
-    return store.update_workspace(workspace_id, name=body.name, description=body.description,
-                                  disabled=body.disabled, environment=body.mistral_environment,
-                                  base_url=body.mistral_base_url, actor=_me())
+async def update_workspace(workspace_id: str, body: WorkspaceUpdate):
+    ws = await run_in_threadpool(lambda: store.update_workspace(
+        workspace_id, name=body.name, description=body.description, disabled=body.disabled,
+        environment=body.mistral_environment, base_url=body.mistral_base_url, actor=_me()))
+    if body.disabled is False or body.mistral_base_url or body.mistral_environment:
+        _read_models_later(workspace_id)
+    return ws
 
 
 @router.delete("/workspaces/{workspace_id}")
@@ -229,11 +244,12 @@ def delete_workspace(workspace_id: str, background: BackgroundTasks):
 
 
 async def _forget_settings(workspace_id: str) -> None:
-    """Drop the settings a deleted workspace had of its own."""
-    from app.app_settings import tool_service
+    """Drop the settings and the model list a deleted workspace had of its own."""
+    from app.app_settings import catalog, tool_service
     from app.app_settings.store import get_store
 
     get_store().reset_workspaces([workspace_id])
+    catalog.forget(workspace_id)
     try:
         await tool_service.reset_workspaces([workspace_id])
     except Exception as e:  # noqa: BLE001 — nothing reads them once the workspace is gone
@@ -252,6 +268,7 @@ async def rotate_key(workspace_id: str, body: KeyBody):
         actor=_me()))
     if ws.get("same_mistral_workspace") is not True:
         _provision_later(workspace_id)
+    _read_models_later(workspace_id)
     return ws
 
 

@@ -445,24 +445,16 @@ def model_is_slow(model: str) -> bool:
     return True
 
 
-_capability_cache: dict = {"stamp": None, "index": {}}
-
-
 def reasoning_capable(model: str) -> Optional[bool]:
     """Whether Mistral's model list marks ``model`` as a reasoning model.
 
-    None when the cached catalog does not know it — the effort is then sent
-    and dropped on rejection. Read from the cached ``/v1/models`` answer
-    (``app.app_settings.catalog``), reloaded only when the file changes.
+    None when the caller's cached list (``app.app_settings.catalog``) does not
+    know it — the effort is then sent, and dropped on rejection.
     """
     try:
         from app.app_settings import catalog
 
-        path = catalog._path()
-        stamp = path.stat().st_mtime if path.exists() else None
-        if stamp != _capability_cache["stamp"]:
-            _capability_cache.update(stamp=stamp, index=catalog.index() if stamp else {})
-        card = _capability_cache["index"].get(model)
+        card = catalog.index().get(model)
     except Exception:  # noqa: BLE001 — unknown, not an error
         return None
     if not card:

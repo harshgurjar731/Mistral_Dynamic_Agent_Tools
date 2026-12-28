@@ -143,7 +143,7 @@ class BuildPrerequisitesLayer(Layer):
         from app.config import settings
 
         if not settings.PREREQ_CHECK_ENABLED:
-            ctx.set_layer_summary(self.name, "Switched off in Settings → Vault.")
+            ctx.set_layer_summary(self.name, "Switched off in Settings → Planning & building.")
             return await next(ctx)
 
         ctx.emit("status", "Working out what this build needs from you…")

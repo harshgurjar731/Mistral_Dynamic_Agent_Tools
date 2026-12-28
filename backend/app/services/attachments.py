@@ -31,6 +31,7 @@ and workflow run inputs carry a reference, never the file.
 from __future__ import annotations
 
 
+from app.config import settings
 from app.services import mistral_async
 import base64
 import logging
@@ -70,10 +71,6 @@ _MIME_KIND = {mime: kind for kind, mime in FILE_TYPES.values()}
 
 #: Most characters of a text file placed into one message.
 MAX_TEXT_CHARS = 100_000
-OCR_MODEL = "mistral-ocr-latest"
-TRANSCRIBE_MODEL = "voxtral-mini-latest"
-#: Listens to a recording without speech and says what it sounds like.
-LISTEN_MODEL = "voxtral-small-latest"
 
 _ID = re.compile(r"^[0-9]{8}_[0-9]{6}_[0-9a-f]{8}\.[a-z0-9]{2,5}$")
 
@@ -210,7 +207,7 @@ async def _ocr(client, upload_id: str, mime: str, kind: str) -> str:
     data_uri = f"data:{mime};base64,{base64.b64encode(load(upload_id)).decode()}"
     document = ({"type": "image_url", "image_url": data_uri} if kind == IMAGE
                 else {"type": "document_url", "document_url": data_uri})
-    result = await mistral_async.call(client.ocr.process, model=OCR_MODEL, document=document)
+    result = await mistral_async.call(client.ocr.process, model=settings.KNOWLEDGE_OCR_MODEL, document=document)
     text = "\n\n".join(str(getattr(p, "markdown", "") or "") for p in getattr(result, "pages", None) or [])
     _converted[key] = text.strip()
     return _converted[key]
@@ -221,7 +218,7 @@ async def _transcribe(client, upload_id: str, filename: str) -> str:
     if key in _converted:
         return _converted[key]
     result = await mistral_async.call(
-        client.audio.transcriptions.complete, model=TRANSCRIBE_MODEL,
+        client.audio.transcriptions.complete, model=settings.ATTACHMENT_TRANSCRIBE_MODEL,
         file={"file_name": filename or upload_id, "content": load(upload_id)})
     _converted[key] = str(getattr(result, "text", "") or "").strip()
     return _converted[key]
@@ -236,7 +233,7 @@ async def _listen(client, upload_id: str) -> str:
     # Asked to name only what is heard: asked for "the setting", it described a
     # recording of footsteps on gravel as "a bustling city street".
     result = await mistral_async.call(
-        client.chat.complete, model=LISTEN_MODEL, max_tokens=300, temperature=0.0, messages=[{
+        client.chat.complete, model=settings.ATTACHMENT_LISTEN_MODEL, max_tokens=300, temperature=0.0, messages=[{
             "role": "user", "content": [
                 {"type": "text", "text": "Listen to this recording and describe only what you actually "
                                           "hear — the kinds of sound (footsteps, vehicles, voices, music, "

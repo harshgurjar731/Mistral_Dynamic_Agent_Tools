@@ -36,7 +36,7 @@ export function useModelConfig() {
     choices,
     defaultAgentModel: models?.default_agent_model ?? FALLBACK_DEFAULT,
     chatDefaultModel: models?.chat_default_model ?? FALLBACK_DEFAULT,
-    /** Every model the account can call (empty until the catalog is fetched). */
+    /** Every model the workspace's key can call (empty until the catalog is fetched). */
     allModels: models?.catalog ?? NO_MODELS,
     isLoaded: query.isSuccess,
   };

@@ -104,9 +104,9 @@ def model_for(archetype: Any, current: str) -> str:
 
     preference = getattr(archetype, "model_preference", None) or "platform_default"
     if preference == "reasoning":
-        wanted = settings.AGENT_MODEL_REASONING
-    else:
-        wanted = _PREFERENCE_TIERS.get(preference)
+        # Chosen in Settings for exactly this, so it need not be a pinned model too.
+        return settings.AGENT_MODEL_REASONING or current
+    wanted = _PREFERENCE_TIERS.get(preference)
     if not wanted:
         return current
     resolved = resolve_agent_model(wanted)

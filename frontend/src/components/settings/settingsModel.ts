@@ -1,4 +1,11 @@
-import type { CatalogModel, SettingItem, SettingsSection, SettingValue } from "@/api/settings";
+import type {
+  CatalogModel,
+  ModelStatus,
+  SettingItem,
+  SettingsSection,
+  SettingsWorkspace,
+  SettingValue,
+} from "@/api/settings";
 
 /** Draft and override keys: the same key can exist on both services. */
 export const draftKey = (s: Pick<SettingItem, "target" | "key">) => `${s.target}:${s.key}`;
@@ -25,25 +32,66 @@ export const valueIn = (item: SettingItem, workspaceId: string): SettingValue =>
   return workspaceId in own ? (own[workspaceId] ?? null) : item.value;
 };
 
+const works = (s: ModelStatus | undefined) => !s || s.status === "ok" || s.status === "unchecked";
+
+/** How a setting's models do on the list `workspaceId` calls with (null: the platform's). */
+const statusIn = (item: SettingItem, workspaceId: string | null) =>
+  (workspaceId && item.workspace_model_status?.[workspaceId]) || item.model_status || {};
+
+/** Settings whose model a scope cannot use, or should not (null: the platform). */
+export function modelProblems(items: SettingItem[], workspaceId: string | null): SettingItem[] {
+  return items.filter((item) => {
+    if (item.type !== "model" && item.type !== "model_list") return false;
+    if (workspaceId) {
+      if (levelOf(item) !== "workspace") return false;
+      const own = workspaceId in (item.workspace_values ?? {});
+      // On the platform's list, an inherited value is the platform's problem.
+      if (!own && !item.workspace_model_status?.[workspaceId]) return false;
+    }
+    const value = workspaceId ? valueIn(item, workspaceId) : item.value;
+    const status = statusIn(item, workspaceId);
+    return (Array.isArray(value) ? value : [String(value ?? "")]).some((m) => !works(status[m]));
+  });
+}
+
 /**
  * A setting as the picked workspaces have it: their value (none when they
  * differ), and the platform's as what a reset returns to. No workspaces: as is.
  */
-export function inScope(item: SettingItem, workspaceIds: string[]): SettingItem {
-  const [first, ...rest] = workspaceIds;
+export function inScope(item: SettingItem, picked: SettingsWorkspace[]): SettingItem {
+  const [first, ...rest] = picked;
   if (first === undefined) return item;
   if (levelOf(item) === "platform") return { ...item, editable: false, locked: true };
-  const value = valueIn(item, first);
-  const mixed = rest.some((id) => !sameValue(valueIn(item, id), value));
-  const own = workspaceIds.some((id) => id in (item.workspace_values ?? {}));
+  const value = valueIn(item, first.id);
+  const mixed = rest.some((w) => !sameValue(valueIn(item, w.id), value));
+  const own = picked.some((w) => w.id in (item.workspace_values ?? {}));
+  const model_status: Record<string, ModelStatus> = {};
+  for (const w of picked)
+    for (const [model, status] of Object.entries(statusIn(item, w.id))) {
+      if (!works(status) && works(model_status[model]))
+        model_status[model] =
+          picked.length > 1 ? { ...status, message: `${w.name}: ${status.message}` } : status;
+      else model_status[model] ??= status;
+    }
   return {
     ...item,
     value: mixed ? null : value,
     mixed,
     default: item.value,
     source: own ? "workspace" : "inherited",
+    model_status,
   };
 }
+
+/** The models every one of `lists` has. A list not read yet (empty) rules nothing out. */
+export function inEveryList(lists: CatalogModel[][]): CatalogModel[] {
+  const [first = [], ...rest] = lists.filter((l) => l.length);
+  const indexes = rest.map(indexCatalog);
+  return first.filter((m) => indexes.every((i) => i.has(m.id)));
+}
+
+/** A model of another provider ("openai:gpt-5"): never on Mistral's list. */
+export const isExternalModel = (name: string) => /^(openai|anthropic):./i.test(name);
 
 /** Capability a setting asks for → the catalog flag that satisfies it. */
 const CAPABILITY_FLAG: Record<string, string> = {
@@ -53,10 +101,14 @@ const CAPABILITY_FLAG: Record<string, string> = {
   ocr: "ocr",
   vision: "vision",
   reasoning: "reasoning",
+  transcription: "audio_transcription",
+  audio: "audio",
 };
 
 export function supports(card: CatalogModel | undefined, capability: string | null): boolean {
   if (!card || !capability) return true;
+  if (capability === "embedding")
+    return [card.id, ...card.aliases].some((n) => n.includes("embed"));
   const flag = CAPABILITY_FLAG[capability];
   return !flag || Boolean(card.capabilities[flag]);
 }

@@ -1,90 +1,9 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, CheckCircle2, KeyRound, Search, Sparkles } from "lucide-react";
-import type {
-  CatalogIssue,
-  CatalogModel,
-  RefreshReport,
-  SettingItem,
-  SettingValue,
-} from "@/api/settings";
+import { CheckCircle2, KeyRound, Search } from "lucide-react";
+import type { CatalogModel } from "@/api/settings";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { ModelStatusChip } from "./SettingControls";
-import { draftKey, formatContext } from "./settingsModel";
-
-const TARGET_LABEL = { backend: "Backend", tool_service: "Tool Service" } as const;
-
-/**
- * Every model setting on both services: what it is set to and every place in
- * the code that reads it — the answer to "where does changing this matter".
- */
-export function ModelUsageMap({
-  items,
-  valueOf,
-  onJump,
-}: {
-  items: SettingItem[];
-  valueOf: (item: SettingItem) => SettingValue;
-  onJump: (item: SettingItem) => void;
-}) {
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[640px] text-left text-xs">
-        <thead>
-          <tr className="border-b border-border/60 text-[10px] tracking-wider text-muted-foreground uppercase">
-            <th className="py-2 pr-3 font-medium">Setting</th>
-            <th className="py-2 pr-3 font-medium">Model</th>
-            <th className="py-2 font-medium">Where it is used</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => {
-            const value = valueOf(item);
-            const models = (Array.isArray(value) ? value : [value]).filter(
-              (v): v is string => typeof v === "string" && v !== "" && v !== "none",
-            );
-            return (
-              <tr key={draftKey(item)} className="border-b border-border/30 align-top">
-                <td className="py-2.5 pr-3">
-                  <button
-                    type="button"
-                    onClick={() => onJump(item)}
-                    className="text-left font-medium text-foreground hover:text-primary"
-                  >
-                    {item.group ? `${item.group} · ${item.label}` : item.label}
-                  </button>
-                  <p className="text-[10px] text-muted-foreground">{TARGET_LABEL[item.target]}</p>
-                </td>
-                <td className="py-2.5 pr-3">
-                  <div className="flex flex-col gap-1">
-                    {models.length === 0 ? (
-                      <span className="text-muted-foreground">none</span>
-                    ) : null}
-                    {models.map((m) => (
-                      <span key={m} className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-foreground">{m}</span>
-                        <ModelStatusChip status={item.model_status?.[m]} />
-                      </span>
-                    ))}
-                  </div>
-                </td>
-                <td className="py-2.5">
-                  <ul className="space-y-0.5">
-                    {item.used_in.map((u) => (
-                      <li key={u} className="font-mono text-[10.5px] text-muted-foreground">
-                        {u}
-                      </li>
-                    ))}
-                  </ul>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+import { formatContext } from "./settingsModel";
 
 const CAP_FILTERS = [
   { id: "all", label: "All" },
@@ -114,7 +33,7 @@ const CAP_SHORT: Record<string, string> = {
   audio_transcription: "transcribe",
 };
 
-/** The live Mistral model list, searchable and filterable by capability. */
+/** One model list, searchable and filterable by capability. */
 export function ModelCatalogBrowser({ models }: { models: CatalogModel[] }) {
   const [query, setQuery] = useState("");
   const [cap, setCap] = useState<(typeof CAP_FILTERS)[number]["id"]>("all");
@@ -219,88 +138,6 @@ export function ModelCatalogBrowser({ models }: { models: CatalogModel[] }) {
           </tbody>
         </table>
       </div>
-    </div>
-  );
-}
-
-/** What the last refresh found, with one-click replacements. */
-export function RefreshReportCard({
-  report,
-  workspaceName,
-  onUseReplacement,
-}: {
-  report: RefreshReport;
-  workspaceName: (id: string) => string;
-  onUseReplacement: (issue: CatalogIssue) => void;
-}) {
-  return (
-    <div className="space-y-3 rounded-lg border border-border/60 bg-background-elevated/60 p-4 text-xs">
-      <p className="font-medium text-foreground">
-        Read {report.model_count} models from Mistral.
-        {report.added.length ? ` ${report.added.length} new.` : ""}
-        {report.removed.length ? ` ${report.removed.length} removed.` : ""}
-      </p>
-      {report.added.length ? (
-        <p className="text-muted-foreground">
-          <Sparkles className="mr-1 inline size-3 text-emerald" />
-          New: <span className="font-mono">{report.added.join(", ")}</span>
-        </p>
-      ) : null}
-      {report.removed.length ? (
-        <p className="text-muted-foreground">
-          Removed: <span className="font-mono">{report.removed.join(", ")}</span>
-        </p>
-      ) : null}
-      {report.upgraded.length ? (
-        <div>
-          <p className="font-medium text-emerald">Upgraded automatically</p>
-          <ul className="mt-1 space-y-0.5">
-            {report.upgraded.map((u) => (
-              <li
-                key={`${u.target}:${u.key}:${u.workspace_id ?? ""}`}
-                className="font-mono text-[11px] text-muted-foreground"
-              >
-                {TARGET_LABEL[u.target]} · {u.key} → {u.model}
-                {u.workspace_id ? ` (${workspaceName(u.workspace_id)})` : ""}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {report.issues.length ? (
-        <div>
-          <p className="font-medium text-amber">
-            {report.issues.length} configured model{report.issues.length > 1 ? "s need" : " needs"}{" "}
-            attention
-          </p>
-          <ul className="mt-1.5 space-y-1.5">
-            {report.issues.map((i) => (
-              <li
-                key={`${i.target}:${i.key}:${i.model}:${i.workspace_id ?? ""}`}
-                className="flex flex-wrap items-center gap-2"
-              >
-                <AlertTriangle className="size-3.5 shrink-0 text-amber" />
-                <span className="text-foreground">
-                  {TARGET_LABEL[i.target]} · {i.label}
-                  {i.workspace_id ? ` (${workspaceName(i.workspace_id)})` : ""}
-                </span>
-                <span className="text-muted-foreground">{i.message}</span>
-                {i.replacement ? (
-                  <button
-                    type="button"
-                    onClick={() => onUseReplacement(i)}
-                    className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary/15"
-                  >
-                    Use {i.replacement} <ArrowRight className="size-3" />
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : (
-        <p className="text-emerald">Every configured model is available and current.</p>
-      )}
     </div>
   );
 }

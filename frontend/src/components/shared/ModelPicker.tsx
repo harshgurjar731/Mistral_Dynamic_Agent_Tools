@@ -27,6 +27,8 @@ const CAPABILITY_FLAG: Record<string, string> = {
   moderation: "moderation",
   ocr: "ocr",
   vision: "vision",
+  transcription: "audio_transcription",
+  audio: "audio",
 };
 const CAPABILITY_LABEL: Record<string, string> = {
   chat: "chat",
@@ -34,9 +36,13 @@ const CAPABILITY_LABEL: Record<string, string> = {
   moderation: "moderation",
   ocr: "OCR",
   vision: "vision",
+  transcription: "transcription",
+  audio: "listening",
+  embedding: "embedding",
 };
 
 function fits(m: PickerModel, capability?: string | null) {
+  if (capability === "embedding") return [m.id, ...m.aliases].some((n) => n.includes("embed"));
   const flag = capability ? CAPABILITY_FLAG[capability] : undefined;
   return !flag || Boolean(m.capabilities[flag]);
 }

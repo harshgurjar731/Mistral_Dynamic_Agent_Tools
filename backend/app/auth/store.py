@@ -671,7 +671,7 @@ def rotate_key(workspace_id: str, *, api_key: str, allow_other_workspace: bool =
             raise AuthError("That workspace does not exist.", 404, "not_found")
         if w.key_source == "platform":
             raise AuthError("The Default workspace uses the platform's MISTRAL_API_KEY — change "
-                            "it on the Settings page.", 409, "default")
+                            "it in backend/.env and restart the backend.", 409, "default")
         check = _check_new_key(db, api_key, exclude=w.id, base_url=_base_of(w))
         new_key = mistral_keys.normalise(api_key)
         old_key = (mistral_keys.decrypt(w.key_ciphertext, workspace_id=w.id)

@@ -33,27 +33,54 @@ export function LevelChip({ level, reason }: { level: SettingLevel; reason?: str
   );
 }
 
-/**
- * Who the values on the page belong to and where a change goes — every
- * workspace, or the ones picked — and which level of setting to show.
- */
+/** Which level of setting to show. */
+export function LevelFilterButtons({
+  level,
+  onLevel,
+  counts,
+}: {
+  level: LevelFilter;
+  onLevel: (level: LevelFilter) => void;
+  counts: Record<SettingLevel, number>;
+}) {
+  return (
+    <div role="group" aria-label="Show settings" className="flex flex-wrap items-center gap-1">
+      {(["all", "workspace", "platform"] as const).map((l) => (
+        <button
+          key={l}
+          type="button"
+          aria-pressed={level === l}
+          title={l === "all" ? undefined : LEVEL_TEXT[l].title}
+          onClick={() => onLevel(l)}
+          className={cn(
+            "rounded-md border px-2.5 py-1 text-xs transition",
+            level === l
+              ? "border-primary/40 bg-primary/10 text-foreground"
+              : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+          )}
+        >
+          {l === "all" ? "All" : LEVEL_TEXT[l].label}{" "}
+          <span className="font-mono text-[10px] opacity-70">
+            {l === "all" ? counts.workspace + counts.platform : counts[l]}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Who the values on the page belong to and where a change goes: every workspace, or the ones picked. */
 export function SettingsScopeBar({
   workspaces,
   selected,
   onSelect,
   canEdit,
-  level,
-  onLevel,
-  counts,
 }: {
   workspaces: SettingsWorkspace[];
   /** Picked workspaces; empty means every workspace. */
   selected: string[];
   onSelect: (ids: string[]) => void;
   canEdit: boolean;
-  level: LevelFilter;
-  onLevel: (level: LevelFilter) => void;
-  counts: Record<SettingLevel, number>;
 }) {
   const names = workspaces.filter((w) => selected.includes(w.id)).map((w) => w.name);
   const toggle = (id: string, on: boolean) =>
@@ -142,28 +169,6 @@ export function SettingsScopeBar({
             "Every workspace uses these values, except where it has its own."
           )}
         </p>
-      </div>
-      <div role="group" aria-label="Show settings" className="flex flex-wrap gap-1">
-        {(["all", "workspace", "platform"] as const).map((l) => (
-          <button
-            key={l}
-            type="button"
-            aria-pressed={level === l}
-            title={l === "all" ? undefined : LEVEL_TEXT[l].title}
-            onClick={() => onLevel(l)}
-            className={cn(
-              "rounded-md border px-2.5 py-1 text-xs transition",
-              level === l
-                ? "border-primary/40 bg-primary/10 text-foreground"
-                : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
-          >
-            {l === "all" ? "All levels" : LEVEL_TEXT[l].label}{" "}
-            <span className="font-mono text-[10px] opacity-70">
-              {l === "all" ? counts.workspace + counts.platform : counts[l]}
-            </span>
-          </button>
-        ))}
       </div>
     </div>
   );

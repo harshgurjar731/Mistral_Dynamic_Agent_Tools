@@ -59,8 +59,7 @@ class Section:
     title: str
     description: str
     icon: str = "settings"
-    #: The Settings page groups sections under these: models | tool_service |
-    #: platform | frontend.
+    #: The page of Settings the section is on, e.g. models, building, tools.
     category: str = "platform"
 
 
@@ -107,6 +106,8 @@ class SettingDef:
     scope: str = "platform"
     #: Why a platform-level setting cannot differ per workspace — shown on the page.
     scope_reason: str = ""
+    #: Rarely needed: the page keeps it folded away until asked for.
+    advanced: bool = False
 
 
 #: "No value of its own" — None is a possible value.
@@ -407,6 +408,7 @@ class SettingsStore:
             "exclude_reason": defn.exclude_reason,
             "scope": defn.scope,
             "scope_reason": defn.scope_reason,
+            "advanced": defn.advanced,
             "workspace_values": self.workspace_values(key),
         }
 

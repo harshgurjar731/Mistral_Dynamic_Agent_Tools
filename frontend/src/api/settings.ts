@@ -49,13 +49,18 @@ export interface SettingItem {
   /** Model-name prefixes this setting refuses (e.g. Codestral on code routes). */
   exclude_models?: string[];
   exclude_reason?: string;
+  /** Model → how it does on the platform's model list. */
   model_status?: Record<string, ModelStatus>;
+  /** The same for each workspace whose key has a list of its own. */
+  workspace_model_status?: Record<string, Record<string, ModelStatus>>;
   /** workspace: a workspace may have its own value. Absent on an older Tool Service. */
   scope?: "platform" | "workspace";
   /** Why a platform-level setting cannot differ per workspace. */
   scope_reason?: string;
   /** Workspace id → its own value, for those that have one. `value` is the platform's. */
   workspace_values?: Record<string, SettingValue>;
+  /** Rarely needed: folded away until asked for. */
+  advanced?: boolean;
   /** Set by the page: the picked workspaces have different values. */
   mixed?: boolean;
   /** Set by the page: platform level, so not editable for picked workspaces. */
@@ -73,12 +78,18 @@ export interface SettingsSection {
   title: string;
   description: string;
   icon: string;
-  category: "models" | "tool_service" | "platform" | "frontend" | string;
+  /** The page of Settings it is on (components/settings/categories.ts). */
+  category: string;
   target: SettingTarget;
   settings: SettingItem[];
 }
 
+/** One model list: the platform's, or a workspace's. */
 export interface CatalogMeta {
+  /** null: the platform's. */
+  workspace_id: string | null;
+  /** false: the workspace uses the platform's key, and so its list. */
+  own: boolean;
   fetched_at: number | null;
   source: string | null;
   model_count: number;
@@ -93,6 +104,8 @@ export interface SettingsPayload {
   workspaces: SettingsWorkspace[];
   tool_service: { reachable: boolean; error: string | null; url: string };
   catalog: CatalogMeta;
+  /** Each visible workspace's model list. */
+  catalogs: CatalogMeta[];
   restart_pending: boolean;
 }
 
@@ -123,25 +136,56 @@ export interface CatalogModel {
   capabilities: Record<string, boolean>;
 }
 
-export interface CatalogIssue {
+/** A model setting in one scope. */
+interface ModelSettingRef {
   target: SettingTarget;
   key: string;
   label: string;
+  /** Absent: the platform's value. */
+  workspace_id?: string;
+  workspace_name?: string;
+}
+
+export interface CatalogIssue extends ModelSettingRef {
   model: string;
   status: ModelStatus["status"];
   message: string;
-  replacement?: string | null;
-  /** The workspace whose own value this is; absent for the platform's. */
-  workspace_id?: string;
+}
+
+/** A model setting changed, or to be changed, to fit a model list. */
+export interface ModelChange extends ModelSettingRef {
+  from: string | string[];
+  model: string | string[];
+  /** What is wrong with `from`. */
+  message: string;
+  /** Why this model was picked. */
+  reason: string;
+  /** It could not be saved. */
+  error?: string;
+}
+
+export interface ModelMatch {
+  changes: ModelChange[];
+  /** Settings with a problem and no model on the list that could do the job. */
+  unmatched: (Omit<ModelChange, "model"> & { model?: undefined })[];
+  failed: ModelChange[];
+  applied: boolean;
 }
 
 export interface RefreshReport {
+  lists: {
+    workspace_id: string | null;
+    name: string;
+    /** It uses the platform's key, and so its list. */
+    shared: boolean;
+    model_count: number;
+    error: string | null;
+    added: string[];
+    removed: string[];
+  }[];
   issues: CatalogIssue[];
-  upgraded: { target: SettingTarget; key: string; model: string; workspace_id?: string }[];
-  fetched_at: number;
-  model_count: number;
-  added: string[];
-  removed: string[];
+  /** Model settings changed after the refresh. */
+  upgraded: ModelChange[];
 }
 
 export interface PublicConfig {
@@ -155,7 +199,7 @@ export interface PublicConfig {
     choices: { value: string; label: string }[];
     /** Each model provider and whether its key is in this workspace's vault. */
     providers?: { provider: string; secret: string | null; usable: boolean; reason: string }[];
-    /** Every model the account can call. */
+    /** Every model this workspace's key can call. */
     catalog: SlimModel[];
   };
   /** The frontend's own settings (UI_*). */
@@ -245,13 +289,19 @@ export const settingsApi = {
     post<SettingsPayload & { changed: Record<SettingTarget, string[]>; skipped: string[] }>(
       `/api/settings/versions/${id}/apply`,
     ),
-  catalog: () => get<CatalogMeta & { models: CatalogModel[] }>("/api/settings/models/catalog"),
-  refreshModels: () =>
-    post<{ report: RefreshReport; catalog: CatalogMeta }>("/api/settings/models/refresh"),
-  reviewModels: (apply: boolean) =>
-    post<{ issues: CatalogIssue[]; upgraded: RefreshReport["upgraded"] }>(
-      `/api/settings/models/review?apply=${apply}`,
+  /** A workspace's model list; without one, the caller's own, else the platform's. */
+  catalog: (workspaceId?: string | null) =>
+    get<CatalogMeta & { models: CatalogModel[] }>(
+      `/api/settings/models/catalog${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`,
     ),
+  /** Read the model lists again, each with its own key. None named: all of them. */
+  refreshModels: (workspaceIds?: string[]) =>
+    post<{ report: RefreshReport }>("/api/settings/models/refresh", {
+      workspace_ids: workspaceIds ?? null,
+    }),
+  /** Find a model on each list for the settings whose model is not on it. */
+  matchModels: (body: { workspace_ids?: string[] | null; apply?: boolean }) =>
+    post<ModelMatch>("/api/settings/models/match", body),
   /** The values of the workspace the signed-in user is in, else the platform's. */
   public: () => get<PublicConfig>("/api/settings/public"),
   publicPlatform: () => get<PublicConfig>("/api/settings/public?platform=true"),

@@ -299,7 +299,7 @@ async def create_http_connector(data: dict) -> dict:
     refused unless ``HTTP_CONNECTORS_ENABLED`` is on.
     """
     if not getattr(settings, "HTTP_CONNECTORS_ENABLED", False):
-        raise OpenAPIProblem("HTTP connectors are off (Settings → HTTP connectors).")
+        raise OpenAPIProblem("HTTP connectors are off (Settings → Agents & workflows → Connectors).")
     url = str(data.get("openapi_url") or "").strip()
     document = await fetch_openapi(url)
     info = document.get("info") or {}

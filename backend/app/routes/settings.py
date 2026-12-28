@@ -1,6 +1,7 @@
 """
 Settings — every configurable value of the backend and the Tool Service in one
-place, plus the Mistral model catalog they are checked against.
+place, plus the Mistral model lists they are checked against: the platform's,
+and one per workspace read with that workspace's key.
 
 A change applies to the whole platform, or — for workspace-level settings
 (``app.app_settings.levels``) — to the workspaces named in ``workspace_ids``.
@@ -15,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from app.app_settings import catalog, tool_service, versions
+from app.app_settings import catalog, model_match, tool_service, versions
 from app.app_settings.store import get_store
 from app.config import settings
 
@@ -98,24 +99,34 @@ def _only_visible(sections: list[dict], workspaces: list[dict]) -> list[dict]:
     return sections
 
 
-def _with_status(sections: list[dict], idx: dict) -> list[dict]:
+def _with_status(sections: list[dict], lists: dict[Optional[str], dict]) -> list[dict]:
+    """Say of every model setting whether its model is on the list it is called with:
+    ``model_status`` for the platform's, ``workspace_model_status`` for the workspaces
+    that have a list of their own."""
     for section in sections:
         for item in section.get("settings", []):
             if item.get("type") not in ("model", "model_list"):
                 continue
-            values: set[str] = set()
-            for value in (item["value"], *(item.get("workspace_values") or {}).values()):
-                values.update(value if isinstance(value, list) else [value])
-            item["model_status"] = {
-                v: catalog.model_status(v, item.get("capability"), idx)
-                for v in values if v and v != "none"
-            }
+            own = item.get("workspace_values") or {}
+
+            def check(values, idx) -> dict:
+                names = {m for v in values for m in (v if isinstance(v, list) else [v])}
+                return {m: catalog.model_status(m, item.get("capability"), idx)
+                        for m in names if m and m != "none"}
+
+            item["model_status"] = check((item["value"], *own.values()), lists[None])
+            item["workspace_model_status"] = {
+                ws: check((own.get(ws, item["value"]),), idx)
+                for ws, idx in lists.items() if ws is not None}
     return sections
 
 
-def _catalog_meta() -> dict:
-    data = catalog.load()
+def _catalog_meta(workspace_id: Optional[str] = None) -> dict:
+    data = catalog.load(workspace_id)
     return {
+        "workspace_id": workspace_id,
+        # False: a workspace on the platform's key, which shares its list.
+        "own": workspace_id is None or catalog.has_own(workspace_id),
         "fetched_at": data.get("fetched_at"),
         "source": data.get("source"),
         "model_count": len(data.get("models", [])),
@@ -128,15 +139,17 @@ def _catalog_meta() -> dict:
 async def _payload(admin: Optional[bool] = None) -> dict:
     """Every setting with the platform's value, and the values of the workspaces
     the caller may see beside it."""
-    idx = catalog.index()
     workspaces = await run_in_threadpool(
         _visible_workspaces, await _is_admin(None) if admin is None else admin)
-    sections = _with_status(_only_visible(get_store().export()["sections"], workspaces), idx)
+    lists = {None: catalog.index(catalog.load(None)),
+             **{w["id"]: catalog.index(catalog.load(w["id"]))
+                for w in workspaces if catalog.has_own(w["id"])}}
+    sections = _with_status(_only_visible(get_store().export()["sections"], workspaces), lists)
 
     remote: dict = {"reachable": False, "error": None, "url": settings.TOOL_SERVICE_URL}
     try:
         ts = await tool_service.get_settings()
-        sections += _with_status(_only_visible(ts.get("sections", []), workspaces), idx)
+        sections += _with_status(_only_visible(ts.get("sections", []), workspaces), lists)
         remote["reachable"] = True
     except Exception as e:
         remote["error"] = str(e) or type(e).__name__
@@ -147,6 +160,7 @@ async def _payload(admin: Optional[bool] = None) -> dict:
         "workspaces": workspaces,
         "tool_service": remote,
         "catalog": _catalog_meta(),
+        "catalogs": [_catalog_meta(w["id"]) for w in workspaces],
         "restart_pending": pending,
     }
 
@@ -299,26 +313,60 @@ async def apply_version(version_id: str):
     return {**result, **(await _payload())}
 
 
+class ModelsRequest(BaseModel):
+    #: None: the platform's list and every workspace's.
+    workspace_ids: Optional[list[str]] = None
+
+
+class MatchRequest(ModelsRequest):
+    #: False: only say what would change.
+    apply: bool = False
+
+
 @router.get("/models/catalog")
-async def model_catalog():
-    data = catalog.load()
-    return {**_catalog_meta(), "models": data.get("models", [])}
+async def model_catalog(request: Request, workspace_id: Optional[str] = None):
+    """The model list of a workspace; without one, the caller's own, else the platform's."""
+    from app.auth.context import current_workspace_id
+
+    ws = workspace_id or current_workspace_id()
+    if workspace_id:
+        visible = await run_in_threadpool(_visible_workspaces, await _is_admin(request))
+        if workspace_id not in {w["id"] for w in visible}:
+            raise HTTPException(status_code=404, detail="No such workspace")
+    return {**_catalog_meta(ws), "models": catalog.load(ws).get("models", [])}
 
 
 @router.post("/models/refresh")
-async def refresh_models():
-    """Re-read the model list from Mistral now, and review configured models."""
+async def refresh_models(body: Optional[ModelsRequest] = None):
+    """Read the model lists again, each with its workspace's own key, and review
+    every configured model against them."""
+    ids = body.workspace_ids if body else None
+    if ids is not None:
+        ids = await run_in_threadpool(_known_workspaces, ids)
     try:
-        report = await catalog.refresh()
+        report = await catalog.refresh(ids)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Could not read models from Mistral: {e}")
-    return {"report": report, "catalog": _catalog_meta()}
+    return {"report": report}
 
 
-@router.post("/models/review")
-async def review_models(apply: bool = False):
-    """Check configured models against the cached catalog; ``apply`` upgrades deprecated ones."""
-    return await catalog.review(apply=apply)
+@router.post("/models/match")
+async def match_models(body: MatchRequest):
+    """For every model setting whose model is missing from, or unsuited on, the list
+    it is called with: the closest model that list has. ``apply`` saves them."""
+    ids = body.workspace_ids
+    if ids is not None:
+        ids = await run_in_threadpool(_known_workspaces, ids)
+    scopes = [s for s in await run_in_threadpool(model_match.scopes)
+              if ids is None or s["id"] in ids]
+    changes, unmatched = model_match.plan(
+        await model_match.configured(), scopes, {"unknown", "retired", "deprecated", "incapable"})
+    failed: list[dict] = []
+    if body.apply:
+        failed = await model_match.apply(changes)
+        logger.info("Model settings matched to the model lists: %d changed, %d failed",
+                    len(changes) - len(failed), len(failed))
+    return {"changes": changes, "unmatched": unmatched, "failed": failed, "applied": body.apply}
 
 
 @router.get("/public")
@@ -342,6 +390,7 @@ async def public_config(request: Request, platform: bool = False):
 
 def _public_config() -> dict:
     from app.app_settings.registry import UI_KEYS
+    from app.auth.context import current_workspace_id
 
     def label(model: str) -> str:
         from app.agents_runtime import providers
@@ -386,5 +435,5 @@ def _public_config() -> dict:
         "ui": {key: store.effective(key) for key in UI_KEYS},
         # Backend features the interface offers only when they are on.
         "features": {"http_connectors": bool(getattr(settings, "HTTP_CONNECTORS_ENABLED", False))},
-        "catalog": _catalog_meta(),
+        "catalog": _catalog_meta(current_workspace_id()),
     }

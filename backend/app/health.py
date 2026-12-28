@@ -224,13 +224,13 @@ def _vault() -> Check:
 def _model_catalog() -> Check:
     from app.app_settings import catalog
 
-    data = catalog.load()
+    data = catalog.load(None)
     details = {"models": len(data.get("models") or []), "fetched_at": data.get("fetched_at")}
     if data.get("error"):
         return Check("model_catalog", "Model list", "degraded", "minor",
                      "The last refresh of Mistral's model list failed.",
                      details={**details, "error": str(data["error"])[:200]})
-    if catalog.is_stale():
+    if catalog.is_stale(data):
         return Check("model_catalog", "Model list", "degraded", "minor",
                      "Mistral's model list hasn't been refreshed recently.", details=details)
     return Check("model_catalog", "Model list", "ok", "minor", "Up to date.", details=details)

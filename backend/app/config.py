@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     MISTRAL_DEVELOPMENT_BASE_URL: str = ""
     MODEL_CATALOG_REFRESH_HOURS: float = 24.0
     AUTO_UPGRADE_DEPRECATED_MODELS: bool = False
+    #: After a refresh, a configured model missing from a workspace's own list is
+    #: replaced, for that workspace, by the closest model on it (model_match.py).
+    AUTO_MATCH_MODELS: bool = True
 
     # Dynamic Tools
     AUTO_APPROVE_DYNAMIC_TOOLS: bool = True
@@ -260,7 +263,11 @@ class Settings(BaseSettings):
     GUIDANCE_STAGE_WORDS_MAX: int = 8
     GUIDANCE_CONDITION_BOOST: float = 3.0
     KNOWLEDGE_EMBED_MODEL: str = "mistral-embed"
+    #: Also reads PDFs and images attached to chats and runs (services/attachments.py).
     KNOWLEDGE_OCR_MODEL: str = "mistral-ocr-latest"
+    #: For attached recordings: speech to text, and describing one without speech.
+    ATTACHMENT_TRANSCRIBE_MODEL: str = "voxtral-mini-latest"
+    ATTACHMENT_LISTEN_MODEL: str = "voxtral-small-latest"
     KNOWLEDGE_DISTILL_MODEL: str = "mistral-large-4"
     KNOWLEDGE_SOURCE_MAX_MB: int = 25
 

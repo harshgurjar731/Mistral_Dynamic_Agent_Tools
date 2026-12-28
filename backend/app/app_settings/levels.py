@@ -21,9 +21,13 @@ from app.app_settings.core import SettingDef
 
 #: Sections whose settings are workspace level, unless named in PLATFORM_KEYS.
 WORKSPACE_SECTIONS = frozenset({
-    "models", "model_routes", "orchestration", "workflows", "rag", "process_knowledge",
-    "guidance", "guidance_ranking", "industry_planning", "industry_sources", "business_rules",
-    "vault", "systems", "verification", "build_prereqs", "ui_design", "ui_layout", "ui_behavior",
+    "agent_models", "planning_models", "document_models", "model_routes",
+    "concurrency", "slow_models",
+    "plan_review", "build_prereqs", "planning", "build_checks", "verification",
+    "workflow_runs", "agent_runtime", "connectors",
+    "process_knowledge", "guidance", "guidance_ranking", "industry_planning", "industry_sources",
+    "business_rules", "rag",
+    "vault", "systems", "system_copies", "ui_design", "ui_layout", "ui_behavior",
 })
 
 #: Workspace-level settings in a section that is otherwise platform level.
@@ -38,7 +42,7 @@ _DOCKER = "Database copies run in containers on the platform's own machine."
 _BREAKER = "The platform keeps one record of which models are slow or unreachable."
 
 SECTION_REASONS = {
-    "catalog": "There is one Mistral model list, refreshed in the background for the whole platform.",
+    "catalog": "One background job refreshes every workspace's model list.",
     "tool_connection": "Every workspace uses the same Tool Service.",
     "observability": "All traces go through one exporter.",
     "platform": "It configures the one server every workspace uses.",

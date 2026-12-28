@@ -30,7 +30,7 @@ def test_override_applies_live_and_reset_restores_default():
     assert settings.DECISION_CONCURRENCY == before + 3
     assert store.describe("DECISION_CONCURRENCY")["source"] == "override"
 
-    store.reset(section="orchestration")
+    store.reset(section="concurrency")
     assert settings.DECISION_CONCURRENCY == before
     assert store.describe("DECISION_CONCURRENCY")["source"] != "override"
 
@@ -246,7 +246,8 @@ def test_review_upgrades_deprecated_models(monkeypatch):
     assert settings.DEFAULT_AGENT_MODEL == "old-large"
 
     report = asyncio.run(catalog.review(apply=True))
-    assert {"target": "backend", "key": "DEFAULT_AGENT_MODEL", "model": "new-large"} in report["upgraded"]
+    assert [(u["target"], u["key"], u["from"], u["model"]) for u in report["upgraded"]] == [
+        ("backend", "DEFAULT_AGENT_MODEL", "old-large", "new-large")]
     assert settings.DEFAULT_AGENT_MODEL == "new-large"
 
 
@@ -281,8 +282,11 @@ def test_hook_runs_on_save_and_reset():
     calls = []
     store = get_store()
     store.on_change(["UPLOAD_MAX_MB"], lambda: calls.append(settings.UPLOAD_MAX_MB))
-    store.update({"UPLOAD_MAX_MB": 33})
-    store.reset(keys=["UPLOAD_MAX_MB"])
+    try:
+        store.update({"UPLOAD_MAX_MB": 33})
+        store.reset(keys=["UPLOAD_MAX_MB"])
+    finally:
+        store._hooks.pop()  # the store is shared with the other tests
     assert calls == [33, 20]
 
 

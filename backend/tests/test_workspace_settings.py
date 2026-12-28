@@ -346,11 +346,12 @@ def test_deprecated_models_are_upgraded_in_workspaces_too(http, tmp_path, monkey
     monkeypatch.setenv("MODEL_CATALOG_PATH", str(path))
     path.write_text(json.dumps({"models": [
         {"id": "old-model", "deprecation": "2020-01-01T00:00:00Z",
-         "deprecation_replacement_model": "new-model", "capabilities": {"completion_chat": True}}]}))
+         "deprecation_replacement_model": "new-model", "capabilities": {"completion_chat": True}},
+        {"id": "new-model", "capabilities": {"completion_chat": True}}]}))
     get_store().update({"CHAT_DEFAULT_MODEL": "old-model"}, workspaces=["a"])
     report = asyncio.run(catalog.review(apply=True))
-    assert {"target": "backend", "key": "CHAT_DEFAULT_MODEL", "model": "new-model",
-            "workspace_id": "a"} in report["upgraded"]
+    assert [(u["key"], u["model"], u["workspace_id"]) for u in report["upgraded"]] == [
+        ("CHAT_DEFAULT_MODEL", "new-model", "a")]
     assert get_store().workspace_values("CHAT_DEFAULT_MODEL") == {"a": "new-model"}
 
 

@@ -14,15 +14,22 @@ from typing import Any, Optional
 
 from app.runtime_config import Section, SettingDef, SettingsStore
 
+#: ``category`` is the page of Settings a section is on (see the backend's
+#: app_settings/registry.py, whose sections share those pages).
 SECTIONS = [
-    Section("ts_model_routes", "Tool Service model routes",
-            "Which model writes, repairs and checks every synthesised tool and activity, with "
-            "its reasoning effort, timeout and fallback.", "route", "tool_service"),
-    Section("ts_synthesis", "Tool synthesis",
-            "Attempts, time budgets and verification used when a tool or activity is built.",
-            "wrench", "tool_service"),
-    Section("ts_runtime", "Tool runtime & sandbox",
-            "How generated code is executed and what it may access.", "box", "tool_service"),
+    Section("ts_model_routes", "Writing and checking code",
+            "The models that write, repair and check the code of every tool and activity.",
+            "route", "models"),
+    Section("ts_model_calls", "Model calls while building code",
+            "When a second model is asked as well, and how failed calls are retried.",
+            "refresh", "performance"),
+    Section("ts_synthesis", "Building tools",
+            "Approval, attempts and time allowed when a tool or activity is built.",
+            "wrench", "tools"),
+    Section("ts_checks", "Checking generated code",
+            "The checks code must pass besides its own tests.", "shield", "tools"),
+    Section("ts_runtime", "Running tools",
+            "Time, memory and secrets a tool gets when it runs.", "box", "tools"),
 ]
 
 _EFFORT_LABELS = (
@@ -33,26 +40,12 @@ _EFFORT_LABELS = (
 _BUILD = ("Tool & activity synthesis",)
 
 DEFS: list[SettingDef] = [
-    # ── Synthesis ──────────────────────────────────────────────────────
-    SettingDef("TOOL_MODEL_MAX_ATTEMPTS", "ts_synthesis", "Model call attempts",
-               "Retries of one model call on a transport error before the route's fallback "
-               "model is tried.", type="int", minimum=1, maximum=10, unit="attempts",
-               impact=_BUILD, used_in=("app/llm/client.py — complete",)),
-    SettingDef("TOOL_MODEL_RATE_LIMIT_ATTEMPTS", "ts_synthesis", "Attempts after a rate limit",
-               "Tries of one model call that Mistral answers with 'rate limit exceeded' (429) before "
-               "the fallback model is asked. Waits double from 4 seconds, and every build using "
-               "that model pauses together.", type="int", minimum=1, maximum=12, unit="attempts",
-               impact=_BUILD, used_in=("app/llm/client.py — _Retries",)),
-    SettingDef("TOOL_MODEL_RATE_LIMIT_MAX_DELAY", "ts_synthesis", "Longest wait after a rate limit",
-               "The longest pause between two tries of a rate-limited model call (Mistral's "
-               "Retry-After is used when it sends one, up to this).", type="float", minimum=1,
-               maximum=300, unit="seconds", impact=_BUILD, used_in=("app/llm/client.py — _Retries",)),
-    SettingDef("TOOL_MODEL_HEDGE_SECONDS", "ts_synthesis", "Model call hedge",
-               "When a model has not answered after this long, the route's fallback model is "
-               "asked as well and the first good answer is used. A model that keeps losing is "
-               "skipped for 15 minutes. 0 turns it off.",
-               type="int", minimum=0, maximum=600, unit="seconds",
-               impact=_BUILD, used_in=("app/llm/client.py — complete", "app/llm/speed.py")),
+    # ── ts_synthesis ──
+    SettingDef("AUTO_APPROVE_DYNAMIC_TOOLS", "ts_synthesis", "Auto-approve new tools",
+               "Activate synthesised tools as soon as they pass verification. Off: each new tool "
+               "waits for approval on the Tools page.", type="bool",
+               impact=("Tools page — pending approvals", "Agents using new tools"),
+               used_in=("app/synthesis/layers/finalize.py",)),
     SettingDef("TOOL_SYNTHESIS_MAX_ATTEMPTS", "ts_synthesis", "Generate / repair passes",
                "How many times a candidate is generated or repaired before the job is reported "
                "as failed. More passes succeed more often but take longer.",
@@ -72,27 +65,32 @@ DEFS: list[SettingDef] = [
                "How long the legacy blocking /synthesize call waits before answering with a "
                "job id to poll. Keep below the backend's 180 s HTTP timeout.",
                type="int", minimum=1, maximum=170, unit="seconds",
-               impact=_BUILD, used_in=("app/routes/synthesis.py",)),
+               impact=_BUILD, used_in=("app/routes/synthesis.py",),
+               advanced=True),
     SettingDef("STRICT_ACTIVITY_SPEC", "ts_synthesis", "Strict activity specs",
                "Require every activity spec to carry an output schema and worked examples. "
                "Turn off only while migrating older callers.", type="bool",
-               impact=("Activity synthesis",), used_in=("app/synthesis/layers/intake.py",)),
+               impact=("Activity synthesis",), used_in=("app/synthesis/layers/intake.py",),
+               advanced=True),
     SettingDef("ORACLE_ARBITRATION", "ts_synthesis", "Oracle arbitration",
                "When generated code disagrees with one of its own worked examples, write an "
                "independent reference implementation to decide which of the two is wrong.",
                type="bool", impact=("Activity synthesis accuracy",),
-               used_in=("app/synthesis/layers/build.py",)),
+               used_in=("app/synthesis/layers/build.py",),
+               advanced=True),
     SettingDef("ORACLE_AUTOCORRECT", "ts_synthesis", "Oracle auto-correct",
                "When the reference implementation and the code agree against an example, "
                "correct the example (and report it) instead of failing the spec.",
                type="bool", impact=("Activity synthesis accuracy",),
-               used_in=("app/synthesis/layers/build.py",)),
+               used_in=("app/synthesis/layers/build.py",),
+               advanced=True),
     SettingDef("STRUCTURED_OUTPUTS", "ts_synthesis", "Schema-checked JSON answers",
                "Ask the model for the test plan in a JSON schema built from the tool's own "
                "inputs, so every generated case has the right shape. Off: plain JSON mode, "
                "and cases that break the schema are dropped afterwards.",
                type="bool", impact=_BUILD,
-               used_in=("app/llm/client.py — complete_json", "app/synthesis/layers/planning.py")),
+               used_in=("app/llm/client.py — complete_json", "app/synthesis/layers/planning.py"),
+               advanced=True),
     SettingDef("PROMPT_REGISTRY_ALIAS", "ts_synthesis", "Prompts registry alias",
                "Take the test-plan, reference-implementation and shared code-writing prompts "
                "from Mistral's prompts registry, at this alias (for example production or "
@@ -101,70 +99,68 @@ DEFS: list[SettingDef] = [
                "registry that cannot be reached, falls back to the built-in text.",
                type="string", impact=_BUILD,
                used_in=("app/prompt_registry.py", "app/synthesis/layers/planning.py",
-                        "app/synthesis/layers/build.py", "app/synthesis/prompts/common.py")),
+                        "app/synthesis/layers/build.py", "app/synthesis/prompts/common.py"),
+               advanced=True),
     SettingDef("SYNTHESIS_AGENT_LOOP", "ts_synthesis", "Agent build session",
                "Build each tool as one agent session: the model gets verify and run_cases tools "
                "and tests its own module before handing it in. The verifier stays the gate, and "
                "the usual repair loop carries on from the session's code when it fails. "
                "Experimental: compare synthesis.agent_loop.* metrics before leaving it on.",
                type="bool", impact=_BUILD,
-               used_in=("app/synthesis/agent_loop.py", "app/synthesis/layers/build.py")),
+               used_in=("app/synthesis/agent_loop.py", "app/synthesis/layers/build.py"),
+               advanced=True),
     SettingDef("SYNTHESIS_AGENT_LOOP_TURNS", "ts_synthesis", "Agent session turns",
                "Model turns one agent build session may take (each may call verify or "
                "run_cases) before it must hand in its module.",
                type="int", minimum=2, maximum=30, unit="turns", impact=_BUILD,
-               used_in=("app/synthesis/agent_loop.py",)),
-    SettingDef("SYNTHESIS_LIVE_SANDBOX", "ts_synthesis", "Live run of HTTP tools",
-               "After an HTTP tool passes the network-blocked sandbox, run it once more in a "
-               "throw-away Docker container with the network on and its libraries installed, "
-               "and add the outcome to the build report. Advisory: it never fails a build and "
-               "gets no credentials. Empty: off; docker: on (needs Docker on the host).",
-               type="string", impact=_BUILD,
-               used_in=("app/synthesis/live_sandbox.py", "app/synthesis/pipeline.py")),
-    SettingDef("SYNTHESIS_LIVE_SANDBOX_IMAGE", "ts_synthesis", "Live run image",
-               "The container image the live run uses (it needs python and pip).",
-               type="string", impact=_BUILD, used_in=("app/synthesis/live_sandbox.py",)),
-    SettingDef("SYNTHESIS_LIVE_SANDBOX_TIMEOUT", "ts_synthesis", "Live run time limit",
-               "Seconds one live run may take, installing its libraries included.",
-               type="int", minimum=30, maximum=1800, unit="seconds", impact=_BUILD,
-               used_in=("app/synthesis/live_sandbox.py",)),
-    SettingDef("AUTO_APPROVE_DYNAMIC_TOOLS", "ts_synthesis", "Auto-approve new tools",
-               "Activate synthesised tools as soon as they pass verification. Off: each new tool "
-               "waits for approval on the Tools page.", type="bool",
-               impact=("Tools page — pending approvals", "Agents using new tools"),
-               used_in=("app/synthesis/layers/finalize.py",)),
-    SettingDef("VERIFY_TYPES", "ts_synthesis", "Type-check generated code",
+               used_in=("app/synthesis/agent_loop.py",),
+               advanced=True),
+
+    # ── ts_checks ──
+    SettingDef("VERIFY_TYPES", "ts_checks", "Type-check generated code",
                "Check each candidate with a static type checker (pyright, else mypy) and send type "
                "errors back for repair. Skipped when neither is installed.",
                type="enum", options=("auto", "off"),
                option_labels=(("auto", "On — when a checker is installed"), ("off", "Off")),
                impact=_BUILD, used_in=("app/synthesis/verifiers.py — type_problems",)),
-    SettingDef("VERIFY_PROPERTY_CASES", "ts_synthesis", "Random input checks",
-               "Random inputs the activity's input schema allows, each run against passing code; "
-               "every one must return a well-formed result rather than crash (0 = off).",
-               type="int", minimum=0, maximum=50, unit="cases", impact=_BUILD,
-               used_in=("app/synthesis/profiles/base.py", "app/synthesis/verifiers.py")),
-    SettingDef("VERIFY_DETERMINISM_RERUN", "ts_synthesis", "Check results repeat",
-               "Run the passing cases again in a new process and reject code whose results differ "
-               "(for example, code that depends on set order or the clock).",
-               type="bool", impact=_BUILD, used_in=("app/synthesis/verifiers.py",)),
-    SettingDef("VERIFY_REVIEW", "ts_synthesis", "Second-model code review",
+    SettingDef("VERIFY_REVIEW", "ts_checks", "Second-model code review",
                "A second model reads code that passed its tests, looking for invented data, "
                "hard-coded answers and inputs it ignores; what it finds is sent back for repair. "
                "Costs one more model call per tool or activity.",
                type="bool", impact=_BUILD, used_in=("app/synthesis/verifiers.py — review",)),
+    SettingDef("VERIFY_PROPERTY_CASES", "ts_checks", "Random input checks",
+               "Random inputs the activity's input schema allows, each run against passing code; "
+               "every one must return a well-formed result rather than crash (0 = off).",
+               type="int", minimum=0, maximum=50, unit="cases", impact=_BUILD,
+               used_in=("app/synthesis/profiles/base.py", "app/synthesis/verifiers.py")),
+    SettingDef("VERIFY_DETERMINISM_RERUN", "ts_checks", "Check results repeat",
+               "Run the passing cases again in a new process and reject code whose results differ "
+               "(for example, code that depends on set order or the clock).",
+               type="bool", impact=_BUILD, used_in=("app/synthesis/verifiers.py",)),
+    SettingDef("SYNTHESIS_LIVE_SANDBOX", "ts_checks", "Live run of HTTP tools",
+               "After an HTTP tool passes the network-blocked sandbox, run it once more in a "
+               "throw-away Docker container with the network on and its libraries installed, "
+               "and add the outcome to the build report. Advisory: it never fails a build and "
+               "gets no credentials. Empty: off; docker: on (needs Docker on the host).",
+               type="string", impact=_BUILD,
+               used_in=("app/synthesis/live_sandbox.py", "app/synthesis/pipeline.py"),
+               advanced=True),
+    SettingDef("SYNTHESIS_LIVE_SANDBOX_IMAGE", "ts_checks", "Live run image",
+               "The container image the live run uses (it needs python and pip).",
+               type="string", impact=_BUILD, used_in=("app/synthesis/live_sandbox.py",),
+               advanced=True),
+    SettingDef("SYNTHESIS_LIVE_SANDBOX_TIMEOUT", "ts_checks", "Live run time limit",
+               "Seconds one live run may take, installing its libraries included.",
+               type="int", minimum=30, maximum=1800, unit="seconds", impact=_BUILD,
+               used_in=("app/synthesis/live_sandbox.py",),
+               advanced=True),
 
-    # ── Runtime ────────────────────────────────────────────────────────
+    # ── ts_runtime ──
     SettingDef("TOOL_RUNTIME_FALLBACK", "ts_runtime", "LLM fallback for failed tools",
                "When an agent tool fails at runtime, return a clearly labelled, model-written "
                "degraded answer instead of an error. Never applies to workflow activities.",
                type="bool", impact=("Agent tool calls",),
                used_in=("app/synthesis/profiles/tool.py", "app/services/llm_fallback.py")),
-    SettingDef("SECRETS_ALLOWLIST", "ts_runtime", "Secrets allow-list",
-               "Comma-separated environment variables a tool may receive — only when its spec "
-               "names them.", type="string",
-               impact=("Tools that call external APIs",),
-               used_in=("app/services/execution_service.py", "app/routes/management.py")),
     SettingDef("SANDBOX_TIMEOUT_SECONDS", "ts_runtime", "Sandbox timeout",
                "Longest one tool execution may run before it is killed.",
                type="int", minimum=1, maximum=600, unit="seconds",
@@ -173,61 +169,109 @@ DEFS: list[SettingDef] = [
                "Memory limit for one tool execution.",
                type="int", minimum=64, maximum=8192, unit="MB",
                impact=("Tool execution", "Synthesis tests"), used_in=("app/synthesis/sandbox.py",)),
+    SettingDef("SECRETS_ALLOWLIST", "ts_runtime", "Secrets allow-list",
+               "Comma-separated environment variables a tool may receive — only when its spec "
+               "names them.", type="string",
+               impact=("Tools that call external APIs",),
+               used_in=("app/services/execution_service.py", "app/routes/management.py")),
     SettingDef("SANDBOX_USER", "ts_runtime", "Sandbox user",
                "Unprivileged user code runs as. Created by the Dockerfile.",
                type="string", apply="restart", editable=False,
-               impact=("Tool execution security",), used_in=("app/synthesis/sandbox.py",)),
+               impact=("Tool execution security",), used_in=("app/synthesis/sandbox.py",),
+               advanced=True),
     SettingDef("RUNNER_URL", "ts_runtime", "Runner service",
                "Where contract v3 code is tested (runner/service/main.py). Empty: the runner's files "
                "run in a child process of this service (process isolation, for development only).",
                type="string", impact=("Activity synthesis tests",),
-               used_in=("app/synthesis/runner_client.py",)),
+               used_in=("app/synthesis/runner_client.py",),
+               advanced=True),
     SettingDef("LEGACY_ACTIVITIES_IN_PROCESS", "ts_runtime", "Run old activities in this service",
                "Old-style (contract v2) activities run in this service's sandbox, as before, instead "
                "of in the runner with no network. Turn on while activities that call an API or use a "
                "secret themselves are rebuilt as v3, and turn on the backend's setting of the same "
                "name too.", type="bool",
                impact=("Workflow activities built before contract v3",),
-               used_in=("app/services/execution_service.py",)),
+               used_in=("app/services/execution_service.py",),
+               advanced=True),
+    SettingDef("MCP_SERVER_TOKEN", "ts_runtime", "MCP server token",
+               "Kept in tool-service/.env only, never sent to the browser. Set: approved tools are "
+               "also offered over MCP, to callers that send it. Must equal the backend's "
+               "TOOL_SERVICE_MCP_TOKEN.",
+               type="secret", apply="restart", editable=False,
+               impact=("Tool Service as a connector",), used_in=("app/routes/mcp_server.py",),
+               advanced=True),
     SettingDef("RUNNER_TOKEN", "ts_runtime", "Runner token",
                "Kept in tool-service/.env only, never sent to the browser. Must match the runner's.",
                type="secret", apply="restart", editable=False, impact=("Activity synthesis tests",),
-               used_in=("app/synthesis/runner_client.py",)),
+               used_in=("app/synthesis/runner_client.py",),
+               advanced=True),
     SettingDef("RUNNER_HOME", "ts_runtime", "Runner files",
                "Where the runner's files are when no runner service is set (default: ../runner).",
                type="string", apply="restart", editable=False, impact=("Activity synthesis tests",),
-               used_in=("app/synthesis/runner_client.py — home",)),
+               used_in=("app/synthesis/runner_client.py — home",),
+               advanced=True),
     SettingDef("DYNAMIC_TOOLS_DIR", "ts_runtime", "Dynamic tools directory",
                "Where generated tool modules are stored.", type="string", apply="restart",
-               editable=False, impact=("Tool storage",), used_in=("app/synthesis/registry.py",)),
+               editable=False, impact=("Tool storage",), used_in=("app/synthesis/registry.py",),
+               advanced=True),
     SettingDef("DATABASE_URL", "ts_runtime", "Database URL", "Set in tool-service/.env.",
                type="string", apply="restart", editable=False, impact=("Tool storage",),
-               used_in=("app/database.py",)),
+               used_in=("app/database.py",),
+               advanced=True),
     SettingDef("MISTRAL_API_KEY", "ts_runtime", "Mistral API key",
                "Kept in tool-service/.env only, never sent to the browser.",
                type="secret", apply="restart", editable=False, impact=_BUILD,
-               used_in=("app/llm/client.py", "app/services/mcp_publisher.py")),
+               used_in=("app/llm/client.py", "app/services/mcp_publisher.py"),
+               advanced=True),
     SettingDef("MISTRAL_API_BASE_URL", "ts_runtime", "Mistral API base URL",
                "Where this service's own key is used. Calls made for a workspace go to that "
                "workspace's base URL, which the backend sends with its key.",
                type="string", apply="restart", editable=False, impact=_BUILD,
-               used_in=("app/workspace_key.py", "app/llm/client.py")),
+               used_in=("app/workspace_key.py", "app/llm/client.py"),
+               advanced=True),
+
+    # ── ts_model_calls ──
+    SettingDef("TOOL_MODEL_HEDGE_SECONDS", "ts_model_calls", "Model call hedge",
+               "When a model has not answered after this long, the route's fallback model is "
+               "asked as well and the first good answer is used. A model that keeps losing is "
+               "skipped for 15 minutes. 0 turns it off.",
+               type="int", minimum=0, maximum=600, unit="seconds",
+               impact=_BUILD, used_in=("app/llm/client.py — complete", "app/llm/speed.py")),
+    SettingDef("TOOL_MODEL_MAX_ATTEMPTS", "ts_model_calls", "Model call attempts",
+               "Retries of one model call on a transport error before the route's fallback "
+               "model is tried.", type="int", minimum=1, maximum=10, unit="attempts",
+               impact=_BUILD, used_in=("app/llm/client.py — complete",)),
+    SettingDef("TOOL_MODEL_RATE_LIMIT_ATTEMPTS", "ts_model_calls", "Attempts after a rate limit",
+               "Tries of one model call that Mistral answers with 'rate limit exceeded' (429) before "
+               "the fallback model is asked. Waits double from 4 seconds, and every build using "
+               "that model pauses together.", type="int", minimum=1, maximum=12, unit="attempts",
+               impact=_BUILD, used_in=("app/llm/client.py — _Retries",),
+               advanced=True),
+    SettingDef("TOOL_MODEL_RATE_LIMIT_MAX_DELAY", "ts_model_calls", "Longest wait after a rate limit",
+               "The longest pause between two tries of a rate-limited model call (Mistral's "
+               "Retry-After is used when it sends one, up to this).", type="float", minimum=1,
+               maximum=300, unit="seconds", impact=_BUILD, used_in=("app/llm/client.py — _Retries",),
+               advanced=True),
 ]
 
 _ROUTE_JOBS = {
-    "codegen": ("Code generation (G4)", "Writes the first candidate implementation from the spec.",
+    "codegen": ("Writing code", "Writes the first candidate implementation from the spec.",
                 "app/synthesis/layers/build.py — generate"),
-    "repair": ("Repair (G6)", "Fixes a candidate from a targeted diagnostic of its failures.",
+    "repair": ("Repairing code", "Fixes a candidate from a targeted diagnostic of its failures.",
                "app/synthesis/layers/build.py — repair"),
-    "codegen_fresh": ("Fresh restart (G6)",
+    "codegen_fresh": ("Starting over",
                       "Starts over with a clean context when the same failure repeats.",
                       "app/synthesis/layers/build.py — fresh"),
-    "testplan": ("Test planning (G3)", "Writes realistic extra test inputs for the candidate.",
+    "testplan": ("Planning tests", "Writes realistic extra test inputs for the candidate.",
                  "app/synthesis/layers/planning.py"),
-    "arbiter": ("Oracle arbiter (G7)",
+    "arbiter": ("Settling a disputed result",
                 "Independently recomputes an example's expected output to settle a disagreement.",
                 "app/synthesis/layers/build.py — arbitration"),
-    "runtime_fallback": ("Runtime fallback",
+    "review": ("Reviewing code",
+               "Reads code that passed its tests, looking for invented data and ignored inputs. "
+               "Used when 'Second-model code review' is on.",
+               "app/synthesis/verifiers.py — review"),
+    "runtime_fallback": ("Answering for a failed tool",
                          "Writes the labelled degraded answer when an agent tool fails.",
                          "app/services/llm_fallback.py"),
 }
@@ -359,11 +403,12 @@ def _route_defs() -> list[SettingDef]:
                        "High thinks before answering (slower, better); None answers directly; "
                        "Omit leaves it to the model.", type="enum",
                        options=("high", "none", "omit"), option_labels=_EFFORT_LABELS,
-                       default=route.reasoning_effort or "omit", group=title,
+                       default=route.reasoning_effort or "omit", group=title, advanced=True,
                        impact=impact, used_in=used),
             SettingDef(f"{prefix}_TIMEOUT_MS", "ts_model_routes", "Timeout",
                        "Longest one call may take.", type="int", unit="ms",
                        minimum=5000, maximum=1_800_000, default=route.timeout_ms, group=title,
+                       advanced=True,
                        impact=impact, used_in=used),
             SettingDef(f"{prefix}_FALLBACK", "ts_model_routes", "Fallback model",
                        "Tried once when the primary model fails; 'none' disables.",

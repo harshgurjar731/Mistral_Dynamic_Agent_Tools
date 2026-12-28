@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.config import settings
 from app.services import attachments as A
 from app.services import chat_service as cs
 
@@ -117,7 +118,7 @@ def test_a_model_that_does_not_listen_gets_the_words_or_what_the_recording_sound
     client = _Client(transcript="")
     sounds = _resolve(client, [("gravel.mp3", b"ID3")], "seeing-model")
     assert "no speech" in sounds and "Footsteps on gravel" in sounds
-    assert ("listen", A.LISTEN_MODEL) in client.calls
+    assert ("listen", settings.ATTACHMENT_LISTEN_MODEL) in client.calls
 
 
 def test_a_refused_kind_is_sent_again_as_text():
