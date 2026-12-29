@@ -102,7 +102,11 @@ export function ModelFacts({ card }: { card: CatalogModel | undefined }) {
     c["function_calling"] ? "tool use" : null,
     c["vision"] ? "vision" : null,
     card.default_model_temperature != null ? `temp ${card.default_model_temperature}` : null,
-    card.id !== card.name && card.name ? `resolves to ${card.name}` : null,
+    card.id !== card.name && card.name
+      ? card.provider
+        ? card.name
+        : `resolves to ${card.name}`
+      : null,
   ].filter(Boolean);
   return <p className="mt-1.5 font-mono text-[10px] text-muted-foreground">{facts.join(" · ")}</p>;
 }
@@ -358,9 +362,11 @@ function ModelWarning({
     message = `'${value}' cannot be used here. ${item.exclude_reason ?? ""}`.trim();
   else if (status && status.status !== "ok" && status.status !== "unchecked")
     message = status.message;
-  else if (!status && catalog.size > 0 && !isExternalModel(value)) {
-    if (!card) message = `'${value}' is not on this key's model list`;
-    else if (!supports(card, item.capability))
+  else if (!status && catalog.size > 0) {
+    if (!card) {
+      // Another provider's may work with a key from the vault, which is not known here.
+      if (!isExternalModel(value)) message = `'${value}' is not on this key's model list`;
+    } else if (!supports(card, item.capability))
       message = `'${value}' does not support ${item.capability?.replace("_", " ")}`;
   }
   return (

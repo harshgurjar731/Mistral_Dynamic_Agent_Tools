@@ -52,7 +52,7 @@ class FacetConsistencyLayer(Layer):
         spec = ctx.agent_spec
         notes: list[str] = []
         model = map_model_name(spec.model or settings.DEFAULT_AGENT_MODEL)
-        idx = catalog.index()
+        idx = catalog.index_for()
 
         # 1. A model that is current.
         status = catalog.model_status(model, "chat", idx)

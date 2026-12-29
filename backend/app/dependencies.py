@@ -14,6 +14,9 @@ httpx clients, which are created with Mistral's public URL, are pointed at it
 per request by :class:`MistralKeyAuth`.
 """
 
+import base64
+import json
+import logging
 import threading
 from typing import Optional
 
@@ -21,6 +24,8 @@ import httpx
 from mistralai.client import Mistral
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 # Module-level Mistral client — initialized once
 _mistral_client: Mistral | None = None
@@ -169,6 +174,23 @@ TOOL_SERVICE_KEY_HEADER = "X-Mistral-Api-Key"
 TOOL_SERVICE_BASE_URL_HEADER = "X-Mistral-Base-Url"
 #: Which workspace is calling, so the Tool Service uses that workspace's settings.
 TOOL_SERVICE_WORKSPACE_HEADER = "X-Workspace-Id"
+#: The other model providers the caller can use, with their keys (base64 JSON).
+TOOL_SERVICE_PROVIDERS_HEADER = "X-Model-Providers"
+
+
+def _provider_headers() -> dict[str, str]:
+    """The other model providers the caller can use, for the Tool Service (keys included)."""
+    from app.model_providers import store
+
+    try:
+        found = store.targets()
+    except Exception as e:  # noqa: BLE001 — Mistral models must go on working
+        logger.warning("Model providers not sent to the Tool Service: %s", e)
+        return {}
+    if not found:
+        return {}
+    raw = json.dumps(found, separators=(",", ":")).encode("utf-8")
+    return {TOOL_SERVICE_PROVIDERS_HEADER: base64.b64encode(raw).decode("ascii")}
 
 
 def tool_service_key_headers() -> dict[str, str]:
@@ -178,15 +200,17 @@ def tool_service_key_headers() -> dict[str, str]:
     worker) the Tool Service is handed that workspace's key, so the tools it
     builds and the model answers it gives are billed to the caller's Mistral
     workspace, and are made with that workspace's settings. Outside one (admin
-    console, boot tasks) nothing is sent, and the Tool Service uses its own
-    platform key and the platform's settings.
+    console, boot tasks) no key is sent, and the Tool Service uses its own
+    platform key and the platform's settings. The other model providers the
+    caller can use are sent whenever there are any.
     """
     from app.auth.context import current_workspace_id
 
     workspace_id = current_workspace_id()
+    headers = _provider_headers()
     if not workspace_id:
-        return {}
-    return {TOOL_SERVICE_KEY_HEADER: current_mistral_api_key(),
+        return headers
+    return {**headers, TOOL_SERVICE_KEY_HEADER: current_mistral_api_key(),
             TOOL_SERVICE_BASE_URL_HEADER: current_mistral_base_url(),
             TOOL_SERVICE_WORKSPACE_HEADER: workspace_id}
 

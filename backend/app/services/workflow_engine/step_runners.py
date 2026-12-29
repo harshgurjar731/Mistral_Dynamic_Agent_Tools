@@ -1307,6 +1307,7 @@ async def run_with_handoffs(client: Any, agent_id: str, query: str, step_id: str
     already have acted on another system.
     """
     from app.agents_runtime import serving
+    from app.agents_runtime.providers import is_external
     from app.services import local_conversations
     from app.services.tool_registry import execute_tool
     from app.services.workflow_engine import agent_call
@@ -1325,6 +1326,8 @@ async def run_with_handoffs(client: Any, agent_id: str, query: str, step_id: str
     if agent_call.repeatable(prof):
         local = await asyncio.to_thread(serving.runs_locally, agent_id)
         other_model = agent_call.fallback_model(prof.get("model") or "") if local else None
+        if is_external(other_model):
+            other_model = None  # Mistral's built-in tools run only on its own models
         response = await agent_call.with_transient_retry(
             start, step_id, "the agent's conversation",
             again=(lambda: start(model=other_model)) if other_model else None)

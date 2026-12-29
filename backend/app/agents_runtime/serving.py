@@ -10,7 +10,7 @@ create it on Mistral. The design lives in ``agent_definitions``
   definition — ``chat.complete`` for an agent whose tools are all function
   tools, the Conversations API with ``model=`` and ``store=False`` for one
   with Mistral's built-in tools (``app.services.local_conversations``); an
-  OpenAI or Anthropic agent runs on the Agents SDK. Nothing is created on
+  agent on another provider's model runs as :mod:`.providers` says. Nothing is created on
   Mistral and the history is kept in this backend's database.
 * served on Mistral (``serve_mode="mistral"``): the agent is created on
   ``/v1/agents`` from the stored definition; turns call it by its Mistral id
@@ -184,7 +184,8 @@ def profile(ref: str) -> Optional[dict]:
     tools = [t for t in spec.get("tools") or [] if isinstance(t, dict)]
     return {
         "version": row.get("version"),
-        "model": row.get("model") or "",
+        # As every caller names a model: with its provider's prefix, unless it is Mistral's.
+        "model": providers.join_model(row.get("provider") or MISTRAL, row.get("model") or ""),
         "provider": row.get("provider") or MISTRAL,
         "runtime": row.get("runtime") or BETA_API,
         "name": row.get("name") or "",

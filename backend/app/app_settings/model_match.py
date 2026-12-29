@@ -67,13 +67,18 @@ async def configured() -> list[dict]:
 
 def _uses(item: dict, workspace_id: Optional[str]) -> tuple[bool, Any]:
     """(checked in this scope, the value used there)."""
+    from app.agents_runtime.providers import is_external
+
     if workspace_id is None:
         return True, item.get("value")
     own = item.get("workspace_values") or {}
     if workspace_id in own:
         return True, own[workspace_id]
-    # Inherited: the platform's check covers it, unless the workspace has its own list.
-    return item.get("scope") == "workspace" and catalog.has_own(workspace_id), item.get("value")
+    # Inherited: the platform's check covers it, unless the workspace has its own list
+    # or the model is another provider's, which each workspace has or not.
+    value = item.get("value")
+    return item.get("scope") == "workspace" and (
+        catalog.has_own(workspace_id) or any(is_external(n) for n in _names(value))), value
 
 
 def _names(value: Any) -> list[str]:
@@ -93,11 +98,11 @@ def issues(items: list[dict], for_scopes: Iterable[dict]) -> list[dict]:
     """Every model that is not available, current and suited where it is used."""
     out = []
     for scope in for_scopes:
-        idx = catalog.index(catalog.load(scope["id"]))
+        idx = catalog.index_for(scope["id"])
         for item in items:
             checked, value = _uses(item, scope["id"])
             for name in _names(value) if checked else ():
-                status = catalog.model_status(name, item.get("capability"), idx)
+                status = catalog.model_status(name, item.get("capability"), idx, scope["id"])
                 if status["status"] not in ("ok", "unchecked"):
                     out.append({**_row(item, scope), "model": name, **status})
     return out
@@ -126,7 +131,8 @@ def _same(a: Optional[str], b: Optional[str], idx: dict[str, dict]) -> bool:
 
 def _allowed(card: dict, item: dict) -> bool:
     refused = item.get("exclude_models") or ()
-    return (not card.get("deprecation") and catalog.supports(card, item.get("capability"))
+    # Only a person moves a setting to another provider: it costs elsewhere.
+    return (not card.get("deprecation") and not card.get("provider") and catalog.supports(card, item.get("capability"))
             and not any(excluded_model(n, refused) for n in (card["id"], *(card.get("aliases") or []))))
 
 
@@ -180,8 +186,8 @@ def plan(items: list[dict], for_scopes: Iterable[dict], statuses: set[str],
     items = sorted(items, key=lambda i: _primary_of(i["key"]) is not None)
     for scope in sorted(for_scopes, key=lambda s: s["id"] is not None):
         ws = scope["id"]
-        idx = catalog.index(catalog.load(ws))
-        if not any(catalog.supports(c, "chat") for c in idx.values()):
+        idx = catalog.index_for(ws)
+        if not any(catalog.supports(c, "chat") for c in idx.values() if not c.get("provider")):
             continue  # never read, or an answer too odd to act on
         chosen: dict[tuple[str, str], Any] = {}
         for item in items:
@@ -193,8 +199,12 @@ def plan(items: list[dict], for_scopes: Iterable[dict], statuses: set[str],
             chosen[at] = value
             if not checked:
                 continue
-            bad = {n: catalog.model_status(n, item.get("capability"), idx) for n in _names(value)}
+            bad = {n: catalog.model_status(n, item.get("capability"), idx, ws) for n in _names(value)}
             named = {n: st for n, st in bad.items() if st["status"] in replacement_only}
+            closed = next((st for st in bad.values() if st["status"] == "unavailable"), None)
+            if closed and statuses:
+                unmatched.append({**_row(item, scope), "from": value, "message": closed["message"].rstrip("."),
+                                  "reason": "Give it access to that provider, or choose another model"})
             bad = {n: st for n, st in bad.items() if st["status"] in statuses}
             avoid = chosen.get((item["target"], _primary_of(item["key"]) or ""))
             collides = (not bad and isinstance(value, str) and _same(value, avoid, idx)

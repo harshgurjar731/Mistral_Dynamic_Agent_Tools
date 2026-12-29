@@ -31,7 +31,8 @@ SUPPORTED: dict[str, frozenset[str]] = {
     SDK: frozenset({"function_tools", "structured_output"}),
 }
 
-#: runtime → model providers it can call.
+#: runtime → model providers it can call. The SDK also calls every connected one
+#: (``app.model_providers``).
 RUNTIME_PROVIDERS: dict[str, tuple[str, ...]] = {
     BETA_API: (MISTRAL,),
     SDK: PROVIDERS,
@@ -69,11 +70,13 @@ def problems(runtime: str, provider: str, required: dict[str, str]) -> list[str]
     """Why ``runtime`` with ``provider`` cannot run an agent needing ``required``; empty when it can."""
     if runtime not in SUPPORTED:
         return [f"'{runtime}' is not an agent runtime (use one of {', '.join(SUPPORTED)})"]
+    from app.agents_runtime.providers import known
+
     out: list[str] = []
     provider = (provider or MISTRAL).lower()
-    if provider not in PROVIDERS:
+    if not known(provider):
         out.append(f"'{provider}' is not a supported model provider (use one of {', '.join(PROVIDERS)})")
-    elif provider not in RUNTIME_PROVIDERS[runtime]:
+    elif runtime != SDK and provider not in RUNTIME_PROVIDERS[runtime]:
         out.append(f"the {runtime} runtime calls only {', '.join(RUNTIME_PROVIDERS[runtime])} models, "
                    f"not {provider}")
     for feature, detail in required.items():

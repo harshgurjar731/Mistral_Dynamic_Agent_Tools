@@ -6,7 +6,7 @@ export type SettingType =
 export type SettingValue = string | number | boolean | string[] | null;
 
 export interface ModelStatus {
-  status: "ok" | "unchecked" | "unknown" | "deprecated" | "retired" | "incapable";
+  status: "ok" | "unchecked" | "unknown" | "deprecated" | "retired" | "incapable" | "unavailable";
   message: string;
   replacement?: string | null;
   deprecation?: string | null;
@@ -134,6 +134,9 @@ export interface CatalogModel {
   deprecation_replacement_model: string | null;
   default_model_temperature: number | null;
   capabilities: Record<string, boolean>;
+  /** Another provider's model: the prefix of its id, and the provider's name. */
+  provider?: string | null;
+  provider_name?: string | null;
 }
 
 /** A model setting in one scope. */
@@ -195,11 +198,11 @@ export interface PublicConfig {
     orchestrator_model: string;
     tiers: { large: string; medium: string; small: string };
     /** The allow list; another provider's models carry a prefix ("openai:gpt-5") and are
-     * listed only when this workspace's vault holds that provider's key. */
+     * listed only when this workspace can use them. */
     choices: { value: string; label: string }[];
-    /** Each model provider and whether its key is in this workspace's vault. */
+    /** Each model provider and whether this workspace can use it. */
     providers?: { provider: string; secret: string | null; usable: boolean; reason: string }[];
-    /** Every model this workspace's key can call. */
+    /** Every model this workspace can call, other providers' included. */
     catalog: SlimModel[];
   };
   /** The frontend's own settings (UI_*). */
@@ -211,6 +214,10 @@ export interface PublicConfig {
 
 export interface SlimModel {
   id: string;
+  name?: string | null;
+  /** Another provider's model: the prefix of its id, and the provider's name. */
+  provider?: string | null;
+  provider_name?: string | null;
   aliases: string[];
   max_context_length: number | null;
   deprecation: string | null;

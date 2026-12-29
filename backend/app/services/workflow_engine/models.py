@@ -455,6 +455,9 @@ class DeploymentManifest(BaseModel):
     #: Gateway operations (API, connector, queue, directory …) the workflow's
     #: api/action steps and its v3 code call; the package's seed/gateway.json.
     api_operations: list[str] = Field(default_factory=list)
+    #: The other model providers its agents use (app.model_providers): how each is
+    #: reached and the models used, with the .env entry its key goes in. No keys.
+    model_providers: list[dict] = Field(default_factory=list)
     #: What the operator is asked for before the package can run.
     setup: list[DeploymentSetupField] = Field(default_factory=list)
     generated_at: str

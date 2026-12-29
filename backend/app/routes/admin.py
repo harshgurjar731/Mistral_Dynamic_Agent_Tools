@@ -247,9 +247,11 @@ async def _forget_settings(workspace_id: str) -> None:
     """Drop the settings and the model list a deleted workspace had of its own."""
     from app.app_settings import catalog, tool_service
     from app.app_settings.store import get_store
+    from app.model_providers import store as model_providers
 
     get_store().reset_workspaces([workspace_id])
     catalog.forget(workspace_id)
+    model_providers.forget_workspace(workspace_id)
     try:
         await tool_service.reset_workspaces([workspace_id])
     except Exception as e:  # noqa: BLE001 — nothing reads them once the workspace is gone

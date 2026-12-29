@@ -694,6 +694,10 @@ def rotate_master_key(*, actor: str = "user") -> dict:
                 old.ciphertext, old.key_id = crypto.rotate(old.ciphertext), primary
             except crypto.VaultCryptoError:
                 pass  # an unreadable old version cannot be rolled back to anyway
+        from app.model_providers import store as model_providers
+
+        more, unread = model_providers.rotate_keys(db)
+        done, failed = done + more, failed + [f"{n} (model provider)" for n in unread]
         _audit(db, "rotate_key", None, name="*", actor=actor,
                outcome="ok" if not failed else "error",
                detail=f"{done} re-encrypted with key {primary}"

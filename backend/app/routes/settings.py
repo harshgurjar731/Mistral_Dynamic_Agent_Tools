@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from app.app_settings import catalog, model_match, tool_service, versions
 from app.app_settings.store import get_store
 from app.config import settings
+from app.model_providers import store as model_providers
 
 logger = logging.getLogger(__name__)
 
@@ -100,24 +101,28 @@ def _only_visible(sections: list[dict], workspaces: list[dict]) -> list[dict]:
 
 
 def _with_status(sections: list[dict], lists: dict[Optional[str], dict]) -> list[dict]:
-    """Say of every model setting whether its model is on the list it is called with:
-    ``model_status`` for the platform's, ``workspace_model_status`` for the workspaces
-    that have a list of their own."""
+    """Say of every model setting whether its model can be called where it is used:
+    ``model_status`` for the platform, ``workspace_model_status`` for the workspaces
+    that have a list of their own or use another provider's model."""
+    from app.agents_runtime.providers import is_external
+
     for section in sections:
         for item in section.get("settings", []):
             if item.get("type") not in ("model", "model_list"):
                 continue
             own = item.get("workspace_values") or {}
 
-            def check(values, idx) -> dict:
+            def check(ws, *values) -> dict:
                 names = {m for v in values for m in (v if isinstance(v, list) else [v])}
-                return {m: catalog.model_status(m, item.get("capability"), idx)
-                        for m in names if m and m != "none"}
+                # A workspace on the platform's list is asked only about other providers' models.
+                return {m: catalog.model_status(m, item.get("capability"), lists[ws], ws)
+                        for m in names if m and m != "none" and (
+                            ws is None or catalog.has_own(ws) or is_external(m))}
 
-            item["model_status"] = check((item["value"], *own.values()), lists[None])
-            item["workspace_model_status"] = {
-                ws: check((own.get(ws, item["value"]),), idx)
-                for ws, idx in lists.items() if ws is not None}
+            item["model_status"] = check(None, item["value"], *own.values())
+            checked = {ws: check(ws, own.get(ws, item["value"])) for ws in lists if ws is not None}
+            item["workspace_model_status"] = {ws: found for ws, found in checked.items()
+                                              if found or catalog.has_own(ws)}
     return sections
 
 
@@ -141,15 +146,15 @@ async def _payload(admin: Optional[bool] = None) -> dict:
     the caller may see beside it."""
     workspaces = await run_in_threadpool(
         _visible_workspaces, await _is_admin(None) if admin is None else admin)
-    lists = {None: catalog.index(catalog.load(None)),
-             **{w["id"]: catalog.index(catalog.load(w["id"]))
-                for w in workspaces if catalog.has_own(w["id"])}}
-    sections = _with_status(_only_visible(get_store().export()["sections"], workspaces), lists)
+    lists = await run_in_threadpool(
+        lambda: {ws: catalog.index_for(ws) for ws in (None, *(w["id"] for w in workspaces))})
+    sections = await run_in_threadpool(_with_status, _only_visible(get_store().export()["sections"], workspaces), lists)
 
     remote: dict = {"reachable": False, "error": None, "url": settings.TOOL_SERVICE_URL}
     try:
         ts = await tool_service.get_settings()
-        sections += _with_status(_only_visible(ts.get("sections", []), workspaces), lists)
+        sections += await run_in_threadpool(
+            _with_status, _only_visible(ts.get("sections", []), workspaces), lists)
         remote["reachable"] = True
     except Exception as e:
         remote["error"] = str(e) or type(e).__name__
@@ -333,7 +338,8 @@ async def model_catalog(request: Request, workspace_id: Optional[str] = None):
         visible = await run_in_threadpool(_visible_workspaces, await _is_admin(request))
         if workspace_id not in {w["id"] for w in visible}:
             raise HTTPException(status_code=404, detail="No such workspace")
-    return {**_catalog_meta(ws), "models": catalog.load(ws).get("models", [])}
+    others = await run_in_threadpool(model_providers.cards, ws)
+    return {**_catalog_meta(ws), "models": [*catalog.load(ws).get("models", []), *others]}
 
 
 @router.post("/models/refresh")
@@ -397,13 +403,15 @@ def _public_config() -> dict:
 
         provider, bare = providers.split_model(model)
         if provider != "mistral":
-            return f"{provider.title()}: {bare}"
+            row = model_providers.connection(provider)
+            card = next((m for m in row["models"] if m["id"] == bare), {}) if row else {}
+            return f"{row['name'] if row else provider.title()}: {card.get('name') or bare}"
         latest = model.endswith("-latest")
         pretty = model.removesuffix("-latest").replace("-", " ").title()
         return f"{pretty} (latest)" if latest else pretty
 
     store = get_store()
-    # OpenAI / Anthropic entries only when this workspace's vault holds the key.
+    # Other providers' entries only when this workspace can use them.
     from app.agents_runtime import providers
 
     choices = providers.usable_choices(settings.agent_model_choices)
@@ -411,12 +419,15 @@ def _public_config() -> dict:
     models = [
         {
             "id": m["id"],
+            "name": m.get("name"),
+            "provider": m.get("provider"),
+            "provider_name": m.get("provider_name"),
             "aliases": m.get("aliases") or [],
             "max_context_length": m.get("max_context_length"),
             "deprecation": m.get("deprecation"),
             "capabilities": {k: v for k, v in (m.get("capabilities") or {}).items() if v},
         }
-        for m in catalog.load().get("models", [])
+        for m in [*catalog.load().get("models", []), *model_providers.cards()]
     ]
     return {
         "models": {

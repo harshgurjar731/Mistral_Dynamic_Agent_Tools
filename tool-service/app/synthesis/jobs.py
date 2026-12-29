@@ -49,6 +49,8 @@ class _Job:
     api_key: Optional[str] = field(default=None, repr=False)
     #: The Mistral base URL that key belongs to (None: this service's own).
     base_url: Optional[str] = None
+    #: The other model providers the caller can use, keys included: never logged.
+    providers: dict = field(default_factory=dict, repr=False)
     #: The submitting workspace, whose settings the job runs with.
     workspace_id: Optional[str] = None
     #: What identical in-flight requests are matched on: spec and workspace.
@@ -98,8 +100,8 @@ class JobManager:
         captured here because the job outlives the request. Identical specs from two
         workspaces do not share a job: each is billed to its own workspace.
         """
-        from app.workspace_key import (current_workspace_id, fingerprint, request_base_url,
-                                       request_key)
+        from app.workspace_key import (current_providers, current_workspace_id, fingerprint,
+                                       request_base_url, request_key)
 
         spec_hash = spec.content_hash()
         api_key = request_key()
@@ -116,7 +118,8 @@ class JobManager:
                 return existing, True
 
             job = _Job(id=uuid.uuid4().hex, spec_hash=spec_hash, name=spec.name, purpose=spec.purpose,
-                       api_key=api_key, base_url=base_url, workspace_id=workspace_id, flight=flight)
+                       api_key=api_key, base_url=base_url, workspace_id=workspace_id, flight=flight,
+                       providers=current_providers())
             self._jobs[job.id] = job
             self._in_flight[flight] = job.id
 
@@ -137,7 +140,7 @@ class JobManager:
 
         self._set_status(job, "running")
         try:
-            with use_api_key(job.api_key, job.base_url, job.workspace_id):
+            with use_api_key(job.api_key, job.base_url, job.workspace_id, job.providers):
                 result = self._runner(spec, self._session_factory,
                                       emit=lambda stage, msg, data: self._emit(job, stage, msg, data),
                                       job_id=job.id)

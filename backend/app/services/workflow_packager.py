@@ -197,6 +197,37 @@ def _agent_runtime(agent_id: str) -> tuple[str, str]:
     return row.get("runtime") or "beta_api", row.get("provider") or "mistral"
 
 
+def _model_providers(agents: list[DeploymentAgentSpec]) -> list[dict]:
+    """How to reach each other provider the agents' models are on, without its key."""
+    from app.agents_runtime.providers import split_model
+    from app.model_providers import kinds, store
+
+    used: dict[str, dict[str, str]] = {}
+    for agent in agents:
+        slug, model = split_model(agent.model)
+        if slug != "mistral":
+            used.setdefault(slug, {})[model] = agent.name
+    out = []
+    for slug, models in sorted(used.items()):
+        row = store.connection(slug)
+        cards = {m["id"]: m for m in row["models"]} if row else {}
+        if row is None and slug not in ("openai", "anthropic"):
+            raise PackagingError(f"Agent '{next(iter(models.values()))}' uses a model of '{slug}', which this "
+                                 "workspace cannot use (Settings → AI models).")
+        preset = row or kinds.BY_ID[slug]
+        out.append({"slug": slug, "kind": row["kind"] if row else slug, "name": preset["name"],
+                    "base_url": preset["base_url"], "models": [cards.get(m) or {"id": m} for m in sorted(models)],
+                    "needs_key": bool(row["key_ciphertext"]) if row else True,
+                    "env_key": f"MODEL_PROVIDER_{re.sub(r'[^A-Z0-9]', '_', slug.upper())}_KEY"})
+    return out
+
+
+def _provider_fields(providers: list[dict]) -> list[DeploymentSetupField]:
+    return [DeploymentSetupField(key=p["env_key"], label=f"{p['name']} — API key", secret=True, required=True,
+                                 help="Agents of this workflow run on this provider's models.")
+            for p in providers if p["needs_key"]]
+
+
 def _requirement_lines(filename: str) -> list[str]:
     """The requirement lines of one of the backend's requirements files."""
     try:
@@ -553,6 +584,7 @@ async def build_deployment_manifest(workflow_def: WorkflowDefinition, client) ->
     uses_kg = uses_kg or DOMAIN_SEARCH_TOOL in native_tools
     databases = _describe_databases(database_uses)
     api_operations, api_fields = _describe_api_operations(workflow_def, dynamic_tools)
+    model_providers = _model_providers(list(agent_specs.values()))
     return DeploymentManifest(
         workflow_name=workflow_def.name,
         description=workflow_def.description,
@@ -566,7 +598,8 @@ async def build_deployment_manifest(workflow_def: WorkflowDefinition, client) ->
         databases=databases,
         api_operations=api_operations,
         setup=(_setup_fields(workflow_def.name, dynamic_tools, connectors, uses_kg)
-               + _database_fields(databases) + api_fields),
+               + _provider_fields(model_providers) + _database_fields(databases) + api_fields),
+        model_providers=model_providers,
         generated_at=datetime.now(timezone.utc).isoformat(),
     )
 

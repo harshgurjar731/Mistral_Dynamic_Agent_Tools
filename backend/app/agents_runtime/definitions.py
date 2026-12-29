@@ -177,7 +177,9 @@ def _find_row(db, ref: str) -> Optional[AgentDefinitionRecord]:
 def _check(runtime: Optional[str], provider: Optional[str]) -> None:
     if runtime is not None and runtime not in RUNTIMES:
         raise ValueError(f"Unknown runtime '{runtime}' (use one of {', '.join(RUNTIMES)})")
-    if provider is not None and provider not in PROVIDERS:
+    from app.agents_runtime.providers import known
+
+    if provider is not None and not known(provider):
         raise ValueError(f"Unknown provider '{provider}' (use one of {', '.join(PROVIDERS)})")
 
 

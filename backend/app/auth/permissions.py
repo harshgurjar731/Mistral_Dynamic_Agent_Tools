@@ -198,6 +198,8 @@ RULES: list[Rule] = [
     # Settings — platform-wide, so changing them is for platform admins
     _r("GET", r"/settings/public", PUBLIC),
     _r("GET", r"/settings/models/catalog", ANY),
+    _r("GET", r"/settings/providers", ANY),
+    _r("GET", r"/settings/providers/.+", ADMIN),
     _r("GET", r"/settings", "perm", "settings.view", admin_ok=True),
     _r(W, r"/settings(/.*)?", ADMIN),
 

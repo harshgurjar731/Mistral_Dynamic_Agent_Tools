@@ -38,6 +38,7 @@ def prepare_database(*, seed_rules: bool = True) -> None:
     import app.services.workflow_engine.resume  # noqa: F401
     import app.services.workflow_engine.run_history  # noqa: F401
     import app.auth.models  # noqa: F401
+    import app.model_providers.models  # noqa: F401 — connections to other model providers
     import app.agents_runtime.definitions  # noqa: F401 — agent_definitions
     import app.services.local_conversations  # noqa: F401 — local chats of unserved agents
     import app.services.workflow_triggers  # noqa: F401 — schedules and webhooks (phase 7)

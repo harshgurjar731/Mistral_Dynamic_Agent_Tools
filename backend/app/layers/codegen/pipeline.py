@@ -50,15 +50,10 @@ _R4b = CredentialCheckLayer()
 
 
 def _default_client():
-    from mistralai.client import Mistral
-
-    from app.config import settings
+    from app.dependencies import build_mistral_client, current_mistral_api_key, current_mistral_base_url
     from app.observability import instrument_client
 
-    from app.dependencies import current_mistral_api_key, current_mistral_base_url
-
-    return instrument_client(Mistral(api_key=current_mistral_api_key(),
-                                     server_url=current_mistral_base_url()))
+    return instrument_client(build_mistral_client(current_mistral_api_key(), current_mistral_base_url()))
 
 
 async def resolve_code_need(

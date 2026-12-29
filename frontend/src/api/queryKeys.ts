@@ -56,6 +56,9 @@ export const QK = {
   platformConfig: () => ["settings", "public", "platform"] as const,
   modelCatalog: (workspaceId?: string | null) =>
     ["settings", "catalog", workspaceId ?? null] as const,
+  // Under "settings" too: a change to a provider changes every model list.
+  modelProviders: () => ["settings", "providers"] as const,
+  agentProviders: () => ["settings", "agent-providers"] as const,
   settingsVersions: () => ["settings", "versions"] as const,
   runs: () => ["runs"] as const,
   runHistory: (kind: string) => ["runs", "history", kind] as const,

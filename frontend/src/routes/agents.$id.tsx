@@ -504,6 +504,12 @@ function AgentsIdPage() {
           `${form.model} has no tool use — the attached tools, connectors and libraries will not be called. Pick a model with tool use, or detach them.`,
         ]
       : []),
+    ...(findModel(allModels, form.model)?.provider_name &&
+    (form.connectorIds.length || form.libraryIds.length || form.guardrails)
+      ? [
+          `Connectors, document libraries and guardrails run only on Mistral models. Remove them, or keep a Mistral model.`,
+        ]
+      : []),
     ...(form.model !== agent.model && !modelSupports(allModels, form.model, "vision")
       ? [`${form.model} has no vision — image attachments will be turned off for this agent.`]
       : []),

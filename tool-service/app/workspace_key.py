@@ -22,14 +22,21 @@ its own key to a URL a caller chose.
 settings that workspace has of its own (app/runtime_settings.py); it selects
 settings and grants nothing.
 
-The key is held in memory only: never logged, never written to the database.
+``X-Model-Providers`` carries the other model providers that workspace can use
+(OpenAI, Anthropic…), with their keys, as base64 JSON: ``{prefix: {kind,
+base_url, key, label}}``. ``app.llm.provider_transport`` sends the calls of
+their models (``openai:gpt-5``) to them.
+
+The keys are held in memory only: never logged, never written to the database.
 Work that outlives the request (a synthesis job) captures it at submission
 with :func:`request_key` and runs under :func:`use_api_key`.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Iterator, Optional
@@ -39,12 +46,27 @@ from app.config import settings
 HEADER = "x-mistral-api-key"
 BASE_URL_HEADER = "x-mistral-base-url"
 WORKSPACE_HEADER = "x-workspace-id"
+PROVIDERS_HEADER = "x-model-providers"
 #: Mistral's public endpoint: the fallback when nothing else is configured.
 PUBLIC_URL = "https://api.mistral.ai"
 
 _key: ContextVar[Optional[str]] = ContextVar("mistral_api_key", default=None)
 _base: ContextVar[Optional[str]] = ContextVar("mistral_base_url", default=None)
 _workspace: ContextVar[Optional[str]] = ContextVar("workspace_id", default=None)
+_providers: ContextVar[Optional[dict]] = ContextVar("model_providers", default=None)
+
+
+def current_providers() -> dict[str, dict]:
+    """The other model providers the caller can use, by the prefix of their models."""
+    return _providers.get() or {}
+
+
+def _read_providers(raw: Optional[str]) -> dict[str, dict]:
+    try:
+        found = json.loads(base64.b64decode(raw or "", validate=True) or b"{}")
+    except ValueError:
+        return {}
+    return {k: v for k, v in found.items() if isinstance(v, dict)} if isinstance(found, dict) else {}
 
 
 def current_workspace_id() -> Optional[str]:
@@ -102,15 +124,17 @@ def fingerprint(key: Optional[str]) -> str:
 
 @contextmanager
 def use_api_key(key: Optional[str], base_url: Optional[str] = None,
-                workspace_id: Optional[str] = None) -> Iterator[None]:
+                workspace_id: Optional[str] = None, providers: Optional[dict] = None) -> Iterator[None]:
     """Run code with ``key`` (at ``base_url``) as the caller's (None: the service's
-    own), with the settings of ``workspace_id``."""
+    own), with the settings of ``workspace_id`` and its other model ``providers``."""
     token = _key.set(key or None)
     base_token = _base.set(_clean_base_url(base_url) if key else None)
     workspace_token = _workspace.set(workspace_id or None)
+    providers_token = _providers.set(providers or None)
     try:
         yield
     finally:
+        _providers.reset(providers_token)
         _workspace.reset(workspace_token)
         _base.reset(base_token)
         _key.reset(token)
@@ -124,7 +148,7 @@ class WorkspaceKeyMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        key = base = workspace = None
+        key = base = workspace = providers = None
         if scope.get("type") == "http":
             for name, value in scope.get("headers") or ():
                 if name == HEADER.encode("latin-1"):
@@ -133,7 +157,9 @@ class WorkspaceKeyMiddleware:
                     base = value.decode("latin-1")
                 elif name == WORKSPACE_HEADER.encode("latin-1"):
                     workspace = value.decode("latin-1").strip() or None
+                elif name == PROVIDERS_HEADER.encode("latin-1"):
+                    providers = _read_providers(value.decode("latin-1").strip())
         # Without a caller's key: the service's own key at its own URL, whatever
         # base URL was sent.
-        with use_api_key(key, base, workspace):
+        with use_api_key(key, base, workspace, providers):
             await self.app(scope, receive, send)

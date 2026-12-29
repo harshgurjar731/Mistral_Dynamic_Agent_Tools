@@ -189,8 +189,8 @@ def provision_agents(connector_ids: dict[str, str]) -> dict[str, str]:
     for spec in agents:
         name = spec["name"]
         if (spec.get("provider") or "mistral") != "mistral":
-            # Mistral hosts Mistral models only: an OpenAI or Anthropic agent is
-            # kept as a local definition and runs on the Agents SDK here.
+            # Mistral hosts Mistral models only: an agent on another provider's
+            # model is kept as a local definition and runs here.
             local_id = design_external(spec)
             if local_id:
                 mapping[spec["source_agent_id"]] = local_id
@@ -220,6 +220,28 @@ def provision_agents(connector_ids: dict[str, str]) -> dict[str, str]:
     return mapping
 
 
+def install_model_providers() -> None:
+    """The connections to other model providers the agents use, with the keys in .env."""
+    wanted = manifest.get("model_providers") or []
+    if not wanted:
+        return
+    from app.db_setup import prepare_database
+    from app.model_providers import store
+
+    prepare_database(seed_rules=False)
+    for p in wanted:
+        key = env(p["env_key"])
+        if p.get("needs_key") and not key:
+            print(f"  WARNING: {p['env_key']} is empty in .env; agents on {p['name']} models will fail")
+            continue
+        try:
+            store.install(p["slug"], kind=p["kind"], name=p["name"], base_url=p["base_url"],
+                          models=p["models"], key=key)
+            print(f"  [models] {p['name']} connected")
+        except Exception as e:  # noqa: BLE001 — the other agents still run
+            print(f"  WARNING: {p['name']} could not be connected ({type(e).__name__}: {e})")
+
+
 def design_external(spec: dict) -> str | None:
     """A local definition (agents_runtime.definitions) for an agent on another
     provider's model; returns its local id, or None when it cannot be stored."""
@@ -235,7 +257,7 @@ def design_external(spec: dict) -> str | None:
             spec={"instructions": spec.get("instructions") or "",
                   "tools": list(spec.get("tool_defs") or [])})
         print(f"  [local]  agent '{spec['name']}' -> {row['local_id']} "
-              f"({spec.get('provider')}, Agents SDK)")
+              f"({spec.get('provider')})")
         return row["local_id"]
     except Exception as e:  # noqa: BLE001
         print(f"  WARNING: agent '{spec.get('name')}' could not be stored ({type(e).__name__}: {e}); "
@@ -326,6 +348,7 @@ def main() -> None:
         print("Connectors:")
     connector_ids = setup_connectors()
     print("Agents:")
+    install_model_providers()
     agent_ids = provision_agents(connector_ids)
     record_runtimes(agent_ids)
     load_rules(agent_ids)

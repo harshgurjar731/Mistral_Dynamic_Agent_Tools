@@ -83,15 +83,20 @@ export function inScope(item: SettingItem, picked: SettingsWorkspace[]): Setting
   };
 }
 
-/** The models every one of `lists` has. A list not read yet (empty) rules nothing out. */
+/** The models every one of `lists` has. A Mistral list not read yet (empty) rules nothing out. */
 export function inEveryList(lists: CatalogModel[][]): CatalogModel[] {
-  const [first = [], ...rest] = lists.filter((l) => l.length);
-  const indexes = rest.map(indexCatalog);
-  return first.filter((m) => indexes.every((i) => i.has(m.id)));
+  const shared = (all: CatalogModel[][]) => {
+    const [first = [], ...rest] = all;
+    const indexes = rest.map(indexCatalog);
+    return first.filter((m) => indexes.every((i) => i.has(m.id)));
+  };
+  const mistral = lists.map((l) => l.filter((m) => !m.provider)).filter((l) => l.length);
+  return [...shared(mistral), ...shared(lists.map((l) => l.filter((m) => m.provider)))];
 }
 
-/** A model of another provider ("openai:gpt-5"): never on Mistral's list. */
-export const isExternalModel = (name: string) => /^(openai|anthropic):./i.test(name);
+/** A model of another provider ("openai:gpt-5"), which Mistral's list never has.
+ * "ft:" starts the name of a fine-tuned Mistral model. */
+export const isExternalModel = (name: string) => /^(?!ft:)[a-z0-9-]+:./i.test(name);
 
 /** Capability a setting asks for → the catalog flag that satisfies it. */
 const CAPABILITY_FLAG: Record<string, string> = {

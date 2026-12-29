@@ -78,8 +78,10 @@ def fallback_model(model: str) -> Optional[str]:
     wanted = str(getattr(s, "AGENT_FALLBACK_MODEL", "") or "").strip()
     if wanted.lower() in ("", "none", "off"):
         return None
+    from app.agents_runtime import providers
+
     if wanted != model:
-        return wanted
+        return wanted if providers.usable(wanted) else None
     # The agent already runs on the fallback: the next tier down is the second model.
     small = str(getattr(s, "AGENT_MODEL_SMALL", "") or "").strip()
     return small if small and small != model else None
@@ -300,6 +302,7 @@ async def complete(client: Any, agent_id: str, messages: list, step_id: str, *,
     from app.core import model_speed
 
     from app.agents_runtime import serving
+    from app.agents_runtime.providers import is_external
 
     s = _settings()
     timeout_ms = call_timeout_ms()
@@ -316,11 +319,11 @@ async def complete(client: Any, agent_id: str, messages: list, step_id: str, *,
         pinned = await asyncio.to_thread(serving.profile, agent_id)
         if pinned is None:
             raise RuntimeError(f"Agent '{agent_id}' is not served and has no stored definition")
-        if (pinned.get("provider") or "mistral") != "mistral":
-            raise RuntimeError(f"Agent '{agent_id}' runs on a {pinned['provider']} model, which only "
-                               f"the Agents SDK runs: install requirements-agents.txt and check the "
-                               f"provider's key is in the vault")
         if not pinned.get("portable"):
+            if is_external(pinned.get("model")):
+                raise RuntimeError(f"Agent '{agent_id}' has built-in tools that run only on Mistral models, "
+                                   f"and its model is {pinned['model']}. Choose a Mistral model for it, or "
+                                   "remove those tools")
             raise LocalAgentNeedsConversations(
                 f"invalid_tools: agent '{agent_id}' is not served and its built-in connector is "
                 f"not supported on the completion endpoint")
@@ -351,6 +354,8 @@ async def complete(client: Any, agent_id: str, messages: list, step_id: str, *,
             state["model"] = prof.get("model") or None
             if prof.get("portable") and not extra.get("conversation_id"):
                 state["prof"], state["alt"] = prof, fallback_model(prof.get("model") or "")
+                if prof.get("guardrails") and is_external(state["alt"]):
+                    state["alt"] = None  # Mistral guardrails do not run on another provider's model
 
     async def prepare() -> bool:
         return bool(state["alt"])

@@ -44,7 +44,7 @@ import {
 import { CleanupPanel } from "@/components/settings/CleanupPanel";
 import { ConfigurationPanel } from "@/components/settings/ConfigurationPanel";
 import { ModelListsPanel } from "@/components/settings/ModelListsPanel";
-import { ModelProvidersList } from "@/components/settings/ModelPanels";
+import { ProvidersPanel } from "@/components/settings/ProvidersPanel";
 import { ProcessTemplatesPanel } from "@/components/settings/ProcessTemplatesPanel";
 import { SectionCard } from "@/components/settings/SectionCard";
 import { SettingsHome } from "@/components/settings/SettingsHome";
@@ -607,6 +607,7 @@ function SettingsPage() {
                   unsaved={dirtyKeys.length > 0}
                 />
               ) : null}
+              {category === "models" ? <ProvidersPanel canEdit={canEdit} picked={picked} /> : null}
               {category === "process" ? (
                 <InWorkspace path="/api/processes/tree" what="Document templates">
                   <ProcessTemplatesPanel initialScope={search.scope} />
@@ -666,7 +667,6 @@ function SettingsPage() {
                   />
                 ))}
               </EditGuard>
-              {category === "models" ? <Providers /> : null}
             </>
           )}
         </div>
@@ -765,36 +765,5 @@ function InWorkspace({
       {what} are managed inside each workspace. Sign in with an account that has access to them
       there.
     </p>
-  );
-}
-
-function Providers() {
-  const allowed = useAllowed(); // it reads the workspace's vault: not for an admin outside one
-  const q = useQuery({
-    enabled: allowed("GET", "/api/agent-providers"),
-    queryKey: ["agent-providers"],
-    queryFn: agentsApi.providers,
-    staleTime: 30_000,
-  });
-  if (!q.data?.providers?.length) return null;
-  return (
-    <section
-      className="rounded-2xl border border-border/60 backdrop-blur-md"
-      style={{ background: "var(--surface)" }}
-    >
-      <header className="flex items-start gap-3 border-b border-border/40 px-5 py-4">
-        <KeyRound className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">Other model providers</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Agents can also use OpenAI and Anthropic models once the workspace's vault holds their
-            key.
-          </p>
-        </div>
-      </header>
-      <div className="p-5">
-        <ModelProvidersList providers={q.data.providers} />
-      </div>
-    </section>
   );
 }

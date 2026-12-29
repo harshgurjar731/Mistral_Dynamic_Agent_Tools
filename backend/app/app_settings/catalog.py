@@ -164,6 +164,21 @@ def index(catalog: Optional[dict] = None) -> dict[str, dict]:
     return out
 
 
+def index_for(workspace_id: Optional[str] = _CALLER) -> dict[str, dict]:
+    """:func:`index` of a workspace's list, with the models of its other providers."""
+    from app.model_providers import store as model_providers
+
+    ws = _caller() if workspace_id is _CALLER else workspace_id
+    out = index(load(ws))
+    out.update((card["id"], card) for card in model_providers.cards(ws))
+    return out
+
+
+def is_read(idx: dict[str, dict]) -> bool:
+    """The index has Mistral's list, not only models of other providers."""
+    return any(not card.get("provider") for card in idx.values())
+
+
 def _parse_date(value: Any) -> Optional[datetime]:
     if not value:
         return None
@@ -175,14 +190,26 @@ def _parse_date(value: Any) -> Optional[datetime]:
 
 
 def model_status(model: str, capability: Optional[str] = None,
-                 idx: Optional[dict] = None) -> dict:
-    """ok | unknown | deprecated | retired | incapable — plus a message."""
-    from app.agents_runtime.providers import is_external
+                 idx: Optional[dict] = None, workspace_id: Optional[str] = _CALLER) -> dict:
+    """ok | unknown | deprecated | retired | incapable | unavailable — plus a message.
 
-    idx = idx if idx is not None else index()
+    ``unavailable``: another provider's model that ``workspace_id`` cannot use.
+    """
+    from app.agents_runtime.providers import is_external
+    from app.model_providers import store as model_providers
+
+    ws = _caller() if workspace_id is _CALLER else workspace_id
+    idx = idx if idx is not None else index_for(ws)
     if is_external(model):
-        return {"status": "unchecked", "message": "Not a Mistral model, so not on Mistral's list"}
-    if not idx:
+        if model not in idx:
+            why = model_providers.why_not(model, ws)
+            return ({"status": "unavailable", "message": why} if why else
+                    {"status": "unchecked", "message": "Called with a key from the vault"})
+        if not supports(idx[model], capability):
+            return {"status": "incapable",
+                    "message": f"'{model}' does not support {(capability or '').replace('_', ' ')}"}
+        return {"status": "ok", "message": ""}
+    if not is_read(idx):
         return {"status": "unchecked", "message": "The model list has not been read yet"}
     card = idx.get(model)
     if card is None:

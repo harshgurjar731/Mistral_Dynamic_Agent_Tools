@@ -15,6 +15,8 @@ agents, the HTTP clients that talk to Mistral carry this transport:
 * the same paths for an agent designed here and now served on Mistral, but
   addressed by its local id → sent to Mistral under its Mistral id, with the
   answer's ``id`` written back as the local id, so the app keeps one id;
+* ``POST /v1/chat/completions`` for another provider's model (``openai:gpt-5``)
+  → that provider, with the answer in Mistral's shape (``app.model_providers``);
 * every other request → Mistral, untouched.
 
 Listing (``GET /v1/agents``) is not touched here: ``agent_listing`` merges the
@@ -32,6 +34,8 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import httpx
+
+from app.model_providers import adapter, transport
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +211,13 @@ class LocalAgentsTransport(httpx.BaseTransport):
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if not _AGENT_PATH.match(request.url.path):
+            if transport.is_chat(request):
+                request.read()
+                where = transport.target(request)
+                if isinstance(where, httpx.Response):
+                    return where
+                if where is not None:
+                    return adapter.send(request, where, self._inner.handle_request)
             return self._inner.handle_request(request)
         request.read()
         answer, mistral_id = route(request)
@@ -263,6 +274,14 @@ class AsyncLocalAgentsTransport(httpx.AsyncBaseTransport):
                 await response.aread()
                 await asyncio.to_thread(_sync_definition, request, _ref(request), response)
                 return response
+        elif transport.is_chat(request):
+            await request.aread()
+            if ":" in adapter.requested_model(request.content):
+                where = await asyncio.to_thread(transport.target, request)
+                if isinstance(where, httpx.Response):
+                    return where
+                if where is not None:
+                    return await adapter.asend(request, where, self._transport().handle_async_request)
         return await self._transport().handle_async_request(request)
 
     async def aclose(self) -> None:

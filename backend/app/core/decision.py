@@ -454,7 +454,7 @@ def reasoning_capable(model: str) -> Optional[bool]:
     try:
         from app.app_settings import catalog
 
-        card = catalog.index().get(model)
+        card = catalog.index_for().get(model)
     except Exception:  # noqa: BLE001 — unknown, not an error
         return None
     if not card:
@@ -499,6 +499,10 @@ def _served(fallback: Optional[str], primary: Optional[str]) -> Optional[str]:
     try:
         from app.app_settings import catalog
 
+        from app.agents_runtime import providers
+
+        if providers.is_external(fallback):
+            return fallback if providers.usable(fallback) else None
         idx = catalog.index()
     except Exception:
         return fallback

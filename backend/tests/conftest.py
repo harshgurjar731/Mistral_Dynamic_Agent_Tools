@@ -102,6 +102,17 @@ def _tools_via_tool_service(monkeypatch):
     local_tools.forget()
 
 
+@pytest.fixture(autouse=True)
+def _no_model_providers(monkeypatch):
+    """No test sees the developer's connections to other model providers
+    (app.model_providers); the tests that need some patch in their own database."""
+    from app.model_providers import store
+
+    monkeypatch.setattr(store, "SessionLocal", None)
+    store.forget()
+    store._snapshot["rows"] = []
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "real_auth: run with the real sign-in checks instead of a signed-in test user")

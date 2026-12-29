@@ -267,20 +267,26 @@ def _client(timeout_ms: int):
     # the SDK importable just to load.
     import mistralai.client
 
-    from app.workspace_key import current_api_key, current_base_url, fingerprint
+    from app.workspace_key import current_api_key, current_base_url, current_providers, fingerprint
 
     # The caller's workspace key and its Mistral environment when the backend
     # sent them (app/workspace_key.py).
     key = current_api_key()
     base = current_base_url()
-    cache_key = (fingerprint(key), base, int(timeout_ms))
+    others = bool(current_providers())  # which ones is read at each call
+    cache_key = (fingerprint(key), base, int(timeout_ms), others)
     with _CLIENTS_LOCK:
         hit = _CLIENTS.get(cache_key)
         # Compared by class too, so a client built before the SDK was swapped
         # (tests patch mistralai.client.Mistral) is not handed out.
         if hit is not None and type(hit) is mistralai.client.Mistral:
             return hit
-        client = mistralai.client.Mistral(api_key=key, server_url=base, timeout_ms=timeout_ms)
+        extra = {}
+        if others:
+            from app.llm import provider_transport
+
+            extra = provider_transport.clients()
+        client = mistralai.client.Mistral(api_key=key, server_url=base, timeout_ms=timeout_ms, **extra)
         if len(_CLIENTS) >= _MAX_CLIENTS:
             _CLIENTS.clear()
         _CLIENTS[cache_key] = client

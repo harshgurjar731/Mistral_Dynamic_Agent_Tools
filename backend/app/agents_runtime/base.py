@@ -59,7 +59,11 @@ class RuntimeAgent:
 
     @classmethod
     def from_profile(cls, agent_id: str, prof: dict, *, name: str = "", provider: str = MISTRAL) -> "RuntimeAgent":
-        """From ``agent_call.profile`` (the agent as Mistral holds it)."""
+        """From ``agent_call.profile``. Its ``model`` may name another provider's."""
+        from app.agents_runtime.providers import split_model
+
+        named, model = split_model(prof.get("model"))
+        provider = named if named != MISTRAL else provider
         tools, builtin = [], []
         for t in prof.get("tools") or []:
             if not isinstance(t, dict):
@@ -73,7 +77,7 @@ class RuntimeAgent:
         args = prof.get("completion_args") or {}
         return cls(
             name=name or agent_id,
-            model=prof.get("model") or "",
+            model=model,
             provider=provider or MISTRAL,
             instructions=prof.get("instructions") or "",
             tools=[t for t in tools if t["name"]],

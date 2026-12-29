@@ -156,7 +156,7 @@ def _card(model: str) -> Optional[dict]:
     try:
         from app.app_settings import catalog
 
-        return catalog.index().get(model)
+        return catalog.index_for().get(model)
     except Exception:  # noqa: BLE001 — unknown, not an error
         return None
 
@@ -166,6 +166,8 @@ def support(model: Optional[str], api: str = "chat") -> dict[str, str]:
 
     ``api``: "chat" and "agents" (completions), or "conversations" (agent chat).
     """
+    from app.agents_runtime.providers import is_external
+
     caps = ((_card(model or "") or {}).get("capabilities") or {}) if model else {}
     with _lock:
         refused = set(_REFUSED.get(model or "", set()))
@@ -173,8 +175,9 @@ def support(model: Optional[str], api: str = "chat") -> dict[str, str]:
     image = "native" if (caps.get("vision") or not known) and IMAGE not in refused else "text"
     # Only a model that listens gets the recording; the rest get its words.
     audio = "native" if caps.get("audio") and api != "conversations" and AUDIO not in refused else "text"
-    return {IMAGE: image, AUDIO: audio, DOCUMENT: "native" if DOCUMENT not in refused else "text",
-            TEXT: "native"}
+    # Mistral reads documents for its own models only.
+    document = "text" if DOCUMENT in refused or is_external(model) else "native"
+    return {IMAGE: image, AUDIO: audio, DOCUMENT: document, TEXT: "native"}
 
 
 def refused_kinds(exc: BaseException) -> set[str]:

@@ -614,12 +614,11 @@ def resolve_agent_model(choice: str | None) -> str:
     }
     if name in tiers:
         return tiers[name]
-    if name and name in settings.agent_model_choices:
-        # An OpenAI or Anthropic model only when this workspace holds its key.
-        from app.agents_runtime import providers
+    from app.agents_runtime import providers
 
-        if providers.available(providers.split_model(name)[0]):
-            return name
+    # Another provider's model: any this workspace can call, pinned or not.
+    if name and (name in settings.agent_model_choices or providers.is_external(name)) and providers.usable(name):
+        return name
     return settings.DEFAULT_AGENT_MODEL
 
 
@@ -627,7 +626,7 @@ def selectable_models_block() -> str:
     """For a planner's prompt: every model it may pick beyond the three tiers.
 
     The Settings list (AGENT_MODEL_CHOICES) less the models of providers this
-    workspace has no key for. A non-Mistral model runs on the Agents SDK.
+    workspace cannot use.
     "" when the tiers are all there is.
     """
     from app.agents_runtime import providers

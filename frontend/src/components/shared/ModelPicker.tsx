@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { defaultFilter } from "cmdk";
 import { AlertTriangle, Check, ChevronsUpDown, PencilLine, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -19,6 +20,9 @@ export interface PickerModel {
   max_context_length: number | null;
   deprecation: string | null;
   capabilities: Record<string, boolean>;
+  name?: string | null;
+  /** Set on another provider's model. */
+  provider_name?: string | null;
 }
 
 const CAPABILITY_FLAG: Record<string, string> = {
@@ -27,6 +31,7 @@ const CAPABILITY_FLAG: Record<string, string> = {
   moderation: "moderation",
   ocr: "ocr",
   vision: "vision",
+  reasoning: "reasoning",
   transcription: "audio_transcription",
   audio: "audio",
 };
@@ -36,6 +41,7 @@ const CAPABILITY_LABEL: Record<string, string> = {
   moderation: "moderation",
   ocr: "OCR",
   vision: "vision",
+  reasoning: "reasoning",
   transcription: "transcription",
   audio: "listening",
   embedding: "embedding",
@@ -65,6 +71,17 @@ function Facts({ m }: { m: PickerModel }) {
   );
 }
 
+/** Enter takes the first row: a model whose name holds what was typed, then the typed
+ * name itself, then looser matches. */
+const rank: typeof defaultFilter = (value, search, keywords) => {
+  if (value.startsWith("custom:")) return 0.001;
+  const score = defaultFilter(value, search, keywords);
+  const holds = [value, ...(keywords ?? [])].some((t) =>
+    t.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  return holds ? Math.max(score, 0.01) : score / 10_000;
+};
+
 /** A catalog card by id or alias. */
 export function findModel(models: PickerModel[], id: string): PickerModel | undefined {
   return models.find((m) => m.id === id || m.aliases.includes(id));
@@ -72,12 +89,13 @@ export function findModel(models: PickerModel[], id: string): PickerModel | unde
 
 /**
  * Searchable model dropdown. Lists pinned models first, then every model the
- * account can call — the ones suited to ``capability`` before the rest — and
- * accepts any typed model id.
+ * account can call — the ones suited to ``capability`` before the rest, other
+ * providers' under the provider's name — and accepts any typed model id.
  *
- * With ``allowListOnly`` it offers the pinned models (the Settings page's
- * allow list) and nothing else; a current value outside the list is still
- * shown, flagged, so it is never silently swapped out.
+ * With ``allowListOnly`` it offers the pinned models (the Settings page's allow
+ * list) and the models an admin added from other providers, and nothing else; a
+ * current value outside the list is still shown, flagged, so it is never silently
+ * swapped out.
  */
 export function ModelPicker({
   value,
@@ -109,25 +127,34 @@ export function ModelPicker({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  const { pinnedRows, suited, other, byId } = useMemo(() => {
+  const { pinnedRows, suited, byProvider, other, byId } = useMemo(() => {
     const byId = new Map<string, PickerModel>();
     for (const m of models) {
       byId.set(m.id, m);
       for (const a of m.aliases) if (!byId.has(a)) byId.set(a, m);
     }
-    if (allowListOnly) return { byId, pinnedRows: pinned, suited: [], other: [] };
     const pinnedIds = new Set(pinned.map((p) => p.value));
-    const rest = models.filter((m) => !pinnedIds.has(m.id));
+    const rest = models.filter((m) => !pinnedIds.has(m.id) && (!allowListOnly || m.provider_name));
+    const good = rest.filter((m) => fits(m, capability) && !m.deprecation);
+    const byProvider = new Map<string, PickerModel[]>();
+    for (const m of good)
+      if (m.provider_name)
+        byProvider.set(m.provider_name, [...(byProvider.get(m.provider_name) ?? []), m]);
     return {
       byId,
       pinnedRows: pinned,
-      suited: rest.filter((m) => fits(m, capability) && !m.deprecation),
-      other: rest.filter((m) => !fits(m, capability) || m.deprecation),
+      suited: good.filter((m) => !m.provider_name),
+      byProvider: [...byProvider],
+      other: rest.filter((m) => !good.includes(m)),
     };
   }, [models, pinned, capability, allowListOnly]);
 
   const outsideAllowList =
-    allowListOnly && !!value && value !== "none" && !pinned.some((p) => p.value === value);
+    allowListOnly &&
+    !!value &&
+    value !== "none" &&
+    !byId.get(value)?.provider_name &&
+    !pinned.some((p) => p.value === value);
 
   const pick = (v: string) => {
     onChange(v);
@@ -138,7 +165,10 @@ export function ModelPicker({
   const typed = search.trim();
   const isKnown =
     allowListOnly || typed === "" || byId.has(typed) || pinned.some((p) => p.value === typed);
-  const pinnedLabel = pinned.find((p) => p.value === value)?.label;
+  const current = byId.get(value);
+  const pinnedLabel =
+    pinned.find((p) => p.value === value)?.label ??
+    (current?.provider_name ? current.name : undefined);
   const capLabel = capability ? CAPABILITY_LABEL[capability] : null;
 
   return (
@@ -177,7 +207,7 @@ export function ModelPicker({
         className="p-0"
         style={{ width: "max(var(--radix-popover-trigger-width), 340px)" }}
       >
-        <Command>
+        <Command filter={rank}>
           <CommandInput
             value={search}
             onValueChange={setSearch}
@@ -194,14 +224,6 @@ export function ModelPicker({
                   <span className="font-mono">{value}</span>
                   <span className="text-[10px] text-amber">not on allow list</span>
                   {byId.get(value) ? <Facts m={byId.get(value)!} /> : null}
-                </CommandItem>
-              </CommandGroup>
-            ) : null}
-            {!isKnown ? (
-              <CommandGroup heading="Custom">
-                <CommandItem value={`custom:${typed}`} onSelect={() => pick(typed)}>
-                  <PencilLine className="size-3.5" />
-                  Use <span className="font-mono">{typed}</span>
                 </CommandItem>
               </CommandGroup>
             ) : null}
@@ -257,6 +279,24 @@ export function ModelPicker({
                 </CommandGroup>
               </>
             ) : null}
+            {byProvider.map(([provider, rows]) => (
+              <CommandGroup key={provider} heading={provider}>
+                {rows.map((m) => (
+                  <CommandItem
+                    key={m.id}
+                    value={m.id}
+                    keywords={[provider, m.name ?? ""]}
+                    onSelect={() => pick(m.id)}
+                  >
+                    <Check
+                      className={cn("size-3.5", value === m.id ? "opacity-100" : "opacity-0")}
+                    />
+                    <span className="min-w-0 truncate font-mono">{m.id}</span>
+                    <Facts m={m} />
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ))}
             {other.length ? (
               <>
                 <CommandSeparator />
@@ -281,13 +321,21 @@ export function ModelPicker({
                 </CommandGroup>
               </>
             ) : null}
+            {!isKnown ? (
+              <CommandGroup heading="Custom">
+                <CommandItem value={`custom:${typed}`} onSelect={() => pick(typed)}>
+                  <PencilLine className="size-3.5" />
+                  Use <span className="font-mono">{typed}</span>
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
           </CommandList>
         </Command>
         <p className="border-t border-border/60 px-3 py-1.5 font-mono text-[10px] text-muted-foreground">
           R reasoning · T tool use · V vision · context window
           {allowListOnly ? (
             <span className="mt-0.5 block font-sans">
-              Allow list is set on Settings → Models → Pinned models.
+              This list is set on Settings → AI models.
             </span>
           ) : null}
         </p>
@@ -359,8 +407,8 @@ export function ModelCapabilities({
       ) : (
         <p className="text-[10px] text-muted-foreground">
           {models.length
-            ? `${model} is not in the Mistral model catalog — capabilities unknown.`
-            : "Capabilities unknown until the model catalog is fetched (Settings → Models)."}
+            ? `${model} is not on your model list, so what it can do is unknown.`
+            : "What it can do is unknown until the model lists are read (Settings → AI models)."}
         </p>
       )}
       {warnings.map((w) => (

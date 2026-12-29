@@ -399,8 +399,18 @@ def _model_kwargs(prof: dict, summary: Optional[str], inputs: list[dict]) -> dic
 
 def _uses_sdk(prof: dict) -> bool:
     from app.agents_runtime.base import MISTRAL, SDK
+    from app.agents_runtime.providers import by_completion
 
-    return prof.get("runtime") == SDK or (prof.get("provider") or MISTRAL) != MISTRAL
+    provider = prof.get("provider") or MISTRAL
+    return (prof.get("runtime") == SDK or provider != MISTRAL) and not by_completion(provider)
+
+
+def _completes(prof: dict) -> bool:
+    """The Conversations API runs Mistral models only: another provider's model
+    answers a turn as a chat completion."""
+    from app.agents_runtime.providers import is_external
+
+    return is_external(prof.get("model")) and not _uses_sdk(prof)
 
 
 def _reply(conversation_id: str, outputs: list, model: str = "", agent_id: str = "") -> Any:
@@ -441,6 +451,54 @@ def _sdk_answer(prof: dict, agent_id: str, summary: Optional[str], past: list[di
     return outcome.text
 
 
+def as_messages(items: list[dict]) -> list[dict]:
+    """Conversation entries as chat messages."""
+    out: list[dict] = []
+    for e in items:
+        kind = e.get("type")
+        if kind == "function.call":
+            call = {"id": e.get("tool_call_id") or "", "type": "function",
+                    "function": {"name": e.get("name") or "", "arguments": e.get("arguments") or "{}"}}
+            if out and out[-1]["role"] == "assistant":  # with its text, or a call made beside it
+                out[-1].setdefault("tool_calls", []).append(call)
+            else:
+                out.append({"role": "assistant", "content": "", "tool_calls": [call]})
+        elif kind == "function.result":
+            out.append({"role": "tool", "tool_call_id": e.get("tool_call_id") or "",
+                        "content": e.get("result") or ""})
+        elif kind == "message.output":
+            out.append({"role": "assistant", "content": _text(e.get("content"))})
+        elif kind == "message.input":
+            out.append({"role": e.get("role") or "user", "content": e.get("content") or ""})
+    return out
+
+
+def _completion_kwargs(prof: dict, summary: Optional[str], items: list[dict],
+                       timeout_ms: Optional[int] = None) -> dict:
+    from app.services.workflow_engine import agent_call
+
+    return agent_call.fallback_kwargs({**prof, "instructions": _instructions(prof, summary)},
+                                      prof["model"], as_messages(items),
+                                      timeout_ms or agent_call.call_timeout_ms())
+
+
+def _as_outputs(message: Any) -> list[Any]:
+    """A chat answer as the Conversations API would give it."""
+    outputs = []
+    text = _text(getattr(message, "content", None))
+    calls = getattr(message, "tool_calls", None) or []
+    if text or not calls:
+        outputs.append(SimpleNamespace(type="message.output", role="assistant", content=text))
+    outputs += [_call_entry(c) for c in calls]
+    return outputs
+
+
+def _call_entry(call: Any) -> Any:
+    arguments = call.function.arguments
+    return SimpleNamespace(type="function.call", id=call.id, tool_call_id=call.id, name=call.function.name,
+                           arguments=arguments if isinstance(arguments, str) else json.dumps(arguments))
+
+
 def local_turn(real: Any, owner: Any, conversation: dict, new_inputs: Any, *,
                timeout_ms: Optional[int] = None, model: Optional[str] = None) -> Any:
     """Run one turn of a local conversation; store and return its outputs.
@@ -449,10 +507,13 @@ def local_turn(real: Any, owner: Any, conversation: dict, new_inputs: Any, *,
     ``timeout_ms``: this turn's time limit instead of the client's. ``model``: run
     the turn on this Mistral model instead of the agent's own.
     """
+    from app.agents_runtime.providers import split_model
+
     agent_id = conversation["agent_id"]
     prof = _profile(agent_id)
     if model and not _uses_sdk(prof):
         prof = {**prof, "model": model}
+        prof["provider"] = split_model(model)[0]
     new = normalise_inputs(new_inputs)
     summary, past = history(owner, conversation, prof.get("model") or "")
     if _uses_sdk(prof):
@@ -460,9 +521,13 @@ def local_turn(real: Any, owner: Any, conversation: dict, new_inputs: Any, *,
         out = {"type": "message.output", "role": "assistant", "content": text}
         add_entries(conversation["id"], new + [out])
         return _reply(conversation["id"], [SimpleNamespace(**out)], prof.get("model") or "", agent_id)
-    limit = {"timeout_ms": timeout_ms} if timeout_ms else {}
-    response = real.start(**_model_kwargs(prof, summary, past + new), **limit)
-    outputs = list(getattr(response, "outputs", None) or [])
+    if _completes(prof):
+        answer = owner.chat.complete(**_completion_kwargs(prof, summary, past + new, timeout_ms))
+        outputs = _as_outputs(answer.choices[0].message)
+    else:
+        limit = {"timeout_ms": timeout_ms} if timeout_ms else {}
+        response = real.start(**_model_kwargs(prof, summary, past + new), **limit)
+        outputs = list(getattr(response, "outputs", None) or [])
     add_entries(conversation["id"], new + [e for e in (clean_entry(o) for o in outputs) if e])
     return _reply(conversation["id"], outputs, prof.get("model") or "", agent_id)
 
@@ -487,6 +552,21 @@ def local_turn_stream(real: Any, owner: Any, conversation: dict, new_inputs: Any
         return
     text_parts: list[str] = []
     calls: dict[str, dict] = {}
+    if _completes(prof):
+        for chunk in owner.chat.stream(**_completion_kwargs(prof, summary, past + new)):
+            for choice in chunk.data.choices[:1]:
+                text = _text(getattr(choice.delta, "content", None))
+                if text:
+                    text_parts.append(text)
+                    yield _event("message.output.delta", content=text, id="local", role="assistant")
+                for call in getattr(choice.delta, "tool_calls", None) or []:
+                    entry = _call_entry(call)
+                    calls[entry.id] = clean_entry(entry.__dict__)
+                    yield _event("function.call.delta", id=entry.id, tool_call_id=entry.id,
+                                 name=entry.name, arguments=entry.arguments)
+        yield _event("conversation.response.done")
+        add_entries(conversation["id"], new + _produced(text_parts, calls))
+        return
     for event in real.start_stream(**_model_kwargs(prof, summary, past + new)):
         data = getattr(event, "data", event)
         kind = getattr(data, "type", None)
@@ -502,9 +582,12 @@ def local_turn_stream(real: Any, owner: Any, conversation: dict, new_inputs: Any
                                           "name": getattr(data, "name", ""), "arguments": ""})
             call["arguments"] += getattr(data, "arguments", "") or ""
         yield event
-    produced = ([{"type": "message.output", "role": "assistant", "content": "".join(text_parts)}]
-                if text_parts else []) + list(calls.values())
-    add_entries(conversation["id"], new + produced)
+    add_entries(conversation["id"], new + _produced(text_parts, calls))
+
+
+def _produced(text_parts: list[str], calls: dict[str, dict]) -> list[dict]:
+    return ([{"type": "message.output", "role": "assistant", "content": "".join(text_parts)}]
+            if text_parts else []) + list(calls.values())
 
 
 # ── Switching between served and local ─────────────────────────────────────

@@ -192,9 +192,10 @@ DEFS: list[SettingDef] = [
                impact=("Agents designed by the orchestrator", "Goal agents in workflows"),
                used_in=("layers/agent/archetype.py — model_for",)),
     SettingDef("AGENT_MODEL_CHOICES", "agent_models", "Pinned models",
-               "Models listed first in every model dropdown of the app. Every other Mistral "
-               "model is still selectable below them. A designer may also pick any of these "
-               "directly.",
+               "Models listed first in every model dropdown of the app. Every other model a "
+               "workspace can use is below them. Agent and workflow designers may choose only "
+               "these beyond the three tiers, so add another provider's model here to let them "
+               "use it.",
                type="model_list", capability="chat",
                impact=("Playground model dropdown", "Create Agent form", "Workflow builder",
                        "New-workflow agent form", "Approved-models rule"),

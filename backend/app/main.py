@@ -552,6 +552,9 @@ app.include_router(progress_routes.router, prefix=settings.API_PREFIX)
 from app.routes import observability as observability_routes  # noqa: E402
 app.include_router(observability_routes.router, prefix=settings.API_PREFIX)
 
+from app.routes import model_providers as model_provider_routes  # noqa: E402
+app.include_router(model_provider_routes.router, prefix=settings.API_PREFIX)
+
 from app.routes import settings as settings_routes  # noqa: E402
 app.include_router(settings_routes.router, prefix=settings.API_PREFIX)
 
