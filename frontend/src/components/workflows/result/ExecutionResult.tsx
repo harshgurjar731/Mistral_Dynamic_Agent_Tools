@@ -187,12 +187,14 @@ export function ExecutionResult({
   error,
   definition,
   executionId,
+  className,
 }: {
   detail: ExecutionDetail | null;
   phase: LiveState;
   error: string | null;
   definition?: WorkflowDefinition | null | undefined;
   executionId: string | null;
+  className?: string;
 }) {
   const [view, setView] = useState<"rendered" | "raw">("rendered");
   const [selected, setSelected] = useState<string | null>(null);
@@ -249,7 +251,7 @@ export function ExecutionResult({
   const stepType = (id: string) => resolved?.steps.find((s) => s.id === id)?.type ?? null;
 
   return (
-    <GlassPanel className="flex min-h-[420px] flex-col overflow-hidden">
+    <GlassPanel className={cn("flex min-h-[420px] flex-col overflow-hidden", className)}>
       {/* Header */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3.5">
         <FileText className="size-4 text-primary" />

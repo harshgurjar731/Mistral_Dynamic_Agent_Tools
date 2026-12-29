@@ -181,7 +181,11 @@ function ErrorBox({ error }: { error: string | null }) {
   );
 }
 
+/** Per run: the playground can show several runs of one workflow. */
+const stepDomId = (executionId: string, stepId: string) => `live-step-${executionId}-${stepId}`;
+
 function StepRow({
+  domId,
   step,
   index,
   last,
@@ -189,6 +193,7 @@ function StepRow({
   actions,
   onOpenReview,
 }: {
+  domId: string;
   step: LiveStep;
   index: number;
   last: boolean;
@@ -221,7 +226,7 @@ function StepRow({
   );
 
   return (
-    <li id={`live-step-${step.id}`} className="relative scroll-mt-24 pl-10">
+    <li id={domId} className="relative scroll-mt-24 pl-10">
       {!last ? (
         <span
           aria-hidden
@@ -413,7 +418,7 @@ export function LiveRunPanel({
 
   const scrollTo = (id: string) =>
     document
-      .getElementById(`live-step-${id}`)
+      .getElementById(stepDomId(executionId, id))
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
 
   return (
@@ -653,6 +658,7 @@ export function LiveRunPanel({
             {run.steps.map((s, i) => (
               <StepRow
                 key={s.id}
+                domId={stepDomId(executionId, s.id)}
                 step={s}
                 index={i}
                 last={i === run.steps.length - 1}

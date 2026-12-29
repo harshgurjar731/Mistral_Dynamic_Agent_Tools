@@ -419,6 +419,27 @@ export interface WireArgumentsResult {
   issues: { code: string; message: string; field?: string | null }[];
 }
 
+export interface ReadInputsBody {
+  message: string;
+  /** The inputs given so far, as the run would receive them. */
+  values: Record<string, unknown>;
+  asked: string | null;
+  history: { role: string; content: string }[];
+  attachments?: Attachment[];
+  model?: string;
+}
+export interface ReadInputsResult {
+  intent: "provide" | "question" | "run" | "cancel";
+  /** Checked: only values the run would accept. */
+  values: Record<string, unknown>;
+  /** Inputs the message tried to set with a value the run would refuse, and why. */
+  problems: Record<string, string>;
+  clear: string[];
+  reply: string;
+  /** Set when the chat model could not be used. */
+  model_error: string | null;
+}
+
 export const workflowsApi = {
   list: () => get<{ workflows: WorkflowDefinition[]; count: number }>("/api/workflows"),
   get: async (name: string): Promise<WorkflowDefinition> => {
@@ -438,6 +459,9 @@ export const workflowsApi = {
   /** What must be in place before a run; execution is refused until `ready`. */
   prerequisites: (name: string) =>
     get<PrerequisiteReport>(`/api/workflows/${encodeURIComponent(name)}/prerequisites`),
+  /** Which inputs a chat message gives, read by the chat model. Starts nothing. */
+  readInputs: (name: string, body: ReadInputsBody) =>
+    post<ReadInputsResult>(`/api/workflows/${encodeURIComponent(name)}/inputs/read`, body),
   rebuildActivity: (name: string, stepId: string) =>
     post<RebuildActivityResult>(
       `/api/workflows/${encodeURIComponent(name)}/steps/${encodeURIComponent(stepId)}/rebuild-activity`,

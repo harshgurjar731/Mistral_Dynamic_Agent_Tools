@@ -507,7 +507,8 @@ function FieldControl({
   }
 }
 
-function FieldRow({
+/** One input with its label, control, problem and the steps that read it. */
+export function FieldRow({
   r,
   workflowName,
   value,

@@ -13,9 +13,9 @@ import os
 import time
 from collections import Counter
 from typing import Optional
-from fastapi import APIRouter, HTTPException, BackgroundTasks, File, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, File, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.agents_runtime import providers
 from app.config import settings
@@ -986,6 +986,39 @@ async def delete_input_document(workflow_name: str, field: str, document_id: str
         return await documents.remove_upload(workflow_name, field, document_id)
     except documents.DocumentInputError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e))
+
+
+class ReadInputsRequest(BaseModel):
+    """One chat message to read a workflow's inputs from."""
+    message: str = Field(default="", max_length=200_000)
+    #: The inputs given so far, as the run would receive them.
+    values: dict = Field(default_factory=dict)
+    #: The input the person was just asked for.
+    asked: Optional[str] = None
+    #: Earlier turns, ``{"role", "content"}``, oldest first.
+    history: list[dict] = Field(default_factory=list)
+    #: Files attached to the message (POST /api/uploads/file results).
+    attachments: list[dict] = Field(default_factory=list)
+    model: Optional[str] = None
+
+
+@router.post("/workflows/{workflow_name}/inputs/read")
+async def read_inputs_from_message(workflow_name: str, request: ReadInputsRequest,
+                                   client=Depends(get_mistral_client)):
+    """Which of the workflow's inputs a chat message gives, read by the chat model.
+
+    Only values the run would accept come back in ``values``. Starts nothing.
+    """
+    from app.workflow_inputs import chat_intake
+
+    workflow = get_workflow(workflow_name)
+    if not workflow:
+        raise HTTPException(status_code=404, detail=f"Workflow '{workflow_name}' not found")
+    if not request.message.strip() and not request.attachments:
+        raise HTTPException(status_code=422, detail="There is no message to read.")
+    return await chat_intake.read_message(
+        client, workflow, message=request.message, current=request.values, asked=request.asked,
+        history=request.history, attachments=request.attachments, model=request.model)
 
 
 @router.get("/workflows/{workflow_name}/prerequisites")

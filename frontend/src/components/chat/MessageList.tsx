@@ -3,14 +3,37 @@ import { cn } from "@/lib/utils";
 import { Markdown } from "@/components/chat/Markdown";
 import { AttachmentChipView } from "@/components/chat/AttachmentChip";
 import { RuleOutcomeRow } from "@/components/rules/RuleOutcomeRow";
+import type { ReactNode } from "react";
 import type { Message } from "@/types";
 
-export function MessageList({ messages }: { messages: Message[] }) {
+const messageDomId = (id: string) => `message-${id}`;
+
+/** Bring a message that carries a card to the top of the chat. */
+export function scrollToMessage(id: string) {
+  document.getElementById(messageDomId(id))?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+export function MessageList({
+  messages,
+  renderCard,
+}: {
+  messages: Message[];
+  /** What to show under a message, across the full width of the chat. */
+  renderCard?: (message: Message) => ReactNode;
+}) {
   return (
     <div className="space-y-5">
-      {messages.map((m) => (
-        <MessageBubble key={m.id} message={m} />
-      ))}
+      {messages.map((m) => {
+        const card = renderCard?.(m);
+        return card ? (
+          <div key={m.id} id={messageDomId(m.id)} className="scroll-mt-4 space-y-3">
+            <MessageBubble message={m} />
+            <div className="min-w-0 sm:pl-10">{card}</div>
+          </div>
+        ) : (
+          <MessageBubble key={m.id} message={m} />
+        );
+      })}
     </div>
   );
 }
@@ -35,6 +58,9 @@ function MessageBubble({ message }: { message: Message }) {
           isUser ? "border-primary/25 bg-primary/10 text-foreground" : "border-border glass",
         )}
       >
+        {!isUser && message.agentName ? (
+          <p className="mb-1 text-[11px] font-medium text-purple">{message.agentName}</p>
+        ) : null}
         {message.imageUrl ? (
           <img
             src={message.imageUrl}

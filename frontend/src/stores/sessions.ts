@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { localStoreStorage } from "@/lib/browserStorage";
-import type { ChatSession, Message } from "@/types";
+import type { ChatSession, Message, WorkflowDraft } from "@/types";
 
 interface SessionState {
   sessions: ChatSession[];
@@ -12,6 +12,13 @@ interface SessionState {
   appendMessage: (id: string, message: Message) => void;
   updateMessage: (id: string, messageId: string, patch: Partial<Message>) => void;
   clearMessages: (id: string) => void;
+  /** Change what the session keeps besides its messages. */
+  patchSession: (
+    id: string,
+    patch: Partial<Pick<ChatSession, "target" | "agentConversations" | "draft">>,
+  ) => void;
+  /** Change the workflow being filled in; uploads finish in any order, so by function. */
+  updateDraft: (id: string, fn: (draft: WorkflowDraft) => WorkflowDraft) => void;
 }
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -76,6 +83,14 @@ export const useSessionStore = create<SessionState>()(
       clearMessages: (id) =>
         set((s) => ({
           sessions: s.sessions.map((x) => (x.id === id ? { ...x, messages: [] } : x)),
+        })),
+      patchSession: (id, patch) =>
+        set((s) => ({ sessions: s.sessions.map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
+      updateDraft: (id, fn) =>
+        set((s) => ({
+          sessions: s.sessions.map((x) =>
+            x.id === id && x.draft ? { ...x, draft: fn(x.draft) } : x,
+          ),
         })),
     }),
     { name: "mistral-chat-sessions", storage: localStoreStorage() },

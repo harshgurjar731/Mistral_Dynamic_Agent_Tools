@@ -1,4 +1,5 @@
 /* Shared models — mirror the backend Pydantic models. Copied from the spec. */
+import type { FormValues } from "@/components/workflows/runForm/fieldModel";
 
 /* ── Agents ─────────────────────────────────────────────────────────── */
 export interface GuardrailCategoryThresholds {
@@ -1225,13 +1226,57 @@ export interface Message {
   thinking?: string | undefined;
   /** Why this reply has no answer (the model or the request failed). */
   error?: string | undefined;
+  /** The agent that answered, when it was not the chat model. */
+  agentName?: string | undefined;
+  /** What a model is told besides `content`: a run's result, or why it failed. */
+  context?: string | undefined;
+  /** The workflow card shown under this message. */
+  card?: WorkflowCard | undefined;
 }
+
+/** Who the next playground message goes to. None means the chat model. */
+export interface ChatTarget {
+  kind: "agent" | "workflow";
+  /** Agent id, or workflow name. */
+  id: string;
+  name: string;
+}
+
+/** A workflow being filled in through chat. */
+export interface WorkflowDraft {
+  workflow: string;
+  values: FormValues;
+  /** The input the person was last asked for. */
+  asked: string | null;
+}
+
+export type WorkflowCard =
+  /** The control for one input, under the question that asks for it. */
+  | { kind: "ask"; workflow: string; field: string }
+  /** Every input with its value, and the Run button. */
+  | { kind: "review"; workflow: string }
+  | {
+      kind: "run";
+      workflow: string;
+      executionId: string;
+      /** What it was started with, for "Run again". */
+      values: FormValues;
+      /** Set once the run has ended. */
+      status?: string | undefined;
+    };
+
 export interface ChatSession {
   id: string;
   type: "general" | "agent";
   agentId?: string | null;
   /** Mistral conversation id, once the first response arrives. */
   conversationId?: string | null;
+  /** Playground: who the next message goes to. */
+  target?: ChatTarget | null;
+  /** Playground: the conversation held with each agent, by agent id. */
+  agentConversations?: Record<string, string>;
+  /** Playground: the workflow being filled in. */
+  draft?: WorkflowDraft | null;
   title: string;
   messages: Message[];
   updatedAt: number;

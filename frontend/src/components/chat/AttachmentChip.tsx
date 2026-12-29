@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
 import type { Attachment, AttachmentKind, InputSupport } from "@/types";
 
 const MAX_MB = 20;
-const MAX_FILES = 5;
+export const MAX_FILES = 5;
 
 export const KIND_META: Record<
   AttachmentKind,
@@ -63,7 +63,7 @@ function how(support: InputSupport | undefined, kind: AttachmentKind): string {
   return kind === "audio" ? "as transcript" : "as text";
 }
 
-function explain(support: InputSupport | undefined): string {
+export function explain(support: InputSupport | undefined): string {
   const lines = KINDS.map((k) => {
     const mode = support?.kinds?.[k]?.mode;
     const note =
@@ -79,32 +79,24 @@ function explain(support: InputSupport | undefined): string {
   return `Attach files (up to ${MAX_FILES}, ${MAX_MB} MB each)\n${lines.join("\n")}`;
 }
 
-const ACCEPT = [
+export const ACCEPT = [
   "image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif",
   "audio/*,.mp3,.wav,.m4a,.ogg,.flac,.webm,.aac",
   ".pdf,.docx,.pptx,.xlsx",
   ".txt,.md,.csv,.json,.yaml,.yml,.html,.xml,.log",
 ].join(",");
 
-/** The paperclip: picks files and uploads them. */
-export function AttachmentButton({
+/** Uploads picked files for the next message, within the limits. */
+export function useAttachmentUpload({
   attachments,
   onAdd,
-  uploading,
   setUploading,
-  support,
-  disabled,
 }: {
   attachments: Attachment[];
   onAdd: (a: Attachment) => void;
-  uploading: boolean;
   setUploading: (v: boolean) => void;
-  support: InputSupport | undefined;
-  disabled?: boolean;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleFiles = async (files: File[]) => {
+  return async (files: File[]) => {
     const room = MAX_FILES - attachments.length;
     if (files.length > room) toast.error(`At most ${MAX_FILES} files per message.`);
     setUploading(true);
@@ -124,6 +116,26 @@ export function AttachmentButton({
       setUploading(false);
     }
   };
+}
+
+/** The paperclip: picks files and uploads them. */
+export function AttachmentButton({
+  attachments,
+  onAdd,
+  uploading,
+  setUploading,
+  support,
+  disabled,
+}: {
+  attachments: Attachment[];
+  onAdd: (a: Attachment) => void;
+  uploading: boolean;
+  setUploading: (v: boolean) => void;
+  support: InputSupport | undefined;
+  disabled?: boolean;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const handleFiles = useAttachmentUpload({ attachments, onAdd, setUploading });
 
   const title = explain(support);
   return (
