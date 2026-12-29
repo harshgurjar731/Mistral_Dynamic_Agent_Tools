@@ -35,14 +35,41 @@ class RevisionDiagnosisLayer(RevisionStepLayer):
         return super().should_run(ctx) and not ctx.revision_spec.operations_given
 
     async def process(self, ctx: PipelineContext, next):
+        from app.layers.revision.context_layer import load_background
+        from app.workflow_revisions import problems, proof
+
         spec = ctx.revision_spec
         ctx.emit("status", "Reading the last run…")
-        spec.diagnosis = await fix_plan.diagnose(spec.workflow_name, spec.base, spec.execution_id)
+        # What the model will need is read meanwhile, not after.
+        background = asyncio.ensure_future(load_background(ctx))
+        try:
+            spec.diagnosis = await fix_plan.diagnose(spec.workflow_name, spec.base, spec.execution_id)
+            fix_plan.mark_outdated(spec.diagnosis, spec.saved_at)
+            nothing_to_fix = fix_plan.verdict(spec.diagnosis)
+            if nothing_to_fix and fix_plan.only_a_fix(spec):
+                # No edit fixes a service that did not answer: say so now, without a model call.
+                spec.status, spec.problem = "failed", nothing_to_fix
+                ctx.error = problems.text(nothing_to_fix)
+                fix_plan.publish(ctx, spec)
+                ctx.set_layer_summary(self.name, ctx.error)
+                return await next(ctx)
+            if spec.diagnosis.get("failed_steps") and fix_plan.about_a_fault(spec):
+                spec.recorded = await proof.recorded(spec.diagnosis.get("execution_id"), spec.workflow_name,
+                                                     spec.base)
+                fix_plan.add_recorded_input(spec.diagnosis, spec.base, spec.recorded)
+                fix_plan.publish(ctx, spec)     # the error is on screen while the cause is worked out
+            await background
+        finally:
+            if not background.done():
+                background.cancel()
         failed = spec.diagnosis.get("failed_steps") or []
-        if failed:
+        if spec.diagnosis.get("unreadable"):
+            ctx.set_layer_summary(self.name, "The failed run could not be read, so the fix is based on your "
+                                             f"words alone: {spec.diagnosis['unreadable']}")
+        elif failed:
             names = ", ".join(str(f.get("step_id")) for f in failed if f.get("step_id"))
             ctx.set_layer_summary(self.name, f"Run failed at {names or 'an unnamed step'}: "
-                                             f"{(failed[0].get('error') or '')[:160]}")
+                                             f"{fix_plan.shorten(failed[0].get('error'), 400)}")
         else:
             ctx.set_layer_summary(self.name, "No failed run to fix — working from the instruction.")
         return await next(ctx)
@@ -85,6 +112,47 @@ def pin_version(proposed: dict, tool_name: str, version: int) -> list[str]:
     return changed
 
 
+def pin_query(proposed: dict, old: str, new: str) -> list[str]:
+    """Point every step running the saved query ``old`` at ``new``. Returns the step ids changed."""
+    changed = []
+    for step in (proposed or {}).get("steps") or []:
+        config = step.get("config") or {}
+        if step.get("type") == "tool" and config.get("tool_name") == old:
+            step["config"] = {**config, "tool_name": new}
+            changed.append(step.get("id"))
+    return changed
+
+
+#: Activities rebuilt at the same time.
+_REBUILDS_AT_ONCE = 3
+
+
+async def rebuild_all(ctx: PipelineContext, fixes: list[dict], started=None, done=None) -> None:
+    """Carry out ``fixes`` side by side; each is updated with how it ended."""
+    gate = asyncio.Semaphore(_REBUILDS_AT_ONCE)
+
+    async def one(i: int, fix: dict) -> None:
+        async with gate:
+            if started:
+                started(i)
+            began = time.monotonic()
+            fix.update(await rebuild(ctx, ctx.revision_spec, fix))
+            ok = fix.get("status") == "built"
+            logger.log(logging.INFO if ok else logging.WARNING, "Fix of activity %s %s in %.1fs: %s",
+                       fix["tool_name"], "built" if ok else "failed", time.monotonic() - began, fix.get("message"))
+            if done:
+                done(i, fix)
+
+    await asyncio.gather(*(one(i, f) for i, f in enumerate(fixes)))
+
+
+def _why(result: dict) -> str:
+    """Everything a failed rebuild said: its message, then the checks it did not pass."""
+    message = str(result.get("message") or "The new code did not pass its checks.").strip()
+    more = [str(i).strip() for i in result.get("issues") or [] if str(i).strip() and str(i).strip() not in message]
+    return message + ("\nWhat it did not pass: " + "; ".join(more[:4]) if more else "")
+
+
 class RevisionCodeFixLayer(RevisionStepLayer):
     """Rebuild every activity whose code is at fault, and pin the proposal to the fixed version.
 
@@ -116,73 +184,104 @@ class RevisionCodeFixLayer(RevisionStepLayer):
             ctx.set_layer_summary(self.name, "No activity code needed changing.")
             return await next(ctx)
 
-        built = 0
-        for i, fix in enumerate(spec.code_fixes):
+        def item_id(i: int) -> str:
             item = fix_plan.item_for(spec, fix_index=i)
-            item_id = item["id"] if item else f"code{i}"
-            fix_plan.mark(ctx, spec, item_id, "in_progress", "Revising the specification and rebuilding…")
-            outcome = await self._rebuild(ctx, spec, fix)
-            fix.update(outcome)
-            if outcome.get("status") == "built":
-                built += 1
-                fix_plan.mark(ctx, spec, item_id, "completed", outcome.get("message", ""))
-            else:
-                fix_plan.mark(ctx, spec, item_id, "failed", outcome.get("message", ""))
+            return item["id"] if item else f"code{i}"
+
+        await rebuild_all(
+            ctx, spec.code_fixes,
+            started=lambda i: fix_plan.mark(ctx, spec, item_id(i), "in_progress",
+                                            "Revising the specification and rebuilding…"),
+            done=lambda i, fix: fix_plan.mark(ctx, spec, item_id(i),
+                                              "completed" if fix.get("status") == "built" else "failed",
+                                              str(fix.get("message") or "")))
+        built = sum(1 for f in spec.code_fixes if f.get("status") == "built")
 
         if built:
             from app.layers.revision.review_layers import validation_of
 
             spec.validation = await validation_of(spec.base_issues, spec.proposed, ctx.client)
         elif not spec.operations:
-            ctx.error = ("The activity code could not be fixed: "
-                         + "; ".join(str(f.get("message")) for f in spec.code_fixes))
+            from app.workflow_revisions import problems
+
+            why = "\n\n".join(f"{f['tool_name']}: {f.get('message')}" for f in spec.code_fixes)
+            spec.problem = problems.make("code_fix_failed", why, step_id=spec.code_fixes[0].get("step_id"))
+            ctx.error = f"The activity code could not be fixed: {why}"
         ctx.set_layer_summary(self.name, f"{built} of {len(spec.code_fixes)} activity fix(es) built and tested.")
         return await next(ctx)
 
-    async def _rebuild(self, ctx: PipelineContext, spec, fix: dict) -> dict:
-        from app.services.code_rebuild import RebuildError, rebuild_from_failure
 
-        failed = next((f for f in (spec.diagnosis.get("failed_steps") or [])
-                       if f.get("tool_name") == fix["tool_name"]), {})
-        tool_id = failed.get("tool_id")
-        if tool_id is None:
-            try:
-                record = await fix_plan._activity_record(fix["tool_name"], failed.get("tool_version"))
-            except Exception as e:  # noqa: BLE001
-                record = None
-                logger.debug("No record for %s: %s", fix["tool_name"], e)
-            tool_id = (record or {}).get("id")
-        if tool_id is None:
-            return {"status": "failed", "message": f"Activity '{fix['tool_name']}' was not found on the tool service."}
+async def _rewrite_sql(ctx: PipelineContext, spec, fix: dict, failed: dict) -> dict:
+    """A step that runs a saved SQL query: the statement is corrected, not Python code."""
+    from app.layers.workflow.database_layer import rewrite_query
 
-        comment = fix["change"] + (f"\n\nWhy: {fix['problem']}" if fix.get("problem") else "")
-        last = {"at": 0.0}
+    ctx.emit("status", f"Correcting the SQL of {fix['tool_name']}…")
+    changes = [c for c in (f"The error: {failed['error']}" if failed.get("error") else "",
+                           f"The cause: {fix['problem']}" if fix.get("problem") else "",
+                           f"What to change: {fix['change']}") if c]
+    try:
+        result = await rewrite_query(ctx.client, fix["tool_name"], changes, goal=spec.summary, failed=True)
+    except Exception as e:  # noqa: BLE001 — a failed rewrite must not lose the proposal
+        logger.warning("Correcting the SQL of %s failed: %s", fix["tool_name"], e, exc_info=True)
+        return {"status": "failed", "message": f"The SQL could not be corrected: {e}"}
+    query = (result.get("query") or {}).get("name")
+    if not query:
+        return {"status": "failed", "message": f"The SQL could not be corrected: {result.get('error')}"}
+    steps = pin_query(spec.proposed, fix["tool_name"], query)
+    return {"status": "built", "query": query, "steps": steps,
+            "message": f"SQL corrected and checked against the database; {', '.join(steps) or 'the step'} "
+                       "will use it when you apply."}
 
-        def relay(event: dict) -> None:
-            message = str(event.get("message") or "").strip()
-            now = time.monotonic()
-            if message and now - last["at"] > 0.5:
-                last["at"] = now
-                ctx.emit("status", f"{fix['tool_name']}: {message[:240]}")
 
-        ctx.emit("status", f"Rebuilding {fix['tool_name']}…")
+async def rebuild(ctx: PipelineContext, spec, fix: dict) -> dict:
+    """Fix one activity and pin the proposal to the result. Never raises."""
+    from app.db_connections import queries
+    from app.services.code_rebuild import RebuildError, rebuild_from_failure
+
+    failed = next((f for f in (spec.diagnosis.get("failed_steps") or [])
+                   if f.get("tool_name") == fix["tool_name"]), {})
+    if queries.is_query_tool(fix["tool_name"]):
+        return await _rewrite_sql(ctx, spec, fix, failed)
+    tool_id = fix.get("tool_id") or failed.get("tool_id")
+    if tool_id is None:
         try:
-            result = await rebuild_from_failure(
-                int(tool_id), error=failed.get("error") or fix.get("problem") or "",
-                comment=comment, failing_input=_parse_input(failed.get("input_preview") or ""),
-                update_workflows=False, on_event=relay)
-        except RebuildError as e:
-            return {"status": "failed", "message": str(e)}
-        except Exception as e:  # noqa: BLE001 — a failed rebuild must not lose the proposal
-            logger.warning("Rebuild of %s failed: %s", fix["tool_name"], e, exc_info=True)
-            return {"status": "failed", "message": f"The rebuild failed: {e}"}
+            record = await fix_plan._activity_record(fix["tool_name"], failed.get("tool_version"))
+        except Exception as e:  # noqa: BLE001
+            record = None
+            logger.warning("Activity %s could not be read: %s", fix["tool_name"], e)
+        tool_id = (record or {}).get("id")
+    if tool_id is None:
+        return {"status": "failed", "message": f"Activity '{fix['tool_name']}' was not found on the tool service."}
 
-        version = result.get("version")
-        if result.get("status") in ("approved", "pending_approval") and version is not None:
-            steps = await asyncio.to_thread(pin_version, spec.proposed, fix["tool_name"], int(version))
-            held = result.get("status") == "pending_approval"
-            return {"status": "built", "version": int(version), "steps": steps,
-                    "message": (f"Version v{version} built and tested"
-                                + (" (waiting for approval before it can run)" if held else "")
-                                + (f"; {', '.join(steps)} will use it when you apply." if steps else "."))}
-        return {"status": "failed", "message": str(result.get("message") or "The rebuild did not pass its checks.")}
+    comment = fix["change"] + (f"\n\nWhy: {fix['problem']}" if fix.get("problem") else "")
+    last = {"at": 0.0}
+
+    def relay(event: dict) -> None:
+        message = str(event.get("message") or "").strip()
+        now = time.monotonic()
+        if message and now - last["at"] > 0.5:
+            last["at"] = now
+            ctx.emit("status", f"{fix['tool_name']}: {message[:240]}")
+
+    ctx.emit("status", f"Rebuilding {fix['tool_name']}…")
+    try:
+        result = await rebuild_from_failure(
+            int(tool_id), error=fix.get("error") or failed.get("error") or fix.get("problem") or "",
+            comment=comment,
+            failing_input=failed.get("input") or _parse_input(failed.get("input_preview") or ""),
+            update_workflows=False, on_event=relay)
+    except RebuildError as e:
+        return {"status": "failed", "message": str(e)}
+    except Exception as e:  # noqa: BLE001 — a failed rebuild must not lose the proposal
+        logger.warning("Rebuild of %s failed: %s", fix["tool_name"], e, exc_info=True)
+        return {"status": "failed", "message": f"The rebuild failed: {e}"}
+
+    version = result.get("version")
+    if result.get("status") in ("approved", "pending_approval") and version is not None:
+        steps = await asyncio.to_thread(pin_version, spec.proposed, fix["tool_name"], int(version))
+        held = result.get("status") == "pending_approval"
+        return {"status": "built", "version": int(version), "steps": steps, "tool_id": result.get("tool_id"),
+                "message": (f"Version v{version} built and tested"
+                            + (" (waiting for approval before it can run)" if held else "")
+                            + (f"; {', '.join(steps)} will use it when you apply." if steps else "."))}
+    return {"status": "failed", "message": _why(result)}

@@ -995,6 +995,12 @@ class DecisionLayer(Layer):
             else:
                 logger.error("Decision '%s' failed: %s", self.phase, e, exc_info=True)
                 ctx.set_layer_summary(self.name, "Could not be decided — a default was used instead.")
+            # Why, for a fallback that has to tell the person (Refine with AI has no default).
+            ctx.metadata.setdefault("decision_errors", {})[self.name] = {
+                "kind": ("timeout" if isinstance(e, DecisionTimeout) else
+                         "rate_limited" if isinstance(e, DecisionRateLimited) else
+                         "unreadable" if "non-object JSON" in str(e) else "error"),
+                "message": str(e) or type(e).__name__}
             self.fallback(ctx)
             return "fallback"
 

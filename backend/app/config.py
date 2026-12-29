@@ -200,6 +200,11 @@ class Settings(BaseSettings):
     SCENARIO_FIRST: bool = True
     #: How many example runs are designed with the plan.
     SCENARIO_FIRST_COUNT: int = 3
+    #: Build activities in the order data flows. Each is written knowing what the
+    #: ones before it really returned on the example runs, and must run on it.
+    #: Off: all at once when the data contract fixes their fields — faster, with
+    #: disagreements found after the build.
+    BUILD_IN_ORDER: bool = True
     #: After the build, run the example runs through the built activities
     #: together (each fed the real output of the ones before it) and rebuild
     #: one that gives the wrong result.

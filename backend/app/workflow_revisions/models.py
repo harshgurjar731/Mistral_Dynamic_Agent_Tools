@@ -55,6 +55,14 @@ class WorkflowRevisionRecord(Base):
     #: The fix plan and how each item ended (Refine with AI); JSON list.
     plan = Column(Text, nullable=True)
     error = Column(Text, nullable=True)
+    #: Why the turn made no change (``problems``); JSON object.
+    problem = Column(Text, nullable=True)
+    #: The failed run it worked from: the failing steps and their errors; JSON object.
+    diagnosis = Column(Text, nullable=True)
+    #: The fix tried on the failed step's real input (``proof``); JSON object.
+    proof = Column(Text, nullable=True)
+    #: What happened, line by line (``turn_log``); JSON list.
+    log = Column(Text, nullable=True)
 
     #: The version recorded when this revision was applied.
     applied_version = Column(Integer, nullable=True)
@@ -105,32 +113,18 @@ _VERSION_COLUMNS = {
     "manifest_json": "TEXT", "ir_json": "TEXT", "drift_status": "VARCHAR", "drift_detail": "TEXT",
 }
 
+#: Columns added to workflow_revisions after it first shipped.
+_REVISION_COLUMNS = {"plan": "TEXT", "problem": "TEXT", "diagnosis": "TEXT", "proof": "TEXT", "log": "TEXT"}
+
 
 def ensure_schema() -> None:
     """Add columns introduced after ``workflow_revisions`` was first created."""
-    from sqlalchemy import text
-
-    from app.database import SessionLocal
-
-    if SessionLocal is None:
-        return
-    _add_version_columns()
-    db = SessionLocal()
-    try:
-        existing = {row[1] for row in db.execute(text("PRAGMA table_info(workflow_revisions)"))}
-        if existing and "plan" not in existing:
-            db.execute(text("ALTER TABLE workflow_revisions ADD COLUMN plan TEXT"))
-            db.commit()
-    except Exception as e:  # noqa: BLE001 — a missing column only hides the plan
-        import logging
-
-        logging.getLogger(__name__).warning("Could not migrate workflow_revisions: %s", e)
-    finally:
-        db.close()
+    _add_columns("workflow_versions", _VERSION_COLUMNS)
+    _add_columns("workflow_revisions", _REVISION_COLUMNS)
 
 
-def _add_version_columns() -> None:
-    """The promotion and drift columns, on any database engine."""
+def _add_columns(table: str, columns: dict[str, str]) -> None:
+    """Add the missing ``columns`` to ``table``, on any database engine."""
     import logging
 
     from sqlalchemy import inspect, text
@@ -140,12 +134,12 @@ def _add_version_columns() -> None:
     if engine is None:
         return
     try:
-        if "workflow_versions" not in inspect(engine).get_table_names():
+        if table not in inspect(engine).get_table_names():
             return
         with engine.begin() as conn:
-            have = {c["name"] for c in inspect(conn).get_columns("workflow_versions")}
-            for column, ddl in _VERSION_COLUMNS.items():
+            have = {c["name"] for c in inspect(conn).get_columns(table)}
+            for column, ddl in columns.items():
                 if column not in have:
-                    conn.execute(text(f'ALTER TABLE workflow_versions ADD COLUMN {column} {ddl}'))
-    except Exception as e:  # noqa: BLE001 — promotion is unavailable, nothing else is
-        logging.getLogger(__name__).warning("Could not add the promotion columns: %s", e)
+                    conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}'))
+    except Exception as e:  # noqa: BLE001 — the app still starts; what needs the columns says so
+        logging.getLogger(__name__).error("Could not add columns to %s: %s", table, e)

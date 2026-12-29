@@ -25,6 +25,8 @@ export function useWorkflowRefine(
   const [focus, setFocus] = useState<string[]>([]);
   /** The instruction in flight, shown as the user's turn until the answer lands. */
   const [pending, setPending] = useState<{ instruction: string; focus: string[] } | null>(null);
+  /** A request the server did not take, kept in the conversation with its error. */
+  const [refused, setRefused] = useState<FailedStart | null>(null);
 
   const workflow = useQuery({
     queryKey: QK.workflow(workflowName),
@@ -109,10 +111,33 @@ export function useWorkflowRefine(
       if (typeof id === "string" && status === "proposed") setPreviewId(id);
     });
     void qc.invalidateQueries({ queryKey: QK.workflowPrerequisites(workflowName) });
-    if (watched.status === "failed" && typeof id !== "string") {
-      toast.error(`Could not prepare the change: ${watched.error ?? "the run failed"}`);
-    }
   }, [watched, qc, workflowName]);
+
+  const list = useMemo(() => revisions.data ?? [], [revisions.data]);
+
+  // The server records every turn it finishes. One cut off with the server itself
+  // leaves only its run: show that, rather than a request nobody answered.
+  const newest = useRunsStore((s) => newestRefineRun(s.runs, workflowName, false));
+  const cutOff = useMemo<FailedStart | null>(() => {
+    if (!newest || newest.status === "running" || newest.status === "completed") return null;
+    if (revisions.isFetching || !revisions.data || newest.result?.["revision_id"]) return null;
+    const started = Date.parse(newest.created_at ?? "");
+    if (Number.isNaN(started)) return null;
+    if (list.some((r) => Date.parse(r.created_at ?? "") >= started)) return null;
+    const focusIds = newest.request?.["focus_step_ids"];
+    return {
+      instruction: String(newest.request?.["instruction"] ?? ""),
+      focus: Array.isArray(focusIds) ? (focusIds as string[]) : [],
+      message: newest.error ?? "The run ended without saying why.",
+    };
+  }, [newest, list, revisions.isFetching, revisions.data]);
+
+  // Once a fix for the failed run is applied, later requests are about the workflow as it is now.
+  const runToFix = list.some(
+    (r) => r.status === "applied" && r.diagnosis?.execution_id === executionId,
+  )
+    ? undefined
+    : executionId;
 
   const propose = useMutation({
     mutationFn: async (body: { instruction?: string; operations?: RevisionOperation[] }) => {
@@ -131,12 +156,14 @@ export function useWorkflowRefine(
         instruction: body.instruction?.trim() ?? "",
         focus_step_ids: focus,
         origin,
-        ...(executionId ? { execution_id: executionId } : {}),
+        ...(runToFix ? { execution_id: runToFix } : {}),
       });
       return { kind: "run" as const, run };
     },
-    onMutate: (body) =>
-      setPending({ instruction: body.instruction?.trim() || "Applying your edit…", focus }),
+    onMutate: (body) => {
+      setRefused(null);
+      setPending({ instruction: body.instruction?.trim() || "Applying your edit…", focus });
+    },
     onSuccess: (res) => {
       if (res.kind === "run") {
         trackStartedRun(res.run);
@@ -148,7 +175,8 @@ export function useWorkflowRefine(
       }
       setFocus([]);
     },
-    onError: (e) => toast.error(`Could not prepare the change: ${errorMessage(e)}`),
+    onError: (e, body) =>
+      setRefused({ instruction: body.instruction?.trim() ?? "", focus, message: errorMessage(e) }),
     onSettled: () => setPending(null),
   });
 
@@ -213,7 +241,6 @@ export function useWorkflowRefine(
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  const list = useMemo(() => revisions.data ?? [], [revisions.data]);
   const preview = useMemo(
     () => list.find((r) => r.id === previewId && r.status === "proposed") ?? null,
     [list, previewId],
@@ -239,6 +266,8 @@ export function useWorkflowRefine(
     validation,
     revisions: list,
     revisionsLoading: revisions.isLoading,
+    revisionsError: revisions.isError ? errorMessage(revisions.error) : null,
+    reloadRevisions: () => void revisions.refetch(),
     versions,
     suggestions: suggestions.data?.suggestions ?? [],
     catalog: catalog.data,
@@ -249,7 +278,9 @@ export function useWorkflowRefine(
     setFocus,
     toggleFocus,
     pending,
-    executionId,
+    /** The last request, when it ended without a recorded answer. */
+    unanswered: refused ?? cutOff,
+    executionId: runToFix,
     refineRunId,
     refineInstruction,
     refineFocus,
@@ -260,6 +291,12 @@ export function useWorkflowRefine(
     restore,
     publish,
   };
+}
+
+export interface FailedStart {
+  instruction: string;
+  focus: string[];
+  message: string;
 }
 
 export type WorkflowRefine = ReturnType<typeof useWorkflowRefine>;

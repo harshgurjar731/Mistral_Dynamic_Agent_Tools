@@ -23,6 +23,8 @@ _GUIDANCE = {
     "example_mismatch": "Your result differs from the worked example. Recompute the "
                         "example by hand from its input, find where your logic diverges "
                         "(formula, rounding, ordering, units), and fix it.",
+    "rule": "Your result breaks a rule the user stated. Read the rule's exact wording (is the limit "
+            "itself included?), find the line that decides it, and fix that line.",
     "truncated": "The end of a long input text is missing from your answer. Find where it is cut "
                  "(a slice, a length limit, a limit on lines or rows) and pass all of it on.",
     "review": "A reader found these defects. Fix each one that is real by reading the value from "
@@ -43,7 +45,8 @@ def repair_request(spec: SynthesisSpec, verdict: Verdict) -> str:
         "Find the root cause (read the traceback and the failing input) and fix that, "
         "not the symptom; keep everything that already passes."
         f"{_instructions_reminder(spec)}\n"
-        f"Return the COMPLETE corrected module — `def run(**kwargs) -> dict` — "
+        f"Return the COMPLETE corrected module — "
+        f"`{'def run(inputs: dict, ports: Ports) -> dict' if spec.v3 else 'def run(**kwargs) -> dict'}` — "
         f"with no fences and no explanation."
     )
 

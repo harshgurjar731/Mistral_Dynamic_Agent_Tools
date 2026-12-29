@@ -155,6 +155,10 @@ class ChainRunner:
     def __init__(self, ctx: PipelineContext):
         self.ctx = ctx
         self.cache: dict[tuple, dict] = {}
+        #: The last run, by example run: every record as the next steps would get it,
+        #: and which of them an activity really returned.
+        self.have: dict[str, dict] = {}
+        self.returned: dict[str, set] = {}
         self.executions = 0
 
     def _activities(self) -> dict[str, dict]:
@@ -192,8 +196,7 @@ class ChainRunner:
         return self.cache[key]
 
     async def run(self, scenarios: list[dict]) -> dict:
-        from app.layers.workflow.data_contract_layer import contract_of, record_schema
-        from app.layers.workflow.scenario_blueprint_layer import fill_text
+        from app.layers.workflow.data_contract_layer import contract_of
 
         spec = self.ctx.workflow_spec
         bindings = (contract_of(spec) or {}).get("bindings") or {}
@@ -204,6 +207,8 @@ class ChainRunner:
             expected_records = sc.get("records") or {}
             stale = set(sc.get("stale") or [])
             have = {n: v for n, v in expected_records.items()}       # stubs, replaced as code runs
+            self.have[sc.get("name")] = have
+            returned = self.returned[sc.get("name")] = set()
             for cap_id in order:
                 b = bindings.get(cap_id) or {}
                 produced, consumed = b.get("produces"), b.get("consumes") or []
@@ -220,15 +225,7 @@ class ChainRunner:
                     skipped.append({"step": cap_id, "scenario": sc.get("name"),
                                     "reason": "calls a live service or writes data"})
                     continue
-                # Shaped as the step runner shapes them before the call ("1" where
-                # the record says 1), so the check runs what a real run would send.
-                from app.services.workflow_engine.conform import conform
-
-                arguments = {}
-                for r in consumed:
-                    schema = record_schema(spec, r)
-                    value = fill_text(copy.deepcopy(have[r]), schema)
-                    arguments[r] = conform(value, schema) if isinstance(schema, dict) else value
+                arguments = arguments_from(spec, consumed, have)
                 response = await self._execute(activity, arguments)
                 entry = {"step": cap_id, "activity": activity["name"], "version": activity["version"],
                          "scenario": sc.get("name"), "record": produced}
@@ -258,7 +255,41 @@ class ChainRunner:
                     # reported once, not again by every step after it.
                     continue
                 have[produced] = actual
+                returned.add(produced)
         return {"checked": checked, "failures": failures, "skipped": skipped}
+
+
+    def real_inputs(self, cap_id: str) -> list[dict]:
+        """What ``cap_id`` would be given in each example run that reaches it, where at
+        least one record is what an activity before it really returned."""
+        from app.layers.workflow.data_contract_layer import contract_of
+
+        spec = self.ctx.workflow_spec
+        b = ((contract_of(spec) or {}).get("bindings") or {}).get(cap_id) or {}
+        consumed, out = b.get("consumes") or [], []
+        for name, have in self.have.items():
+            if (b.get("produces") not in have or any(r not in have for r in consumed)
+                    or not self.returned.get(name, set()) & set(consumed)):
+                continue
+            arguments = arguments_from(spec, consumed, have)
+            if arguments not in out:
+                out.append(arguments)
+        return out
+
+
+def arguments_from(spec: Any, consumed: list[str], have: dict) -> dict:
+    """A step's arguments, shaped as the step runner shapes them before the call ("1"
+    where the record says 1), so a check runs what a real run would send."""
+    from app.layers.workflow.data_contract_layer import record_schema
+    from app.layers.workflow.scenario_blueprint_layer import fill_text
+    from app.services.workflow_engine.conform import conform
+
+    arguments = {}
+    for r in consumed:
+        schema = record_schema(spec, r)
+        value = fill_text(copy.deepcopy(have[r]), schema)
+        arguments[r] = conform(value, schema) if isinstance(schema, dict) else value
+    return arguments
 
 
 def _by_step(failures: list[dict]) -> dict[str, list[dict]]:

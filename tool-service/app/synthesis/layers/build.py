@@ -51,28 +51,16 @@ class BuildLoopLayer(Layer):
         last_signature = None
         budget = max(1, int(settings.TOOL_SYNTHESIS_MAX_ATTEMPTS))
         out_of_time = False
-        first_attempt = 1
+        seeded: Optional[Verdict] = None
 
         if getattr(settings, "SYNTHESIS_AGENT_LOOP", False):
             # 5.6: the model writes and tests the module itself; its answer is
-            # attempt 1, judged by the same gate. Failing that, the classic
-            # loop repairs from it.
+            # attempt 1, judged by the same gate and, when it fails, handled like
+            # any other attempt (a wrong example goes to the arbiter, a broken
+            # sandbox stops the job, the rest is repaired below).
             seeded = self._agent_session(ctx, system["content"], task)
-            if seeded is not None:
-                verdict = seeded
-                if verdict.ok:
-                    metrics.observe("synthesis.attempts", 1)
-                    ctx.verdict = verdict
-                    return next(ctx)
-                first_attempt = 2
-                mode = "repair"
-                last_signature = verdict.signature()
-                messages = messages + [
-                    {"role": "assistant", "content": ctx.candidate.code},
-                    {"role": "user", "content": repair_prompt.repair_request(spec, verdict)},
-                ]
 
-        for attempt in range(first_attempt, budget + 1):
+        for attempt in range(1, budget + 1):
             # A first failure always gets its repair: one slow model call can use
             # the whole budget, and a build was failed after a single attempt
             # whose fix needed only one more pass.
@@ -81,30 +69,33 @@ class BuildLoopLayer(Layer):
                 ctx.emit("budget", "wall-clock budget exhausted")
                 break
 
-            role = _ROLE_BY_MODE[mode]
-            ctx.emit(mode, f"attempt {attempt}/{budget}: asking the model ({role})")
-            try:
-                text, model = llm.complete(role, messages)
-            except llm.LLMUnavailable as e:
-                metrics.incr("synthesis.fault.transport")
-                return ctx.finish("failed", f"Code model unavailable: {e}", fault="transport",
-                                  report=_report(ctx))
-            code = strip_fences(text)
-            if not code.strip():
-                verdict = Verdict(False, "static", "The model returned no code.", fault="code")
+            if attempt == 1 and seeded is not None:
+                verdict = seeded  # the session's module: already verified, recorded and announced
             else:
-                started = time.monotonic()
-                verdict = verify_candidate(spec, profile, plan, code)
-                metrics.observe("synthesis.verify.seconds", time.monotonic() - started)
+                role = _ROLE_BY_MODE[mode]
+                ctx.emit(mode, f"attempt {attempt}/{budget}: asking the model ({role})")
+                try:
+                    text, model = llm.complete(role, messages)
+                except llm.LLMUnavailable as e:
+                    metrics.incr("synthesis.fault.transport")
+                    return ctx.finish("failed", f"Code model unavailable: {e}", fault="transport",
+                                      report=_report(ctx))
+                code = strip_fences(text)
+                if not code.strip():
+                    verdict = Verdict(False, "static", "The model returned no code.", fault="code")
+                else:
+                    started = time.monotonic()
+                    verdict = verify_candidate(spec, profile, plan, code)
+                    metrics.observe("synthesis.verify.seconds", time.monotonic() - started)
 
-            ctx.candidate.code = verdict.repaired_code or code
-            ctx.candidate.model_used = model
-            ctx.candidate.record(attempt, verdict, mode)
-            self._track_best(ctx, verdict)
-            ctx.emit("verify", _summary(verdict),
-                     {"attempt": attempt, "stage": verdict.stage, "ok": verdict.ok,
-                      "fault": verdict.fault, "passed": verdict.cases_passed,
-                      "total": len(verdict.cases)})
+                ctx.candidate.code = verdict.repaired_code or code
+                ctx.candidate.model_used = model
+                ctx.candidate.record(attempt, verdict, mode)
+                self._track_best(ctx, verdict)
+                ctx.emit("verify", _summary(verdict),
+                         {"attempt": attempt, "stage": verdict.stage, "ok": verdict.ok,
+                          "fault": verdict.fault, "passed": verdict.cases_passed,
+                          "total": len(verdict.cases)})
 
             if verdict.ok:
                 metrics.observe("synthesis.attempts", attempt)
@@ -211,7 +202,8 @@ class BuildLoopLayer(Layer):
             result = agent_loop.run_session(
                 system=system, task=task,
                 verify=agent_loop.verify_tool(spec, profile, plan),
-                run_cases=agent_loop.run_cases_tool(),
+                run_cases=agent_loop.run_cases_tool(spec),
+                deadline=ctx.deadline,
                 emit=ctx.emit)
         except Exception as e:  # noqa: BLE001 — an option; the classic loop still runs
             metrics.incr("synthesis.agent_loop.error")
@@ -312,31 +304,57 @@ class BuildLoopLayer(Layer):
         if ctx.reference_outputs is not None:
             return ctx.reference_outputs or None
         ctx.reference_outputs = {}
-        ctx.emit("arbitrate", "code and a worked example disagree — writing an independent "
-                              "reference implementation to decide which is wrong")
-        try:
-            text, model = llm.complete("arbiter", [
-                {"role": "system", "content": prompt_registry.text("oracle.system", oracle_prompt.SYSTEM)},
-                {"role": "user", "content": oracle_prompt.user(ctx.spec)},
-            ])
-        except Exception as e:  # noqa: BLE001
-            ctx.arbitration.append({"outcome": "unavailable", "error": str(e)[:300]})
+        if ctx.reference_code is None:
+            ctx.emit("arbitrate", "code and a worked example disagree — writing an independent "
+                                  "reference implementation to decide which is wrong")
+        code = write_reference(ctx)
+        if not code:
             return None
-        static = verify_static(strip_fences(text))
-        if not static.ok:
-            ctx.arbitration.append({"outcome": "reference_invalid", "error": static.diagnostic[:300]})
-            return None
-        cases = [{"id": f"example_{i}", "kwargs": ex.input, "repeat": False}
-                 for i, ex in enumerate(ctx.spec.examples, 1)]
-        run = run_in_sandbox(static.repaired_code, cases, SandboxOptions(block_network=True))
-        for entry in run.results:
-            if entry.get("raised") or not entry.get("serialisable", True):
-                continue
-            result = entry.get("result")
-            if isinstance(result, dict) and result.get("status") == "success" and "data" in result:
-                result = result["data"]
-            ctx.reference_outputs[entry["id"]] = result
+        ctx.reference_outputs = {
+            k: v["data"] for k, v in run_reference(code, [ex.input for ex in ctx.spec.examples],
+                                                   "example").items()}
         return ctx.reference_outputs or None
+
+
+def write_reference(ctx: SynthesisContext) -> str:
+    """An independent implementation of the specification, written once per job by
+    a model that never sees the candidate. "" when there is none to be had."""
+    if ctx.reference_code is not None:
+        return ctx.reference_code
+    ctx.reference_code = ""
+    try:
+        text, _model = llm.complete("arbiter", [
+            {"role": "system", "content": prompt_registry.text("oracle.system", oracle_prompt.SYSTEM)},
+            {"role": "user", "content": oracle_prompt.user(ctx.spec)},
+        ])
+    except Exception as e:  # noqa: BLE001
+        ctx.arbitration.append({"outcome": "unavailable", "error": str(e)[:300]})
+        return ""
+    static = verify_static(strip_fences(text))
+    if not static.ok:
+        ctx.arbitration.append({"outcome": "reference_invalid", "error": static.diagnostic[:300]})
+        return ""
+    ctx.reference_code = static.repaired_code or strip_fences(text)
+    return ctx.reference_code
+
+
+def run_reference(code: str, inputs: list[dict], prefix: str) -> dict[str, dict]:
+    """``{"<prefix>_<n>": {"data", "error"}}`` for each input the reference answers.
+    ``error``: it refused the input (an error envelope)."""
+    if not inputs:
+        return {}
+    cases = [{"id": f"{prefix}_{i}", "kwargs": kw, "repeat": False} for i, kw in enumerate(inputs, 1)]
+    run = run_in_sandbox(code, cases, SandboxOptions(block_network=True))
+    out = {}
+    for entry in run.results:
+        if entry.get("raised") or not entry.get("serialisable", True):
+            continue
+        result = entry.get("result")
+        refused = isinstance(result, dict) and result.get("status") == "error"
+        if isinstance(result, dict) and result.get("status") == "success" and "data" in result:
+            result = result["data"]
+        out[entry["id"]] = {"data": result, "error": refused}
+    return out
 
 
 class _Ruling:
@@ -389,6 +407,8 @@ def _report(ctx: SynthesisContext) -> dict:
     """What the job learned — stored on the version and returned to the caller."""
     from dataclasses import asdict
 
+    from app.synthesis.rule_tests import coverage
+
     verdict = ctx.verdict or ctx.best_verdict
     return {
         "history": ctx.candidate.history(),
@@ -400,6 +420,8 @@ def _report(ctx: SynthesisContext) -> dict:
         "weak_plan": bool(ctx.plan and ctx.plan.weak),
         "arbitration": ctx.arbitration,
         "corrected_examples": ctx.corrections,
+        # Per rule the user stated: proven by its own tests, failed, or unproven and why.
+        "rules": coverage(ctx),
         # The hash of the spec as requested, before any example correction, so
         # the same request is recognised and reused later.
         "request_hash": ctx.spec_hash,

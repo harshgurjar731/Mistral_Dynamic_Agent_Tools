@@ -36,6 +36,7 @@ from app.build_prereqs.models import METADATA_KEY, PrereqItem, summary
 from app.core.context import PipelineContext
 from app.core.layer import Layer, NextFn
 from app.core.stages import keep_across_rewinds
+from app.requirements import ledger
 from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
@@ -129,7 +130,8 @@ class BuildPrerequisitesLayer(Layer):
         """``(user prompt, known step ids, what is being built)``."""
         if self.stage == "workflow":
             spec = ctx.workflow_spec
-            return (analysis.workflow_user_prompt(goal_text(spec), spec.capabilities),
+            return (analysis.workflow_user_prompt(goal_text(spec), spec.capabilities)
+                    + ledger.block(ctx, "all", quotes=True, ask_refs=False),
                     {c.id for c in spec.capabilities},
                     spec.workflow_name or "this workflow")
         if self.stage == "tool":
@@ -156,7 +158,9 @@ class BuildPrerequisitesLayer(Layer):
         try:
             items, reasoning = await analysis.analyse(
                 ctx.client, user=user, ask_information=bool(settings.PREREQ_ASK_FOR_INFORMATION),
-                known_steps=known_steps, ask_integrations=integrations)
+                known_steps=known_steps, ask_integrations=integrations,
+                requirements=({i["id"] for i in ledger.in_scope(ctx.workflow_spec)}
+                              if self.stage == "workflow" and ledger.active(ctx) else None))
         except Exception as e:  # noqa: BLE001 — a failed check must not block the build
             logger.warning("Build prerequisite analysis failed: %s", e)
             ctx.set_layer_summary(self.name, "Could not be checked — building without the "
@@ -198,6 +202,10 @@ class BuildPrerequisitesLayer(Layer):
         self._record(ctx, items, reasoning, choice, asked=asked)
         if choice in ("cancel", "stop"):
             return await self._stop(ctx, items, choice, next)
+        if self.stage == "workflow":
+            clarified = ledger.clarify(ctx.workflow_spec, items)
+            if clarified:
+                ctx.emit("status", f"{len(clarified)} requirement(s) made exact before building")
         if integrations and self.stage == "workflow":
             from app.build_prereqs import apply
 

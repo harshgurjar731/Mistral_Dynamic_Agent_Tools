@@ -165,6 +165,11 @@ class SynthesisSpec:
     #: the generator, the reference implementation and the test planner, so a
     #: number or boundary the user stated is not lost in the author's paraphrase.
     requirements: list[dict] = field(default_factory=list)
+    #: Where the code sits in its workflow: what the step is for, what the steps
+    #: before it send, what the steps after it read. Background for the generator
+    #: only — the schemas, rules and tests say what is correct — so it is not part
+    #: of the specification's identity (:meth:`content_hash`).
+    workflow_context: str = ""
     #: "v2": ``run(**kwargs)``; "v3": ``run(inputs, ports)`` — no I/O but through
     #: ports, run in the isolated runner, no embedded data (design §5.4, §10.1).
     contract: Contract = "v2"
@@ -242,6 +247,7 @@ class SynthesisSpec:
             industry_knowledge=_industry(kw.get("industry_knowledge")),
             process_stage=str(kw.get("process_stage") or "").strip()[:PROCESS_STAGE_CHARS],
             requirements=_requirements(kw.get("requirements")),
+            workflow_context=str(kw.get("workflow_context") or "").strip()[:WORKFLOW_CONTEXT_CHARS],
             contract=contract,
             ports=ports,
             constants=[c for c in (kw.get("constants") or []) if isinstance(c, dict) and c.get("name")]
@@ -459,12 +465,14 @@ def _regressions(raw) -> list[dict]:
 
 #: Upper bound on the process stage text (the backend sends at most 6000).
 PROCESS_STAGE_CHARS = 8000
+#: Upper bound on the workflow context (the backend sends at most 6000).
+WORKFLOW_CONTEXT_CHARS = 8000
 
 _INDUSTRY_KEYS = {"ref": 40, "title": 200, "category": 40, "force": 20, "body": 1200,
                   "jurisdiction": 24, "as_of": 20, "path": 200}
 
 
-_REQUIREMENT_KEYS = {"id": 80, "type": 24, "text": 500, "quote": 500}
+_REQUIREMENT_KEYS = {"id": 80, "type": 24, "text": 500, "quote": 500, "clarification": 500}
 
 
 def _requirements(raw) -> list[dict]:

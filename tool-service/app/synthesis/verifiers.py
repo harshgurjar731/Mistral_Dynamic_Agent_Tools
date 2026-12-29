@@ -309,7 +309,7 @@ def validate_against(schema: dict, value: Any) -> Optional[str]:
 
 #: Most fundamental first: the stage a verdict reports is the first of these
 #: that any case failed at.
-_STAGE_ORDER = ("contract", "output_schema", "example_mismatch", "truncated", "negative", "determinism")
+_STAGE_ORDER = ("contract", "output_schema", "example_mismatch", "rule", "truncated", "negative", "determinism")
 
 
 def _envelope_problem(result: Any) -> Optional[str]:
@@ -387,6 +387,12 @@ def evaluate_case(spec: SynthesisSpec, case: TestCase, entry: Optional[dict],
 
         if status == "success" and case.expected is not None:
             mismatch = values_match(case.expected, result.get("data"))
+            if mismatch and case.requirement:
+                rule = next((r.get("text") for r in spec.requirements if r.get("id") == case.requirement), "")
+                return CaseReport(ok=False, actual=result.get("data"),
+                                  detail=f"breaks rule [{case.requirement}] {rule} — {mismatch}"
+                                         + (f". Why: {case.note}" if case.note else ""),
+                                  **base), "rule"
             if mismatch:
                 return CaseReport(ok=False, actual=result.get("data"),
                                   detail=f"output differs from the worked example — {mismatch}",
@@ -600,8 +606,9 @@ def review_problems(spec: SynthesisSpec, code: str, complete=None) -> list[str]:
 
 
 def verify_candidate(spec: SynthesisSpec, profile: "CodeProfile", plan: TestPlan,
-                     code: str) -> Verdict:
-    """The whole ladder. The returned verdict's ``repaired_code`` is the code
+                     code: str, *, review: bool = True) -> Verdict:
+    """The whole ladder (``review=False``: without the second model's reading, for a
+    writer checking its own draft). The returned verdict's ``repaired_code`` is the code
     that was actually tested (formatted and lint-fixed)."""
     from app.config import settings
 
@@ -641,7 +648,7 @@ def verify_candidate(spec: SynthesisSpec, profile: "CodeProfile", plan: TestPlan
                                "The same input gave a different answer in a second process (hash "
                                "seed changed) — do not depend on set or dict order, ids, or the clock:\n"
                                + "\n".join(diffs[:5]), fault="code", repaired_code=tested, cases=verdict.cases)
-    if getattr(settings, "VERIFY_REVIEW", False):
+    if review and getattr(settings, "VERIFY_REVIEW", False):
         defects = review_problems(spec, tested)
         if defects:
             return Verdict(False, "review", "A second reading found defects the tests miss:\n"

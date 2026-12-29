@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 import type { RevisionSuggestion, WorkflowRevision } from "@/types";
 import { cn } from "@/lib/utils";
-import { AssistantTurn, PendingTurn, UserTurn } from "./RevisionMessages";
+import { AssistantShell, AssistantTurn, PendingTurn, UserTurn } from "./RevisionMessages";
+import { ProblemCard } from "./TurnDetails";
 import { RefineRunTurn } from "./FixPlanProgress";
 import type { WorkflowRefine } from "./useWorkflowRefine";
 
@@ -43,7 +44,7 @@ export function RefineConversation({
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const { revisions, pending, propose, apply, discard, focus, toggleFocus, suggestions } = refine;
-  const { refineRunId, refineInstruction, refineFocus } = refine;
+  const { refineRunId, refineInstruction, refineFocus, revisionsError, unanswered } = refine;
 
   const last = revisions[revisions.length - 1];
   const awaitingAnswer = !pending && last?.status === "needs_clarification";
@@ -52,7 +53,7 @@ export function RefineConversation({
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [revisions.length, pending, last?.status, refineRunId]);
+  }, [revisions.length, pending, last?.status, refineRunId, unanswered]);
 
   // Grow with the text, up to a cap.
   useEffect(() => {
@@ -116,7 +117,21 @@ export function RefineConversation({
             <div className="shimmer ml-auto h-10 w-3/4 rounded-2xl border border-border/50" />
             <div className="shimmer h-24 w-full rounded-2xl border border-border/50" />
           </div>
-        ) : revisions.length === 0 && !pending ? (
+        ) : revisionsError ? (
+          <AssistantShell className="border-red/25">
+            <div className="px-4 py-3">
+              <ProblemCard
+                problem={{
+                  kind: "conversation",
+                  title: "The conversation could not be loaded",
+                  message: revisionsError,
+                  retry: true,
+                }}
+                onRetry={refine.reloadRevisions}
+              />
+            </div>
+          </AssistantShell>
+        ) : revisions.length === 0 && !pending && !unanswered && !refineRunId ? (
           <EmptyConversation suggestions={suggestions} onPick={(p) => setDraft(p)} />
         ) : (
           revisions.map((rev, i) => (
@@ -143,6 +158,27 @@ export function RefineConversation({
             </div>
           ))
         )}
+        {unanswered && !busy ? (
+          <div className="space-y-4">
+            {unanswered.instruction ? (
+              <UserTurn instruction={unanswered.instruction} focus={unanswered.focus} />
+            ) : null}
+            <AssistantShell className="border-red/25">
+              <div className="px-4 py-3">
+                <ProblemCard
+                  problem={{
+                    kind: "not_answered",
+                    title: "This request was not completed",
+                    message: unanswered.message,
+                    next_step: "Nothing was changed. Try again.",
+                    retry: Boolean(unanswered.instruction),
+                  }}
+                  onRetry={() => send(unanswered.instruction)}
+                />
+              </div>
+            </AssistantShell>
+          </div>
+        ) : null}
         {pending && !refineRunId ? (
           <div className="space-y-4">
             <UserTurn instruction={pending.instruction} focus={pending.focus} />

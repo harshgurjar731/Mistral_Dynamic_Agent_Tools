@@ -97,6 +97,7 @@ class RevisionDiffLayer(RevisionStepLayer):
     detail = "Lists every step, link and input the change adds, removes or edits."
 
     async def process(self, ctx: PipelineContext, next):
+        from app.workflow_revisions import problems
         from app.workflow_revisions.diff import diff_definitions
 
         spec = ctx.revision_spec
@@ -104,6 +105,7 @@ class RevisionDiffLayer(RevisionStepLayer):
         if not spec.diff["changed"]:
             spec.status = "failed"
             ctx.error = "That would not change the workflow — it already works that way."
+            spec.problem = problems.make("no_change", ctx.error)
             ctx.set_layer_summary(self.name, "No change.")
             return await next(ctx)
 
@@ -144,21 +146,23 @@ class RevisionProposalLayer(Layer):
         return self.enabled and spec is not None and bool(spec.base)
 
     async def process(self, ctx: PipelineContext, next):
-        from app.workflow_revisions import store
-
-        from app.workflow_revisions import fix_plan
+        from app.workflow_revisions import fix_plan, problems, store
 
         spec = ctx.revision_spec
         status = spec.status
         if ctx.error and status == "proposed":
             status = "failed"
         spec.status = status
+        if status == "failed" and not spec.problem:
+            spec.problem = problems.from_context(ctx)
         if spec.plan:
             valid = bool((spec.validation or {}).get("valid"))
             errors = (spec.validation or {}).get("error_count", 0)
             if status == "proposed":
                 fix_plan.mark(ctx, spec, "validate", "completed" if valid else "failed",
-                              "Valid." if valid else f"{errors} error(s) remain — see the issues.")
+                              "Valid." if valid else f"{errors} error(s) remain: " + "; ".join(
+                                  str(i.get("message")) for i in spec.validation.get("issues") or []
+                                  if i.get("severity") == "error"))
                 fix_plan.mark(ctx, spec, "propose", "completed", "Ready for your review.")
             else:
                 for item in spec.plan:
@@ -178,12 +182,15 @@ class RevisionProposalLayer(Layer):
             clarification=spec.clarification or None,
             reasoning=spec.reasoning or None,
             operations=spec.operations,
-            notes=[*(o["note"] for o in spec.outcomes if not o["ok"]), *spec.notes],
+            notes=[*(o["note"] for o in spec.outcomes if not o["ok"]), *spec.dropped, *spec.notes],
             diff=spec.diff,
             validation=spec.validation,
             proposed_definition=spec.proposed if status == "proposed" else None,
             error=ctx.error if status == "failed" else None,
             plan=_plan_record(spec),
+            problem=spec.problem if status == "failed" else None,
+            diagnosis=fix_plan.diagnosis_record(spec),
+            proof=spec.proof,
         )
         spec.revision_id = record["id"]
         ctx.emit("revision_proposed", json.dumps({"id": record["id"], "status": status}))

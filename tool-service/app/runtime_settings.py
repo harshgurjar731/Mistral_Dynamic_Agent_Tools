@@ -105,10 +105,17 @@ DEFS: list[SettingDef] = [
                "Build each tool as one agent session: the model gets verify and run_cases tools "
                "and tests its own module before handing it in. The verifier stays the gate, and "
                "the usual repair loop carries on from the session's code when it fails. "
-               "Experimental: compare synthesis.agent_loop.* metrics before leaving it on.",
+               "Compare the two with the synthesis.agent_loop.* metrics.",
                type="bool", impact=_BUILD,
                used_in=("app/synthesis/agent_loop.py", "app/synthesis/layers/build.py"),
                advanced=True),
+    SettingDef("RULE_TESTS", "ts_synthesis", "Test every rule",
+               "Before an activity's code is written, a model that never sees the code writes a test "
+               "for every rule, formula, limit and exception the activity carries out. A test counts "
+               "only when an independent program computes the same answer. Rules with no such test "
+               "are reported by name. Costs two or three model calls per activity.",
+               type="bool", impact=_BUILD,
+               used_in=("app/synthesis/rule_tests.py",)),
     SettingDef("SYNTHESIS_AGENT_LOOP_TURNS", "ts_synthesis", "Agent session turns",
                "Model turns one agent build session may take (each may call verify or "
                "run_cases) before it must hand in its module.",

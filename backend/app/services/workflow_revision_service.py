@@ -65,7 +65,7 @@ def _layer_trace(ctx: PipelineContext) -> list[dict]:
         if event.event == "layer" and isinstance(event.data, dict):
             name = event.data.get("name")
             if event.data.get("state") in ("completed", "skipped", "failed"):
-                trace[name] = {k: event.data.get(k) for k in ("name", "state", "summary", "ms")}
+                trace[name] = {k: event.data.get(k) for k in ("name", "state", "summary", "ms", "error")}
     manifest = {layer["name"]: layer["label"] for layer in _manifest()}
     return [{**row, "label": manifest.get(row["name"], row["name"])} for row in trace.values()]
 
@@ -90,8 +90,10 @@ async def propose(client: Any, workflow_name: str, *, instruction: str = "",
     ``operations`` given directly (a remove or move chosen in the UI) skip the
     model; everything else — validation, diff, review — is the same.
     """
+    import uuid
+
     from app.layers import revision_pipeline
-    from app.workflow_revisions import store
+    from app.workflow_revisions import problems, turn_log
 
     await asyncio.to_thread(_get_workflow, workflow_name)
     if not instruction.strip() and not operations:
@@ -107,16 +109,70 @@ async def propose(client: Any, workflow_name: str, *, instruction: str = "",
         execution_id=execution_id,
     )
     ctx = PipelineContext(query=spec.instruction, client=client, stream=event_queue is not None)
-    if event_queue is not None:
-        # A background run: every layer, the fix plan and its progress stream live.
-        ctx.event_queue = event_queue
+    # Every layer, the fix plan and its progress go through the log to the run
+    # that streams them (when there is one).
+    ref = str(getattr(event_queue, "id", "") or uuid.uuid4().hex)[:8]
+    log = turn_log.TurnLog(workflow_name, ref, event_queue)
+    ctx.event_queue = log
     ctx.revision_spec = spec
-    await revision_pipeline.execute(ctx)
+    log.say("info", f"started: {spec.instruction[:200]!r}"
+                    + (f", fixing run {execution_id}" if execution_id else ""))
+    token = turn_log.start(log)
+    try:
+        await revision_pipeline.execute(ctx)
+        if not spec.revision_id:
+            # The chain ended before the layer that records the turn (a refused model,
+            # an unreachable server, no local definition).
+            await _record_failure(ctx, spec.problem or problems.from_context(ctx))
+    except asyncio.CancelledError:
+        log.say("warning", "stopped before it finished")
+        await asyncio.shield(_finish(ctx, log, problems.make(
+            "stopped", "This request was stopped before it finished.")))
+        raise
+    except Exception as e:  # noqa: BLE001 — the person asked; they get an answer, not silence
+        logger.exception("Refine with AI crashed on '%s'", workflow_name)
+        where = next((r["label"] for r in reversed(_layer_trace(ctx)) if r.get("state") == "failed"), None)
+        problem = problems.make("internal", (f"While working on “{where}”: " if where else "")
+                                + f"{type(e).__name__}: {e}")
+        log.say("error", problem["message"])
+        return await _finish(ctx, log, problem)
+    finally:
+        turn_log.stop(token)
+    return await _finish(ctx, log)
 
-    if not spec.revision_id:
-        raise RevisionError(ctx.error or "The change could not be prepared.")
-    trace = _layer_trace(ctx)
-    revision = await asyncio.to_thread(store.update_revision, spec.revision_id, trace=trace)
+
+async def _record_failure(ctx: PipelineContext, problem: dict) -> None:
+    """Record a turn whose pipeline ended before its last layer."""
+    from app.workflow_revisions import fix_plan, problems, store
+
+    spec = ctx.revision_spec
+    spec.status, spec.problem = "failed", problem
+    ctx.error = ctx.error or problems.text(problem)
+    for item in spec.plan:
+        if item["status"] in ("pending", "in_progress"):
+            item["status"] = "skipped"
+    record = await asyncio.to_thread(
+        store.create_revision, spec.workflow_name, instruction=spec.instruction, origin=spec.origin,
+        focus_step_ids=spec.focus_step_ids, status="failed", base_hash=spec.base_hash,
+        error=ctx.error, problem=problem, diagnosis=fix_plan.diagnosis_record(spec),
+        plan=[{k: v for k, v in i.items() if k not in ("op_index", "fix_index")} for i in spec.plan])
+    spec.revision_id = record["id"]
+
+
+async def _finish(ctx: PipelineContext, log, problem: Optional[dict] = None) -> dict:
+    """Store the turn's trace and log, and return it as recorded."""
+    from app.workflow_revisions import problems, store
+
+    spec = ctx.revision_spec
+    if problem is not None and not spec.revision_id:
+        ctx.error = problems.text(problem)
+        await _record_failure(ctx, problem)
+    said = spec.problem and problems.text(spec.problem) or spec.clarification or spec.summary or ""
+    log.say("warning" if spec.status == "failed" else "info", f"ended {spec.status}: {said}")
+    revision = await asyncio.to_thread(store.update_revision, spec.revision_id, trace=_layer_trace(ctx),
+                                       log=log.rows)
+    if revision is None:
+        raise RevisionError(ctx.error or "The change could not be recorded.")
     return revision
 
 

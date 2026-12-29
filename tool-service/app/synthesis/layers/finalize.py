@@ -85,7 +85,8 @@ class PublishLayer(Layer):
             input_schema=ctx.spec.input_schema,
             output_schema=ctx.spec.output_schema,
             corrected_examples=ctx.corrections,
-            examples=[{"input": e.input, "output": e.output, "note": e.note} for e in ctx.spec.examples],
+            examples=[{"input": e.input, "output": e.output, "note": e.note,
+                       **({"provenance": e.provenance} if e.provenance else {})} for e in ctx.spec.examples],
             report={k: report[k] for k in ("history", "model", "weak_plan", "elapsed_seconds",
-                                            "warnings", "corrected_examples")},
+                                            "warnings", "corrected_examples", "rules")},
         )

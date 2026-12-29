@@ -36,6 +36,10 @@ _REVISION_JSON = {
     "proposed_definition": None,
     "trace": [],
     "plan": [],
+    "problem": None,
+    "diagnosis": None,
+    "proof": None,
+    "log": [],
 }
 
 # Versions kept per workflow: WORKFLOW_MAX_VERSIONS (Settings page). Older ones

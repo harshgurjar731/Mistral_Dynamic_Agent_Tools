@@ -65,6 +65,8 @@ class TestCase:
     #: Words that must appear in a successful answer's data: each ends one long
     #: input text the step passes on, so a missing one means it was cut short.
     must_keep: list[str] = field(default_factory=list)
+    #: The rule this case proves (``req:…``), for a rule test (rule_tests.py).
+    requirement: str = ""
 
 
 @dataclass

@@ -225,7 +225,13 @@ def env(monkeypatch, tmp_path):
 
     monkeypatch.setattr(wf_engine, "get_workflow", get_workflow)
     monkeypatch.setattr(wf_engine, "save_workflow", save_workflow)
+    async def nothing_recorded(*a, **kw):
+        return None
+
+    from app.workflow_revisions import proof
+
     monkeypatch.setattr(rule_validation, "validate_with_rules", structural_only)
+    monkeypatch.setattr(proof, "recorded", nothing_recorded)
     saved["claim_flow"] = WorkflowDefinition(**_linear())
     return saved
 
@@ -393,6 +399,7 @@ def test_model_failure_is_recorded_not_raised(env, monkeypatch):
     monkeypatch.setattr(decision, "decide", broken)
     rev = _run(svc.propose(None, "claim_flow", instruction="anything"))
     assert rev["status"] == "failed" and "could not be interpreted" in rev["error"]
+    assert "model down" in rev["error"], "the real error is in the answer"
 
 
 # ── Refine with AI as a planned fix (diagnosis, plan, code fix, live progress) ──
@@ -439,7 +446,7 @@ def test_a_failed_run_is_planned_and_the_activity_code_is_rebuilt(env, monkeypat
     async def diagnose(name, base, execution_id):
         assert execution_id == "exec-1"
         return {"execution_id": "exec-1", "status": "FAILED", "error": "name 'round' is not defined",
-                "failed_steps": [{"step_id": "assess", "step_type": "tool",
+                "failed_steps": [{"step_id": "assess", "step_type": "tool", "failure_kind": "design",
                                   "tool_name": "affordability_calculation", "tool_version": 2, "tool_id": 41,
                                   "error": "name 'round' is not defined", "input_preview": '{"cost": 185000}',
                                   "code": "def affordability_calculation(cost):\n    return round(cost)"}]}
@@ -469,7 +476,10 @@ def test_a_failed_run_is_planned_and_the_activity_code_is_rebuilt(env, monkeypat
     assert assess["config"]["tool_version"] == 3
     # The plan: one workflow edit, one code fix (the unknown activity dropped), then the checks.
     assert [(i["kind"], i["status"]) for i in rev["plan"]] == [
-        ("workflow", "completed"), ("code", "completed"), ("check", "completed"), ("check", "completed")]
+        ("workflow", "completed"), ("code", "completed"), ("check", "completed"),
+        ("check", "skipped"),       # trying the fix: this run's recorded values cannot be read
+        ("check", "completed")]
+    assert rev["proof"]["status"] == "not_tried" and "could not be read" in rev["proof"]["reason"]
     assert rev["plan"][1]["version"] == 3
     # Progress streamed live: the plan was re-published as items changed.
     names = [e.event for e in queue.events]

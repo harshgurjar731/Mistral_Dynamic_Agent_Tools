@@ -60,6 +60,10 @@ class PrereqItem:
     #: this key is built as code.
     integration: str = ""
 
+    #: An information item that clarifies one of the user's requirements: its id
+    #: (``req:…``). The answer is kept with the requirement (ledger.clarify).
+    requirement: str = ""
+
     # ── integration items ──
     #: Connectors that could serve it, best first: {id, name, title, description,
     #: is_authenticated, is_directory, match}.

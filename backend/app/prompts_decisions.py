@@ -1830,6 +1830,21 @@ cannot be cleared without going beyond the instruction, leave it and say why
 in "reasoning".
 """
 
+# The proof round: the fix was applied and the failed step run again on the
+# values it had failed on. Added after REVISION_REPAIR_ADDENDUM.
+REVISION_PROOF_ADDENDUM = """
+
+## Your fix was tried, and the step still fails
+The failed step was run again, with exactly the values it had in the failed run,
+on the workflow with your changes. "the_failed_step_run_again_with_your_fix"
+says where it stopped and the error it gave. That error is a fact: your first
+explanation of the cause was wrong or incomplete.
+Work out the cause again from the new error. "operations" is the complete
+corrected list, as above. "code_fixes" lists only code that must change again —
+each is rebuilt on top of the version already built. Do not repeat a change that
+was already made and did not help.
+"""
+
 
 # ── Sandbox contracts ───────────────────────────────────────────────────────
 # Condition and transform code run in the restricted scope defined once in

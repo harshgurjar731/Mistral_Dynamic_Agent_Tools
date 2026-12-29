@@ -17,6 +17,11 @@ What it records for later layers, keyed by capability id:
     metadata["activity_versions"]      → version number  (steps pin it)
     metadata["activity_requirements"]  → the requirement (runtime recovery)
     metadata["build_issues"]           → validation issues (finalize layer)
+    metadata["activity_rules"]         → per rule: proven by a test, or not and why
+
+Activities are built in the order data flows (``BUILD_IN_ORDER``). As soon as
+the ones before it are built they are run on the example runs, and the next is
+written knowing what they really returned, and must run on it.
 
 Building is tried properly first: an activity that fails is built once more,
 on its own, before giving up. Every new build is smoke-tested by the pipeline
@@ -71,6 +76,8 @@ HANDED_TO_AGENT_KEY = "handed_to_agent"
 #: Statuses a second attempt cannot change.
 _FINAL_FAILURES = ("blocked",)
 
+#: Capability id → what its build proved about each rule it carries out.
+ACTIVITY_RULES_KEY = "activity_rules"
 #: Metadata key: the ids of the steps no activity could be built for.
 ACTIVITY_UNBUILT_KEY = "activity_unbuilt"
 
@@ -90,7 +97,7 @@ class ActivityGapLayer(WorkflowStepLayer):
     writes = ("capabilities.activity", "inventory.activities", "meta.activity_bindings",
               "meta.activity_versions", "meta.activity_requirements", "meta.activity_tool_ids",
               "meta.activity_built", "meta.activity_unbuilt", "meta.activity_build_stats", "meta.handed_to_agent",
-              "meta.example_corrections")
+              "meta.example_corrections", "meta.activity_rules")
     appends = ("meta.build_issues", "meta.created", "meta.process_usage", "meta.industry_usage")
     label = "Resolve activities"
     detail = (
@@ -147,7 +154,7 @@ class ActivityGapLayer(WorkflowStepLayer):
                 origin="workflow",
                 intent=cap.purpose,
                 name_hint=cap.name,
-                goal=goal_text(spec),
+                goal=goal_text(spec, capability_id=cap.id),
                 capability={"id": cap.id, "name": cap.name, "purpose": cap.purpose,
                             "inputs": cap.inputs, "outputs": cap.outputs},
                 upstream=upstream,
@@ -166,6 +173,7 @@ class ActivityGapLayer(WorkflowStepLayer):
                 # Contract v3: a step on a linked database whose SQL could not be
                 # written reaches it through ports — never with a credential.
                 ports=_ports(ctx, cap.id),
+                workflow_context=workflow_context(spec, cap),
             ))
 
         from app.core.stages import emit_sublayer
@@ -191,14 +199,16 @@ class ActivityGapLayer(WorkflowStepLayer):
         # In dependency order: an activity that consumes another's output is
         # authored after it, shown its real output schema, so the two agree on
         # field names and nesting instead of each assuming its own.
-        waves = activity_waves(activity_caps, spec.capabilities)
-        if needs and all(n.contract.get("input_schema") or n.contract.get("output_schema") for n in needs):
-            # The data contract already fixes every activity's fields, so nothing
-            # has to wait for another's authored schema: all are built at once.
-            # (Four sequential stages took most of a 70-minute build.)
+        waves = activity_waves(activity_caps, with_data_dependencies(spec))
+        in_order = bool(getattr(settings, "BUILD_IN_ORDER", True))
+        if not in_order and needs and all(n.contract.get("input_schema") or n.contract.get("output_schema") for n in needs):
+            # BUILD_IN_ORDER off: the data contract already fixes every activity's
+            # fields, so all are built at once — faster, and disagreements are
+            # found by the chain check after the build.
             waves = [0] * len(needs)
         resolutions: list = [None] * len(needs)
         wave_ids = sorted(set(waves))
+        real = RealOutputs(ctx, activity_caps, needs) if in_order and len(wave_ids) > 1 else None
         for n, wave in enumerate(wave_ids):
             at = [i for i, w in enumerate(waves) if w == wave]
             share_upstream_schemas(needs, at, activity_caps, resolutions)
@@ -210,6 +220,9 @@ class ActivityGapLayer(WorkflowStepLayer):
                                              code_check=code_check)
             for i, resolution in zip(at, built):
                 resolutions[i] = resolution
+            if real is not None and n + 1 < len(wave_ids):
+                later = [i for i, w in enumerate(waves) if w > wave]
+                await real.share(resolutions, later)
 
         # How the builds went, for the planner benchmark and the run report.
         stats = ctx.metadata["activity_build_stats"] = {
@@ -324,6 +337,7 @@ class ActivityGapLayer(WorkflowStepLayer):
                     versions[cap.id] = resolution.version
                 # The version's id, for a rebuild after the chain check, and
                 # whether this plan made it (a shared, reused one is not rebuilt).
+                _note_rules(ctx, cap, resolution, build_issues)
                 if resolution.tool_id is not None:
                     ctx.metadata.setdefault(ACTIVITY_TOOL_IDS_KEY, {})[cap.id] = resolution.tool_id
                 if resolution.created or resolution.status == "built":
@@ -353,6 +367,8 @@ class ActivityGapLayer(WorkflowStepLayer):
                         "required": list((req.input_schema or {}).get("required") or []) if req else [],
                         "outputs": list(((resolution.output_schema or {}).get("properties") or {}).keys()),
                         "examples": len(req.examples) if req else 0,
+                        "rules_proven": sum(1 for r in resolution.rules if r.get("status") == "proven"),
+                        "rules_total": len(resolution.rules),
                     })
                 continue
 
@@ -454,6 +470,121 @@ def hand_to_agent(ctx: PipelineContext, cap, resolution) -> bool:
     ctx.emit("status", f"'{cap.name}' could not be built as code — an agent will do it")
     logger.warning("Capability '%s' handed to an agent: %s", cap.id, getattr(resolution, "message", ""))
     return True
+
+
+#: How much of a really returned record the code writer is shown.
+_SAMPLE_CHARS = 1500
+
+
+def workflow_context(spec, cap) -> str:
+    """Where ``cap`` sits, for the model that writes its code: what the workflow and
+    the step are for, what the steps before it send, what the steps after it need."""
+    goal = str(getattr(spec, "goal_summary", "") or spec.goal or "").strip()
+    linked = {c.id: set(c.depends_on) for c in with_data_dependencies(spec)}
+    before = [c for c in spec.capabilities if c.id in linked.get(cap.id, ()) and c.id != cap.id]
+    after = [c for c in spec.capabilities if cap.id in linked.get(c.id, ()) and c.id != cap.id]
+    lines = [f"The workflow: {goal[:600]}", f"This step: {cap.name} — {(cap.purpose or '')[:400]}"]
+    lines += [f"Before it: {c.name} ({c.kind}) — {(c.purpose or '')[:200]} Sends: "
+              f"{', '.join(map(str, c.outputs or [])) or 'its record'}." for c in before[:8]]
+    lines += [f"After it: {c.name} ({c.kind}) — {(c.purpose or '')[:200]} Reads: "
+              f"{', '.join(map(str, c.inputs or [])) or 'this output'}." for c in after[:8]]
+    return "\n".join(lines)
+
+
+def with_data_dependencies(spec) -> list:
+    """The capabilities with every step whose record they read among their
+    dependencies — the plan's own ``depends_on`` can leave one out."""
+    from types import SimpleNamespace
+
+    from app.layers.workflow.data_contract_layer import contract_of
+
+    contract = contract_of(spec) or {}
+    records, bindings = contract.get("records") or {}, contract.get("bindings") or {}
+    out = []
+    for cap in spec.capabilities:
+        reads = [(records.get(r) or {}).get("origin") for r in (bindings.get(cap.id) or {}).get("consumes") or []]
+        out.append(SimpleNamespace(id=cap.id, depends_on=list(dict.fromkeys(
+            list(cap.depends_on or []) + [r for r in reads if r and r != cap.id]))))
+    return out
+
+
+class RealOutputs:
+    """Runs what is built so far on the example runs, for the steps built next.
+
+    The planned records were written by a model; what an activity returns is a
+    fact. Each later step gets it twice: as inputs its code must run on without
+    error, and as a sample its writer can read. Its worked examples stay the
+    approved runs. Best effort: when nothing can be run, the steps are built from
+    the plan alone, and the chain check after the build still compares them all.
+    """
+
+    def __init__(self, ctx: PipelineContext, activity_caps: list, needs: list):
+        from types import SimpleNamespace
+
+        from app.layers.workflow.chain_check_layer import ChainRunner
+
+        self.ctx, self.caps, self.needs = ctx, activity_caps, needs
+        self.view = SimpleNamespace(workflow_spec=ctx.workflow_spec, metadata={})
+        self.runner = ChainRunner(self.view)
+        self.contexts = [n.workflow_context for n in needs]
+
+    async def share(self, resolutions: list, later: list[int]) -> None:
+        import copy
+
+        from app.layers.workflow.chain_check_layer import apply_corrections
+
+        runs = self.ctx.metadata.get(SCENARIO_BLUEPRINT_KEY) or []
+        done = [(cap, need, r) for cap, need, r in zip(self.caps, self.needs, resolutions)
+                if r is not None and r.status in ("built", "reused") and r.version is not None]
+        if not runs or not done:
+            return
+        try:
+            spec = self.ctx.workflow_spec
+            self.view.metadata = {
+                "activity_bindings": {cap.id: r.name for cap, _, r in done},
+                "activity_versions": {cap.id: r.version for cap, _, r in done},
+                "activity_requirements": {cap.id: r.requirement.as_request() for cap, _, r in done
+                                          if r.requirement is not None}}
+            runs = copy.deepcopy(runs)
+            # A planned value a build's reference check corrected is not a wrong result.
+            apply_corrections(spec, runs, [
+                {**c, "step": cap.id} for cap, need, _ in done
+                for c in corrections_from(spec, cap.id, runs, need.examples)])
+            report = await self.runner.run(runs)
+        except Exception as e:  # noqa: BLE001 — a help, not a gate
+            logger.warning("Built activities could not be run for the next steps: %s", e)
+            return
+        shared = 0
+        for i in later:
+            inputs = self.runner.real_inputs(self.caps[i].id)
+            if not inputs:
+                continue
+            shared += 1
+            self.needs[i].real_inputs = inputs
+            sample = json.dumps(inputs[0], default=str)
+            self.needs[i].workflow_context = (
+                self.contexts[i] + "\nWhat it is really given, from a run of the activities already built"
+                + (" (start only)" if len(sample) > _SAMPLE_CHARS else "") + ": " + sample[:_SAMPLE_CHARS])
+        if shared:
+            self.ctx.emit("status", f"Ran what is built so far on the example runs: {shared} later "
+                                    f"activity(ies) will be written against its real output"
+                          + (f"; {len(report['failures'])} result(s) to check after the build"
+                             if report["failures"] else ""))
+
+
+def _note_rules(ctx: PipelineContext, cap, resolution, build_issues: list) -> None:
+    """Record which of the step's rules its build proved, and say which it did not."""
+    rules = list(getattr(resolution, "rules", None) or [])
+    if not rules:
+        return
+    ctx.metadata.setdefault(ACTIVITY_RULES_KEY, {})[cap.id] = rules
+    open_rules = [r for r in rules if r.get("status") != "proven"]
+    if open_rules:
+        build_issues.append({
+            "severity": "warning", "code": "activity.rules_unproven", "step_id": cap.id, "field": "tool_name",
+            "message": (f"{len(open_rules)} of {len(rules)} rule(s) in '{cap.name}' have no passing test of their "
+                        "own: " + "; ".join(f"\"{_short(r.get('text'), 120)}\" ({_short(r.get('reason'), 160)})"
+                                            for r in open_rules[:4]))[:900]})
 
 
 def activity_waves(activity_caps: list, capabilities: list) -> list[int]:

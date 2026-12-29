@@ -21,6 +21,9 @@ os.environ["MISTRAL_API_KEY"] = "test-key"
 os.environ["TOOL_MODEL_MAX_ATTEMPTS"] = "1"
 os.environ["TOOL_MODEL_RATE_LIMIT_ATTEMPTS"] = "1"   # no waiting out rate limits in tests
 os.environ["STRICT_ACTIVITY_SPEC"] = "true"
+# Both ask a model on their own; the tests about them switch them on with a scripted one.
+os.environ["SYNTHESIS_AGENT_LOOP"] = "false"
+os.environ["RULE_TESTS"] = "false"
 os.environ["RUNTIME_SETTINGS_PATH"] = os.path.join(_TMP, "runtime_settings.json")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

@@ -22,6 +22,7 @@ import logging
 from app.config import settings
 from app.core.context import PipelineContext
 from app.layers.workflow.base import WorkflowStepLayer
+from app.requirements import ledger
 from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
@@ -33,8 +34,9 @@ class WorkflowAgentRulesLayer(WorkflowStepLayer):
     """Choose optional agent rules for every agent the workflow will create."""
 
     name = "agent_rule_selection"
-    reads = ("capabilities.plan", "capabilities.agent")
+    reads = ("capabilities.plan", "capabilities.agent", "ledger")
     writes = ("capabilities.agent",)
+    appends = ("meta.requirement_usage",)
     label = "Choose rules for each agent"
     detail = "Decides which of your optional agent rules each new agent must follow."
 
@@ -70,14 +72,17 @@ class WorkflowAgentRulesLayer(WorkflowStepLayer):
                     tools=agent.tools or [],
                     connectors=agent.connectors or [],
                     libraries=agent.document_library_ids or [],
-                    requirements=json.dumps({"goal": goal_text(spec), "purpose": cap.purpose}),
+                    requirements=json.dumps({
+                        "goal": goal_text(spec, capability_id=cap.id), "purpose": cap.purpose}),
                 )
                 result = await select.select_rules(
                     ctx.client, "agent", subject, phase=f"rule selection ({cap.id})",
                     extra=process_knowledge.block(ctx, "rules", focus=cap.process_stage)
                     + guidance.block(ctx, "agent_rules", focus=cap.process_stage)
-                    + industry_pipeline.block(ctx, "agent_rules", focus=f"{cap.name} {cap.purpose}"),
+                    + industry_pipeline.block(ctx, "agent_rules", focus=f"{cap.name} {cap.purpose}")
+                    + ledger.block(ctx, "all", capability_id=cap.id, quotes=True),
                 )
+                ledger.record_refs(ctx, self.name, result)
                 process_knowledge.record_refs(ctx, self.name, result, target=cap.id)
                 guidance.record_refs(ctx, self.name, result, target=cap.id)
                 industry_pipeline.record_refs(ctx, self.name, result, target=cap.id)

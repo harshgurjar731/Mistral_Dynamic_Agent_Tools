@@ -626,6 +626,12 @@ DEFS: list[SettingDef] = [
                "code). Agent steps call the model, so each scenario costs one run.",
                type="bool", impact=("Workflow planning — verification",),
                used_in=("layers/workflow/verify_layers.py — WorkflowDryRunLayer",)),
+    SettingDef("BUILD_IN_ORDER", "build_checks", "Build activities in order",
+               "Build each activity after the ones whose data it reads, and write it against what "
+               "they really returned on the example runs. Off: build all activities at once — "
+               "faster for long chains, and steps that disagree are found after the build.",
+               type="bool", impact=("Tool & activity synthesis", "Workflow planning"),
+               used_in=("layers/workflow/tool_gap_layer.py — ActivityGapLayer",)),
     SettingDef("CHAIN_CHECK", "build_checks", "Check the activities together",
                "After the build, run the example runs through the built activities, each fed the "
                "real output of the ones before it, and rebuild one that gives the wrong result. "

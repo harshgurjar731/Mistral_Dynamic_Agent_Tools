@@ -2,9 +2,10 @@
 RevisionContextLayer — everything an instruction is interpreted against.
 
 No LLM call. Loads the stored definition (the base every later layer diffs
-against), what is wrong with it now, the earlier turns of the conversation,
-and — only when there is an instruction to interpret — the agents, activities
-and connectors a new or changed step may bind to.
+against), what is wrong with it now and the earlier turns of the conversation.
+``load_background`` — run by the diagnosis layer beside its own reading, only
+when there is an instruction to interpret — adds the agents, activities and
+connectors a new or changed step may bind to.
 """
 
 import asyncio
@@ -36,7 +37,7 @@ class RevisionContextLayer(Layer):
 
     async def process(self, ctx: PipelineContext, next: NextFn) -> PipelineContext:
         from app.services.workflow_engine.engine import get_workflow
-        from app.services.workflow_engine.validation import validate_workflow
+        from app.services.workflow_engine.rule_validation import validate_with_rules
         from app.workflow_revisions import store
 
         spec = ctx.revision_spec
@@ -51,18 +52,22 @@ class RevisionContextLayer(Layer):
 
         spec.base = definition_payload(definition)
         spec.base_hash = definition.semantic_hash()
+        spec.saved_at = getattr(definition, "updated_at", None)
         # The proposal's inputs are made accurate after every edit
         # (RevisionNormaliseLayer); the base gets the same pass, so the diff
         # shows what the edits changed and not that tidying.
         from app.layers.revision.repair_layer import finalise_inputs
 
         finalise_inputs(spec.base)
-        spec.base_issues = [i.model_dump() for i in validate_workflow(definition).issues]
-
-        history = await asyncio.to_thread(
-            store.list_revisions, spec.workflow_name, limit=_HISTORY_TURNS)
+        # The same checks the proposal gets (review_layers.validation_of). With the
+        # structural ones alone, every rule the workflow already broke counted as an
+        # error the edit introduced, and sent it to the repair rounds for nothing.
+        issues, history = await asyncio.gather(
+            validate_with_rules(definition, client=ctx.client),
+            asyncio.to_thread(store.list_revisions, spec.workflow_name, limit=_HISTORY_TURNS))
+        spec.base_issues = [i.model_dump() for i in issues.issues]
         spec.history = [
-            {k: r.get(k) for k in ("instruction", "status", "summary", "clarification")}
+            {k: r.get(k) for k in ("instruction", "status", "summary", "clarification", "error") if r.get(k)}
             for r in history
         ]
 
@@ -71,16 +76,28 @@ class RevisionContextLayer(Layer):
         known = {s["id"] for s in spec.base["steps"]}
         spec.focus_step_ids = [i for i in spec.focus_step_ids if i in known]
 
-        if not spec.operations_given:
-            spec.catalog = await _catalog(ctx)
-            await _load_process_knowledge(ctx, spec.workflow_name)
-
         ctx.set_layer_summary(
             self.name,
             f"{len(spec.base['steps'])} steps, {len(spec.base_issues)} open issue(s)"
             + (f", focused on {', '.join(spec.focus_step_ids)}" if spec.focus_step_ids else ""),
         )
         return await next(ctx)
+
+
+async def load_background(ctx: PipelineContext) -> None:
+    """What a new or changed step may use, and the knowledge the workflow was built with.
+
+    Read side by side, while the failed run is read (``RevisionDiagnosisLayer``).
+    The knowledge is a help: when it cannot be read the turn goes on without it."""
+    spec = ctx.revision_spec
+
+    async def knowledge() -> None:
+        try:
+            await _load_process_knowledge(ctx, spec.workflow_name)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Knowledge for '%s' could not be read; going on without it: %s", spec.workflow_name, e)
+
+    spec.catalog, _ = await asyncio.gather(_catalog(ctx), knowledge())
 
 
 async def _load_process_knowledge(ctx: PipelineContext, workflow_name: str) -> None:

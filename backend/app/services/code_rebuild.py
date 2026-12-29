@@ -32,7 +32,10 @@ _SPEC_FIELDS = ("name", "description", "purpose", "kind", "input_schema", "outpu
                 "regression_inputs",
                 # The industry's rules, the process stage's rules and the user's
                 # own requirements: a rebuild after a failure still follows them.
-                "industry_knowledge", "process_stage", "requirements")
+                "industry_knowledge", "process_stage", "requirements", "workflow_context",
+                # How the code reaches systems. Without these a step written against
+                # ports was rebuilt as code with no way to reach its database.
+                "contract", "ports", "constants")
 
 
 class RebuildError(ValueError):
@@ -74,7 +77,9 @@ def build_request(record: dict, *, error: str, comment: str,
         examples = [e for e in requirement.get("examples") or []
                     if isinstance(e, dict) and e.get("input") != failing_input]
         examples.append({"input": failing_input, "output": expected_output,
-                         "note": "Added from a failed run: the rebuilt version must produce this."})
+                         "note": "Added from a failed run: the rebuilt version must produce this.",
+                         # Stated by a person or an approved run, not by the model.
+                         "provenance": "approved"})
         requirement["examples"] = examples
     requirement["feedback"] = {
         "previous_code": record.get("source_code") or "",

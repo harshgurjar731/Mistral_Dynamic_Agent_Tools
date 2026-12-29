@@ -51,6 +51,8 @@ def user(spec: SynthesisSpec) -> str:
         + (("Process stage the function performs (decide outcomes by these conditions):\n"
             + spec.process_stage + "\n") if spec.process_stage else "")
         + (("The user's requirements the function carries out (exact numbers and boundaries):\n"
-            + "\n".join(common.requirement_lines(spec)) + "\n") if spec.requirements else "")
+            + "\n".join(common.requirement_lines(spec)) + "\n"
+            "When one of these says an input must be refused, return "
+            '{"status": "error", "message": "<the rule>"} for it.\n') if spec.requirements else "")
         + "\nAllowed imports: " + ", ".join(sorted(policy.ALLOWED_STDLIB)) + "\n"
     )

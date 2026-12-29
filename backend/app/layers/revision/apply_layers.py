@@ -12,7 +12,7 @@ import logging
 
 from app.core.context import PipelineContext
 from app.layers.revision.base import RevisionStepLayer
-from app.workflow_revisions import operations as ops
+from app.workflow_revisions import operations as ops, problems
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,7 @@ class RevisionApplyLayer(RevisionStepLayer):
             spec.status = "failed"
             reasons = "; ".join(f["note"] for f in failed) or "there was nothing to apply"
             ctx.error = f"None of the edits could be made: {reasons}"
+            spec.problem = problems.make("edits_failed", reasons)
         ctx.set_layer_summary(
             self.name,
             f"{result.applied} of {len(result.outcomes)} edit(s) applied"

@@ -50,6 +50,11 @@ class SynthesisContext:
     reference_outputs: Optional[dict] = None
     #: Worked examples G7 corrected: [{"case_id", "was", "now"}].
     corrections: list[dict] = field(default_factory=list)
+    #: The rules the code must be shown to follow (rule_tests.py), by id; a
+    #: ``reason`` says why one has no sound test.
+    rules: dict = field(default_factory=dict)
+    #: The reference implementation, written once per job ("" when it failed).
+    reference_code: Optional[str] = None
     review: Any = None
     #: Code that passed every test and check except the second-model reading
     #: (V9), and that reading's findings: kept when no attempt does better, and

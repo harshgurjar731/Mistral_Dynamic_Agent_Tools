@@ -78,10 +78,14 @@ class Settings(BaseSettings):
     PROMPT_REGISTRY_ALIAS: str = ""
     # 5.6: build as one agent session — the model calls verify / run_cases
     # itself before handing in its module. The verifier stays the gate, and the
-    # classic loop repairs from the session's code when it fails. Off until it
-    # beats the classic loop (metrics synthesis.agent_loop.*).
-    SYNTHESIS_AGENT_LOOP: bool = False
+    # classic loop repairs from the session's code when it fails. Compare the
+    # two through the metrics synthesis.agent_loop.*.
+    SYNTHESIS_AGENT_LOOP: bool = True
     SYNTHESIS_AGENT_LOOP_TURNS: int = 8
+    # A test for every rule an activity carries out, written before its code by
+    # a model that never sees the code, and held only where an independent
+    # reference implementation computes the same (app/synthesis/rule_tests.py).
+    RULE_TESTS: bool = True
     # 5.7: after an HTTP tool passes the own (network-blocked) sandbox, run it
     # once more for information: "docker" = a throw-away container with the
     # network on and its imports pip-installed. Empty = off. Never fails a build.

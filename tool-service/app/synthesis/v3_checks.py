@@ -188,6 +188,11 @@ def data_literal_problem(tree: ast.Module, spec, test_values: Iterable[Any]) -> 
         allowed_values |= _enum_values(port.get("output_schema") or {})
     allowed_values.update(str(p.get("ref")) for p in spec.ports or [])
 
+    # A code or date a rule itself states ("grade A1 gets…") belongs in the code.
+    stated = " ".join([spec.process_stage or "",
+                       *(f"{r.get('text')} {r.get('quote')} {r.get('clarification')}" for r in spec.requirements or []),
+                       *(str(i.get("body") or "") for i in spec.industry_knowledge or [])])
+
     parents: dict = {}
     for parent in ast.walk(tree):
         for child in ast.iter_child_nodes(parent):
@@ -207,6 +212,7 @@ def data_literal_problem(tree: ast.Module, spec, test_values: Iterable[Any]) -> 
                         "constants.")
 
     suspicious = {v.strip() for v in test_values if _identifying(v)} - allowed_values
+    suspicious = {v for v in suspicious if not re.search(rf"(?<!\w){re.escape(v)}(?!\w)", stated)}
     if suspicious:
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) \

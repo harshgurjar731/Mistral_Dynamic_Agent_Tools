@@ -22,7 +22,6 @@ import {
   Minus,
   PencilLine,
   Plus,
-  RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -37,6 +36,7 @@ import { formatRelative } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { LivePercent } from "@/components/activity/LiveProgress";
 import { FixPlanList } from "./FixPlanProgress";
+import { DiagnosisCard, ProblemCard, ProofCard, RemainingErrors, TurnLog } from "./TurnDetails";
 
 /* ── Shared bits ─────────────────────────────────────────────────────── */
 
@@ -315,7 +315,7 @@ function ValidationDelta({ validation }: { validation: RevisionValidation | null
     <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
       {validation.valid ? (
         <span className="inline-flex items-center gap-1 rounded-full border border-emerald/30 bg-emerald/10 px-2 py-0.5 font-medium text-emerald">
-          <ShieldCheck className="size-3" /> Runs cleanly
+          <ShieldCheck className="size-3" /> No setup errors
         </span>
       ) : (
         <span className="inline-flex items-center gap-1 rounded-full border border-red/30 bg-red/10 px-2 py-0.5 font-medium text-red">
@@ -388,6 +388,11 @@ export function AssistantTurn({
               <HelpCircle className="size-3" /> Quick question
             </p>
             <Prose text={revision.clarification ?? ""} className="mt-1.5 text-foreground" />
+            {revision.diagnosis ? (
+              <div className="mt-2.5">
+                <DiagnosisCard diagnosis={revision.diagnosis} />
+              </div>
+            ) : null}
             {actions.latest ? (
               <p className="mt-2 text-[10px] text-muted-foreground">Reply below to continue.</p>
             ) : null}
@@ -397,30 +402,26 @@ export function AssistantTurn({
     case "failed":
       return (
         <AssistantShell className="border-red/25" at={revision.created_at}>
-          <div className="px-4 py-3">
-            <p className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-red uppercase">
-              <AlertTriangle className="size-3" /> Couldn’t make that change
-            </p>
-            <Prose
-              text={revision.error ?? "Something went wrong preparing the change."}
-              className="mt-1.5 text-xs"
+          <div className="space-y-3 px-4 py-3">
+            <ProblemCard
+              problem={
+                revision.problem ?? {
+                  // Recorded before turns carried their problem.
+                  kind: "earlier",
+                  title: "Couldn’t make that change",
+                  message: revision.error ?? "No reason was recorded for this request.",
+                  retry: true,
+                }
+              }
+              onRetry={actions.latest ? actions.onRetry : undefined}
             />
+            {/* When the run's error is the answer itself, it is already above. */}
+            {revision.diagnosis && !NOT_THE_WORKFLOW.has(revision.problem?.kind ?? "") ? (
+              <DiagnosisCard diagnosis={revision.diagnosis} />
+            ) : null}
             {revision.notes.length ? <Notes notes={revision.notes} /> : null}
-            {revision.plan?.length ? (
-              <div className="mt-2.5">
-                <FixPlanList items={revision.plan} compact />
-              </div>
-            ) : null}
-            {actions.latest ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-2.5 h-7 text-xs"
-                onClick={actions.onRetry}
-              >
-                <RotateCcw className="size-3" /> Try again
-              </Button>
-            ) : null}
+            {revision.plan?.length ? <FixPlanList items={revision.plan} compact /> : null}
+            <TurnLog rows={revision.log ?? []} />
           </div>
         </AssistantShell>
       );
@@ -428,6 +429,8 @@ export function AssistantTurn({
       return <ProposalCard revision={revision} actions={actions} />;
   }
 }
+
+const NOT_THE_WORKFLOW = new Set(["service_failure", "guardrail"]);
 
 function Notes({ notes }: { notes: string[] }) {
   return (
@@ -514,8 +517,11 @@ function ProposalCard({
           ) : null}
         </div>
 
+        {revision.diagnosis ? <DiagnosisCard diagnosis={revision.diagnosis} /> : null}
+        {revision.proof ? <ProofCard proof={revision.proof} /> : null}
         {diff ? <DiffStats diff={diff} /> : null}
         {open ? <ValidationDelta validation={revision.validation} /> : null}
+        {open ? <RemainingErrors validation={revision.validation} /> : null}
         {open && revision.notes.length ? <Notes notes={revision.notes} /> : null}
 
         {diff ? (
@@ -556,6 +562,7 @@ function ProposalCard({
             </ol>
           </Disclosure>
         ) : null}
+        <TurnLog rows={revision.log ?? []} />
       </div>
 
       {open ? (

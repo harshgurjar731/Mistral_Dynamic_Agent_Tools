@@ -149,7 +149,7 @@ async def select_rules(client, scope: str, subject: str, *, phase: str = "rule s
         result = {"selected": selected, "reasoning": reasoning, "decided": True}
         if extra:
             # Whatever knowledge blocks ``extra`` carried asked for these.
-            for key in ("process_refs", "guidance_refs", "industry_refs"):
+            for key in ("process_refs", "guidance_refs", "industry_refs", "requirement_refs"):
                 result[key] = data.get(key) or []
         return result
     except Exception as e:

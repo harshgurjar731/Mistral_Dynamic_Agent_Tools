@@ -77,6 +77,18 @@ _INFORMATION_RULE = """\
   knows and that cannot be safely assumed (a tax rate, an approval threshold, a
   policy limit, a fixed recipient). Not anything the request already states."""
 
+#: Added when the request has a requirements list.
+_UNCLEAR_RULE = """
+- ALSO an "information" item for a REQUIREMENT that can honestly be read in two
+  ways that give DIFFERENT RESULTS for a real case: whether a limit includes the
+  limit itself when the wording does not say, which of two dates or amounts a
+  rule uses, what happens when two rules both apply. "label" is the question in
+  plain words; "why" gives a short example case and its two possible results;
+  "default" is the most literal reading, in words; "requirement" is the id of the
+  requirement; "used_by" the steps that carry it out. Clear wording ("over 43%",
+  "at least 5") is NOT a question, and neither is style or anything that does not
+  change a result. At most 5 such items."""
+
 
 _INTEGRATION_RULE = """
 - integration: an external APPLICATION the work reads from or acts on through
@@ -114,6 +126,9 @@ _INTEGRATION_FIELDS = """,
    "connection_match": "<database only: a catalogue connection name, or null>\""""
 
 
+_UNCLEAR_FIELD = """,
+   "requirement": "<information only: the id of the requirement it clarifies, else null>\""""
+
 #: 5.10, with HTTP_CONNECTORS_ENABLED: integrations may name an OpenAPI document.
 _OPENAPI_RULE = """
 - openapi_url (integration items): when the integration's system publishes an
@@ -131,15 +146,17 @@ def _http_connectors_on() -> bool:
     return bool(getattr(settings, "HTTP_CONNECTORS_ENABLED", False))
 
 
-def system_prompt(*, ask_information: bool, ask_integrations: bool = False) -> str:
+def system_prompt(*, ask_information: bool, ask_integrations: bool = False,
+                  ask_unclear: bool = False) -> str:
     openapi = ask_integrations and _http_connectors_on()
+    unclear = ask_information and ask_unclear
     return _SYSTEM.format(
-        information_rule=_INFORMATION_RULE if ask_information else "",
+        information_rule=(_INFORMATION_RULE + (_UNCLEAR_RULE if unclear else "")) if ask_information else "",
         information_category=' | "information"' if ask_information else "",
         integration_rule=(_INTEGRATION_RULE + (_OPENAPI_RULE if openapi else "")
                           if ask_integrations else ""),
         integration_category=' | "integration" | "database"' if ask_integrations else "",
-        integration_fields=(_INTEGRATION_FIELDS + (_OPENAPI_FIELD if openapi else "")
+        integration_fields=(_UNCLEAR_FIELD if unclear else "") + (_INTEGRATION_FIELDS + (_OPENAPI_FIELD if openapi else "")
                             if ask_integrations else ""),
         connector_step_rule=(" (its integration is still listed, with connector_match set to that "
                              "connector)" if ask_integrations else ""),
@@ -210,17 +227,22 @@ def agent_user_prompt(query: str, requirement_block: str) -> str:
 
 async def analyse(client: Any, *, user: str, ask_information: bool,
                   known_steps: Optional[set[str]] = None,
-                  ask_integrations: bool = False) -> tuple[list[PrereqItem], str]:
-    """``(items, reasoning)``. Raises on a failed call — the layer decides what then."""
+                  ask_integrations: bool = False,
+                  requirements: Optional[set[str]] = None) -> tuple[list[PrereqItem], str]:
+    """``(items, reasoning)``. Raises on a failed call — the layer decides what then.
+
+    ``requirements``: the ids of the requirements ``user`` lists; unclear ones are asked about."""
     raw = await decide(client, route="prerequisite_analysis",
                        system=system_prompt(ask_information=ask_information,
-                                            ask_integrations=ask_integrations),
+                                            ask_integrations=ask_integrations,
+                                            ask_unclear=bool(requirements)),
                        user=user, phase="build prerequisites")
     data = parse_json(raw, None)
     if not isinstance(data, dict):
         raise ValueError("the prerequisite analysis returned no usable JSON")
     items = parse_items(data.get("items"), ask_information=ask_information,
-                        known_steps=known_steps, ask_integrations=ask_integrations)
+                        known_steps=known_steps, ask_integrations=ask_integrations,
+                        requirements=requirements)
     return items, str(data.get("reasoning") or "")[:600]
 
 
@@ -230,7 +252,8 @@ def _snake(text: str) -> str:
 
 def parse_items(raw: Any, *, ask_information: bool,
                 known_steps: Optional[set[str]] = None,
-                ask_integrations: bool = False) -> list[PrereqItem]:
+                ask_integrations: bool = False,
+                requirements: Optional[set[str]] = None) -> list[PrereqItem]:
     """The model's items, cleaned: known categories, valid names, no duplicates."""
     from app.db_connections import store as databases
     from app.vault import store as vault
@@ -287,6 +310,9 @@ def parse_items(raw: Any, *, ask_information: bool,
             name, kind, sensitive = "", "", False
             key = "info_" + (_snake(entry.get("key") or label) or f"item_{len(items)}")
             key = key.replace("info_info_", "info_")
+            ref = str(entry.get("requirement") or "").strip().strip("[]")
+            if ref in (requirements or ()):
+                extra = {"requirement": ref}
         used_by = [str(u) for u in (entry.get("used_by") or []) if str(u).strip()]
         if known_steps is not None:
             used_by = [u for u in used_by if u in known_steps]

@@ -19,10 +19,9 @@ import {
   Minus,
   ShieldCheck,
   Square,
-  Stethoscope,
 } from "lucide-react";
 import { parseEventData, type SSEEvent } from "@/api/sse";
-import type { FixPlanItem } from "@/types";
+import type { FixPlanItem, RevisionDiagnosis } from "@/types";
 import {
   applyPipelineEvent,
   EMPTY_PIPELINE,
@@ -36,17 +35,12 @@ import { stopRun } from "@/lib/runs/connections";
 import { useElapsed, useRunReducer, useRunView, useTrackedRun } from "@/lib/runs/useRun";
 import { cn } from "@/lib/utils";
 import { AssistantShell } from "./RevisionMessages";
-
-interface Diagnosis {
-  execution_id?: string | null;
-  status?: string | null;
-  error?: string | null;
-}
+import { DiagnosisCard } from "./TurnDetails";
 
 interface RefineView {
   pipeline: PipelineRun;
   plan: FixPlanItem[];
-  diagnosis: Diagnosis | null;
+  diagnosis: RevisionDiagnosis | null;
   error: string | null;
 }
 
@@ -63,7 +57,10 @@ function reduceRefine(view: RefineView, event: SSEEvent): RefineView {
   if (pipeline) return { ...view, pipeline };
   switch (event.type) {
     case "fix_plan": {
-      const data = parseEventData<{ items?: FixPlanItem[]; diagnosis?: Diagnosis | null }>(event);
+      const data = parseEventData<{
+        items?: FixPlanItem[];
+        diagnosis?: RevisionDiagnosis | null;
+      }>(event);
       if (typeof data === "string") return view;
       return {
         ...view,
@@ -145,7 +142,7 @@ export function FixPlanList({
               {item.note ? (
                 <p
                   className={cn(
-                    "mt-0.5 text-[10px] leading-relaxed",
+                    "mt-0.5 text-[10px] leading-relaxed break-words whitespace-pre-wrap",
                     item.status === "failed" ? "text-red" : "text-muted-foreground",
                   )}
                 >
@@ -205,14 +202,7 @@ export function RefineRunTurn({ runId }: { runId: string }) {
           ) : null}
         </div>
 
-        {diagnosis?.error ? (
-          <p className="flex gap-1.5 rounded-lg border border-amber/20 bg-amber/5 px-2.5 py-1.5 text-[10px] leading-relaxed text-amber">
-            <Stethoscope className="mt-0.5 size-3 shrink-0" />
-            <span className="min-w-0 break-words">
-              Fixing the run that failed: {diagnosis.error}
-            </span>
-          </p>
-        ) : null}
+        {diagnosis ? <DiagnosisCard diagnosis={diagnosis} /> : null}
 
         {plan.length ? (
           <FixPlanList items={plan} />

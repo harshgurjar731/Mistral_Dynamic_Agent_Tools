@@ -680,10 +680,20 @@ THE STATEMENT AS IT WAS:
 Rewrite it against SCHEMA as it is now: same parameters and same output record, using
 only tables and columns that exist. When the data it needs is gone, say so in "cannot"."""
 
+_FAILED_FEEDBACK = """
+THIS STATEMENT FAILED WHEN THE WORKFLOW RAN:
+{changes}
+THE STATEMENT AS IT WAS:
+{sql}
+Correct it so it no longer fails: same parameters and same output record, using only tables
+and columns in SCHEMA. When the data it needs does not exist, say so in "cannot"."""
 
-async def rewrite_query(client, query_name: str, changes: list[str], *, goal: str = "") -> dict:
+
+async def rewrite_query(client, query_name: str, changes: list[str], *, goal: str = "",
+                        failed: bool = False) -> dict:
     """A new saved query replacing ``query_name`` after drift: same input, output and
     parameter map, the statement rewritten and checked against the current schema.
+    ``failed``: it failed in a run rather than drifted; ``changes`` say how and what to change.
     Saved under a new name (the old version keeps its statement). ``{"query"}`` or ``{"error"}``."""
     from app.core.decision import decide, parse_json
     from app.db_connections import engines, queries, store
@@ -703,7 +713,7 @@ async def rewrite_query(client, query_name: str, changes: list[str], *, goal: st
     output_schema = old.get("output_schema") or {}
     contract = bool(old.get("param_map"))
     required = queries.required_fields(output_schema) if output_schema else []
-    feedback = _DRIFT_FEEDBACK.format(changes="\n".join(f"- {c}" for c in changes) or "- (unknown)",
+    feedback = (_FAILED_FEEDBACK if failed else _DRIFT_FEEDBACK).format(changes="\n".join(f"- {c}" for c in changes) or "- (unknown)",
                                       sql=old["sql"])
     last_error = ""
     for _attempt in range(ATTEMPTS):

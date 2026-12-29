@@ -71,6 +71,7 @@ from app.layers.revision import (
     RevisionDiffLayer,
     RevisionIntentLayer,
     RevisionNormaliseLayer,
+    RevisionProofLayer,
     RevisionProposalLayer,
     RevisionRepairLayer,
     RevisionValidationLayer,
@@ -328,5 +329,7 @@ revision_pipeline.add(RevisionValidationLayer())
 # Model-made edits that failed or introduced errors go back to the editor once or twice.
 revision_pipeline.add(RevisionRepairLayer())
 revision_pipeline.add(RevisionCodeFixLayer())
+# The step that failed, run again on the changed workflow with what it was given.
+revision_pipeline.add(RevisionProofLayer())
 revision_pipeline.add(RevisionDiffLayer())
 revision_pipeline.add(RevisionProposalLayer())

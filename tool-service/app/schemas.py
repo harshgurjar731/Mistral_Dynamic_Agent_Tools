@@ -47,6 +47,9 @@ class SynthesizeRequest(BaseModel):
     # The user's own requirements this code carries out, quoted from their
     # request: [{"id": "req:…", "type", "text", "quote"}].
     requirements: list[dict] = Field(default_factory=list)
+    # Where the code sits in its workflow: its purpose, and what the steps
+    # before and after it send and read.
+    workflow_context: str = ""
 
 
 class SynthesizeResponse(BaseModel):

@@ -326,6 +326,54 @@ export interface RevisionTraceRow {
   state: "completed" | "skipped" | "failed";
   summary?: string | null;
   ms?: number | null;
+  error?: string | null;
+}
+
+/** Why a Refine-with-AI turn made no change (`app/workflow_revisions/problems.py`). */
+export interface RevisionProblem {
+  kind: string;
+  title: string;
+  /** The actual cause, in the words it was reported. */
+  message: string;
+  next_step?: string | null;
+  /** Sending the same request again can help. */
+  retry: boolean;
+  step_id?: string | null;
+}
+
+/** The failed run a turn worked from. */
+export interface RevisionDiagnosis {
+  execution_id?: string | null;
+  status?: string | null;
+  error?: string | null;
+  /** The run could not be read, and why. */
+  unreadable?: string | null;
+  /** The workflow was saved again after the run. */
+  outdated?: boolean;
+  failed_steps?: Array<{
+    step_id: string | null;
+    step_type?: string | null;
+    error?: string | null;
+    tool_name?: string | null;
+    failure_kind?: string | null;
+  }>;
+}
+
+/** The fix, run on the step that failed with what it was given. */
+export interface RevisionProof {
+  status: "passed" | "failed" | "not_tried";
+  steps: string[];
+  step_id?: string | null;
+  error?: string | null;
+  reason?: string | null;
+  ms?: number;
+}
+
+export interface RevisionLogRow {
+  /** Milliseconds since the turn started. */
+  ms: number;
+  level: string;
+  message: string;
 }
 
 /** One item of a Refine-with-AI fix plan, updated live while the turn runs. */
@@ -362,6 +410,10 @@ export interface WorkflowRevision {
   /** The fix plan this turn carried out, with how each item ended. */
   plan?: FixPlanItem[];
   error: string | null;
+  problem?: RevisionProblem | null;
+  diagnosis?: RevisionDiagnosis | null;
+  proof?: RevisionProof | null;
+  log?: RevisionLogRow[];
   applied_version: number | null;
   created_at: string | null;
   resolved_at: string | null;

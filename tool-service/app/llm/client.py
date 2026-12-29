@@ -442,6 +442,50 @@ def complete(role: str, messages: list[dict], *, json_mode: Any = False) -> tupl
     raise LLMUnavailable(f"No model answered for '{role}': " + " | ".join(errors))
 
 
+def complete_with_tools(role: str, messages: list[dict], tools: list[dict]) -> tuple[Any, str]:
+    """One function-calling turn on ``role``'s route: ``(message, model_used)``.
+
+    The route's model, then its fallback, each with the same retries, rate-limit
+    waits and effort handling as :func:`complete`. Not raced: a conversation with
+    tool calls stays with the model that answers it.
+    """
+    route = route_for(role)
+    fallback = other_model(route.model, route.fallback_model)
+    order = [route.model] + ([fallback] if fallback else [])
+    if fallback and speed.skipped(route.model):
+        order.reverse()
+    errors: list[str] = []
+    for model in _known_first(order):
+        retries, use_effort = _Retries(model), True
+        while True:
+            left = _cooldown_left(model)
+            if left > 0:
+                time.sleep(left)
+            started = time.monotonic()
+            try:
+                kwargs = _kwargs(route, model, messages, json_mode=False, use_effort=use_effort)
+                response = _client(route.timeout_ms).chat.complete(**kwargs, tools=tools, tool_choice="auto")
+                message = response.choices[0].message
+                speed.record(model, time.monotonic() - started)
+                metrics.incr(f"llm.{role}.{model}.ok")
+                return message, model
+            except Exception as e:  # noqa: BLE001 — classified
+                if use_effort and route.reasoning_effort and _rejects_effort(e):
+                    use_effort = False
+                    continue
+                delay = retries.delay(e) if _is_retryable(e) else None
+                if delay is not None:
+                    time.sleep(delay)
+                    continue
+                if _is_timeout(e):
+                    speed.strike(model, time.monotonic() - started, "it timed out")
+                errors.append(f"{model}: {type(e).__name__}: {e}")
+                metrics.incr(f"llm.{role}.{model}.error")
+                _note_unknown(model, e)
+                break
+    raise LLMUnavailable(f"No model answered for '{role}': " + " | ".join(errors))
+
+
 def _json_mode(schema: Optional[dict], schema_name: str) -> Any:
     if schema is not None and getattr(settings, "STRUCTURED_OUTPUTS", True):
         return {"name": schema_name, "schema": schema}

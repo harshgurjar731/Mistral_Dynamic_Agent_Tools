@@ -52,7 +52,8 @@ class IdentityLayer(Layer):
                     if not record.is_active:
                         registry.activate(db, record)
                     return ctx.finish("approved", "Already built from this specification",
-                                      tool_id=record.id, version=record.version_no, reused=True)
+                                      tool_id=record.id, version=record.version_no, reused=True,
+                                      report={"rules": _rules(record)})
                 if record.status == "pending_approval":
                     return ctx.finish("pending_approval", "Built from this specification and awaiting approval",
                                       tool_id=record.id, version=record.version_no, reused=True,
@@ -61,6 +62,16 @@ class IdentityLayer(Layer):
         finally:
             db.close()
         return next(ctx)
+
+
+def _rules(record) -> list:
+    """What the version's own build proved about each rule (rule_tests.coverage)."""
+    import json
+
+    try:
+        return (json.loads(record.report_json or "{}") or {}).get("rules") or []
+    except ValueError:
+        return []
 
 
 def _request_hash(record) -> str:

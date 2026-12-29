@@ -19,6 +19,7 @@ from app.core.context import PipelineContext
 from app.layers.workflow.base import WorkflowDecisionLayer
 
 from app.layers.agent import archetype
+from app.requirements import ledger
 from app.requirements.ledger import goal_text
 
 logger = logging.getLogger(__name__)
@@ -120,7 +121,8 @@ class CapabilityReuseLayer(WorkflowDecisionLayer):
                 foundation_agents=json.dumps(inv.get("foundation_agents", []), indent=2),
                 domain_agents=json.dumps(inv.get("domain_agents", []), indent=2),
                 usecase_agents=json.dumps(inv.get("usecase_agents", []), indent=2),
-            ),
+            ) + ledger.block(ctx, "agent", quotes=True, extra_instruction=(
+                " An existing agent that would break one of these requirements does not fit: create instead.")),
         )
 
     def apply(self, ctx: PipelineContext, data: dict) -> None:
@@ -203,6 +205,7 @@ class CapabilityReuseLayer(WorkflowDecisionLayer):
                 cap.reuse_reason = cap.reuse_reason or str(raw.get("reason") or "")
                 created += 1
 
+        ledger.record_refs(ctx, self.name, data)
         spec.rationale["reuse"] = str(data.get("reasoning") or "")
         logger.info("Reuse decisions: %d reused, %d to create", reused, created)
 

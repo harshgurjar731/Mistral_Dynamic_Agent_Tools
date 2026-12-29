@@ -277,6 +277,8 @@ def render(entries: Iterable[dict], *, quotes: bool = False) -> str:
         line = f"- [{item['id']}] ({item['type']}) {item['text']}"
         if quotes and item.get("quote") and _norm(item["quote"]) != _norm(item["text"]):
             line += f'\n    quoted: "{item["quote"]}"'
+        if item.get("clarification"):
+            line += f"\n    made exact before the build: {item['clarification']}"
         lines.append(line)
     return "\n".join(lines)
 
@@ -294,10 +296,11 @@ def view_items(spec: Any, view: str, *, capability_id: Optional[str] = None) -> 
 
 
 def block(ctx: Any, view: str, *, capability_id: Optional[str] = None,
-          extra_instruction: str = "", quotes: bool = False) -> str:
+          extra_instruction: str = "", quotes: bool = False, ask_refs: bool = True) -> str:
     """The prompt text for ``view``; "" when the run has no requirements list.
 
-    ``quotes``: also show the user's own words where they differ from the item's text."""
+    ``quotes``: also show the user's own words where they differ from the item's text.
+    ``ask_refs=False``: for an answer whose shape has no ``requirement_refs``."""
     if not active(ctx):
         return ""
     entries = view_items(ctx.workflow_spec, view, capability_id=capability_id)
@@ -307,15 +310,31 @@ def block(ctx: Any, view: str, *, capability_id: Optional[str] = None,
             "Each line is one requirement, quoted from what the user wrote. Your answer must "
             "respect every one that concerns your decision.\n"
             + render(entries, quotes=quotes)
-            + "\n\nAlso return \"requirement_refs\": the [req:…] ids your answer applies "
-              "(without brackets; empty if none)." + (extra_instruction or ""))
+            + ("\n\nAlso return \"requirement_refs\": the [req:…] ids your answer applies "
+               "(without brackets; empty if none)." if ask_refs else "") + (extra_instruction or ""))
 
 
 def items_for(spec: Any, capability_id: str) -> list[dict]:
     """The requirements one capability carries out, plus every constraint — for its code."""
-    keep = ("id", "type", "text", "quote")
+    keep = ("id", "type", "text", "quote", "clarification")
     return [{k: i[k] for k in keep if k in i}
             for i in view_items(spec, "all", capability_id=capability_id)]
+
+
+def clarify(spec: Any, answered: Iterable[Any]) -> list[str]:
+    """Keep how an unclear requirement was settled with that requirement, so every
+    step, code writer and test author reads it. ``answered``: prerequisite items
+    (``requirement``, ``label``, ``value``) — the user's answer, or the literal
+    reading taken when nobody answered. Returns the ids clarified."""
+    known = by_id(spec)
+    said: dict[str, list[str]] = {}
+    for item in answered:
+        ref, value = getattr(item, "requirement", ""), str(getattr(item, "value", None) or "").strip()
+        if ref in known and value and getattr(item, "status", "") == "answered":
+            said.setdefault(ref, []).append(f"{getattr(item, 'label', '')}: {value}".strip(": "))
+    for ref, lines in said.items():
+        known[ref]["clarification"] = "; ".join(lines)[:500]
+    return list(said)
 
 
 def _capability_refs(spec: Any, capability_id: str) -> list[str]:

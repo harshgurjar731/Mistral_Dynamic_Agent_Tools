@@ -1300,6 +1300,8 @@ async def repair(ctx: PipelineContext, workflow_name: str, parent: str, round_no
         # not answer, timed out) is tried once more before the repair gives up.
         if revision.get("status") in ("proposed", "needs_clarification") or attempt == PROPOSE_ATTEMPTS:
             break
+        if (revision.get("problem") or {}).get("retry") is False:
+            break           # asking again gets the same answer (a refused key, nothing to change)
         emit_sublayer(ctx, parent, prefix, "active", label=label,
                       summary=f"Planning the fix failed ({revision.get('error') or 'no answer'}) — trying again")
     if revision.get("status") != "proposed":

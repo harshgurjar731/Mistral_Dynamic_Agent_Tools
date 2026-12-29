@@ -149,7 +149,7 @@ class ToolResolver:
         except Exception as e:
             return {"status": "error", "message": f"{type(e).__name__}: {e}"}
 
-    async def await_job(self, job_id: str, on_event=None, timeout: float = 1200.0) -> dict:
+    async def await_job(self, job_id: str, on_event=None, timeout: float = 2400.0) -> dict:
         """Follow a job to its result, streaming progress to ``on_event(event)``.
 
         Streams Server-Sent Events; if the stream drops, falls back to polling,

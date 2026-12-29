@@ -430,6 +430,8 @@ def requirement_from_answer(data: dict, need: CodeNeed, normalised: dict) -> Cod
         requirement_refs=_requirement_refs(data.get("requirement_refs"), need),
         requirements_not_applied=_not_applied(data.get("requirements_not_applied"), need),
         example_disputes=_disputes(data.get("example_disputes"), need),
+        workflow_context=str(getattr(need, "workflow_context", "") or ""),
+        regression_inputs=[dict(i) for i in getattr(need, "real_inputs", None) or []],
     )
 
 
@@ -904,6 +906,7 @@ class BindAndRefreshLayer:
                       version=build.get("version"), tool_id=build.get("tool_id"),
                       output_schema=build.get("output_schema") or ctx.requirement.output_schema,
                       review_required=bool(build.get("review_required")),
+                      rules=[r for r in (build.get("report") or {}).get("rules") or [] if isinstance(r, dict)],
                       created=status in ("approved", "pending_approval") and not build.get("reused"))
         if status == "approved":
             ctx.finish("built", build.get("message", "built"), **common)

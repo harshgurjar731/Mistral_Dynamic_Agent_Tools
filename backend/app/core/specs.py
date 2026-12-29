@@ -464,6 +464,7 @@ class WorkflowRevisionSpec:
     # RevisionContextLayer
     base: dict = field(default_factory=dict)     # the stored definition, as JSON
     base_hash: Optional[str] = None
+    saved_at: Any = None                         # when the stored definition was last saved
     catalog: dict = field(default_factory=dict)  # agents, activities, connectors
     base_issues: list[dict] = field(default_factory=list)
     history: list[dict] = field(default_factory=list)   # earlier turns
@@ -493,6 +494,15 @@ class WorkflowRevisionSpec:
     # RevisionValidationLayer / RevisionDiffLayer
     validation: Optional[dict] = None
     diff: Optional[dict] = None
+
+    #: Edits and code fixes in the model's answer that could not be used, and why.
+    dropped: list[str] = field(default_factory=list)
+    #: What the failed run's step was really given (``resume.ResumePlan``), when it can be read.
+    recorded: Any = None
+    #: The fix tried on that input: {"status": passed|failed|not_tried, "steps", "error", "reason"}.
+    proof: Optional[dict] = None
+    #: Why the turn made no change (``app.workflow_revisions.problems``).
+    problem: Optional[dict] = None
 
     # RevisionProposalLayer
     revision_id: Optional[str] = None
@@ -557,6 +567,12 @@ class CodeNeed:
     #: Contract v3 (``CODE_CONTRACT``): the gateway operations the code may call
     #: through ``ports`` — ``[{"ref", "effect", "port", "description"}]``. Empty: none.
     ports: list[dict] = field(default_factory=list)
+    #: Where the step sits in its workflow, for the code writer: what it is for,
+    #: what the steps before it send, what the steps after it read.
+    workflow_context: str = ""
+    #: Inputs made of what the activities before it, already built, really
+    #: returned on the example runs. The code must run on each without error.
+    real_inputs: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -608,6 +624,9 @@ class CodeRequirement:
     #: Fixed examples the author believes are wrong, with why:
     #: ``[{"example": <1-based index>, "reason"}]``. Not sent; the example stays.
     example_disputes: list[dict] = field(default_factory=list)
+    #: The step's place in its workflow (``CodeNeed.workflow_context``), sent to the
+    #: code writer as background and kept for every rebuild.
+    workflow_context: str = ""
     #: v2: ``run(**kwargs)``, the code reaches systems itself (credentials).
     #: v3: ``run(inputs, ports)``, every system call goes through the gateway
     #: (design §5) — no secrets, no fixtures, no API details.
@@ -649,6 +668,8 @@ class CodeRequirement:
             request["process_stage"] = self.process_stage
         if self.requirements:
             request["requirements"] = self.requirements
+        if self.workflow_context:
+            request["workflow_context"] = self.workflow_context
         return request
 
     @classmethod
@@ -680,6 +701,9 @@ class CodeResolution:
     #: This resolution created a new version (not reused, not an identical
     #: earlier build the tool service handed back) — what a rollback removes.
     created: bool = False
+    #: Per rule the code carries out: ``{"id", "text", "status": proven|failed|unproven,
+    #: "tests", "reason"}`` — from the tool service's rule tests. Empty: none were run.
+    rules: list[dict] = field(default_factory=list)
 
     @property
     def usable(self) -> bool:

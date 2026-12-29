@@ -144,7 +144,7 @@ function RulesPage() {
             </span>
           </TabsTrigger>
           <TabsTrigger value="activity" className="gap-1.5">
-            <Activity className="size-3.5" /> Activity
+            <Activity className="size-3.5" /> Logs
           </TabsTrigger>
         </TabsList>
 

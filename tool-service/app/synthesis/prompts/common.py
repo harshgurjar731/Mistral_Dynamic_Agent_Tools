@@ -235,9 +235,12 @@ def describe_plan(plan: TestPlan) -> str:
     lines = []
     for case in plan.cases:
         if case.expect == EXPECT_SUCCESS:
-            want = "must succeed" + (" and return exactly the expected data" if case.expected is not None else "")
+            want = "must succeed" + (f" and give what rule [{case.requirement}] says" if case.requirement else
+                                     " and return exactly the expected data" if case.expected is not None else "")
         elif case.expect == EXPECT_ERROR:
             want = "must return an error envelope (validation_error)"
+            if case.requirement:
+                want += f", as rule [{case.requirement}] says"
         else:
             want = "must return a well-formed envelope and never raise"
             if case.must_keep:
@@ -278,6 +281,9 @@ def spec_block(spec: SynthesisSpec) -> str:
                      "An example may list only some fields of `data`; every field it lists "
                      "must match exactly, and the rest must still follow the output schema.\n\n"
                      + "\n\n".join(rendered))
+    context = context_block(spec)
+    if context:
+        parts.append(context)
     industry = industry_block(spec)
     if industry:
         parts.append(industry)
@@ -354,8 +360,20 @@ def requirement_lines(spec: SynthesisSpec) -> list[str]:
         quote = item.get("quote")
         if quote and quote.strip() != str(item.get("text") or "").strip():
             line += f'\n    the user wrote: "{quote}"'
+        if item.get("clarification"):
+            line += f"\n    made exact before the build: {item['clarification']}"
         lines.append(line)
     return lines
+
+
+def context_block(spec: SynthesisSpec) -> str:
+    """The step's place in its workflow, for the generator. "" without one."""
+    if not spec.workflow_context:
+        return ""
+    return ("## Where this step sits in the workflow\n"
+            "Background, so you know why the step exists and what its neighbours send and need. "
+            "The schemas, requirements and examples decide what is correct; never copy a value "
+            "from here into the code.\n" + spec.workflow_context)
 
 
 def requirements_block(spec: SynthesisSpec) -> str:
