@@ -27,6 +27,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from app.auth import scoping
 from app.database import SessionLocal
 from app.gateway.models import GatewayConnection
 
@@ -158,9 +159,11 @@ def get(name: str) -> Optional[ConnectionInfo]:
         return None
     db = SessionLocal()
     try:
-        row = db.query(GatewayConnection).filter(GatewayConnection.name == name).first()
-        legacy = db.query(DatabaseConnection).filter(DatabaseConnection.name == name).first()
+        rows = db.query(GatewayConnection).filter(GatewayConnection.name == name).all()
+        legacy = scoping.find_named(db, DatabaseConnection, name)
+        row = scoping.own_row(rows) if legacy is None else scoping.row_beside(rows, legacy.workspace_id)
         if legacy is not None:
+            owner = legacy.workspace_id
             row, changed = _sync_from_legacy(db, legacy, row)
             if changed:
                 try:
@@ -168,7 +171,8 @@ def get(name: str) -> Optional[ConnectionInfo]:
                 except Exception as e:  # noqa: BLE001 — a lookup still answers
                     db.rollback()
                     logger.info("Gateway mirror of %s not saved: %s", name, e)
-                    row = db.query(GatewayConnection).filter(GatewayConnection.name == name).first()
+                    row = scoping.row_beside(db.query(GatewayConnection)
+                                             .filter(GatewayConnection.name == name).all(), owner)
                     if row is None:
                         return None
         elif row is not None and row.legacy_db_connection_id:
@@ -218,7 +222,8 @@ def update(name: str, *, environment: Optional[str] = None, policy: Optional[dic
         raise ValueError("policy must be an object.")
     db = SessionLocal()
     try:
-        row = db.query(GatewayConnection).filter(GatewayConnection.name == info.name).first()
+        row = scoping.row_beside(db.query(GatewayConnection)
+                                 .filter(GatewayConnection.name == info.name).all(), info.workspace_id)
         if environment is not None:
             row.environment = environment
         if policy is not None:

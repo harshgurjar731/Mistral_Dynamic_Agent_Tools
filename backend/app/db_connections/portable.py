@@ -67,6 +67,7 @@ def export(connection_names: Iterable[str], query_names: Iterable[str]) -> dict:
 def import_seed(data: dict, *, check: bool = True) -> list[str]:
     """Load a package's seed into this database (idempotent, by name). One line
     per connection, saying whether it was reachable."""
+    from app.auth import scoping
     from app.database import SessionLocal
     from app.db_connections import engines, store
     from app.db_connections.models import DatabaseConnection, DatabaseQuery
@@ -76,7 +77,7 @@ def import_seed(data: dict, *, check: bool = True) -> list[str]:
     db = SessionLocal()
     try:
         for c in data.get("connections") or []:
-            row = db.query(DatabaseConnection).filter(DatabaseConnection.name == c["name"]).first()
+            row = scoping.find_named(db, DatabaseConnection, c["name"])
             if row is None:
                 row = DatabaseConnection(id=uuid.uuid4().hex, name=c["name"], origin="import")
                 db.add(row)
@@ -93,7 +94,7 @@ def import_seed(data: dict, *, check: bool = True) -> list[str]:
             row.schema_snapshot = json.dumps(c.get("schema_snapshot") or [])
             row.status = row.status or "untested"
         for q in data.get("queries") or []:
-            row = db.query(DatabaseQuery).filter(DatabaseQuery.name == q["name"]).first()
+            row = scoping.find_named(db, DatabaseQuery, q["name"])
             if row is None:
                 row = DatabaseQuery(id=uuid.uuid4().hex, name=q["name"])
                 db.add(row)

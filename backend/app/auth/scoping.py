@@ -22,7 +22,7 @@ templates) and are not registered.
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Any, Iterable, Optional
 
 from sqlalchemy import event, inspect, text
 from sqlalchemy.orm import Session, with_loader_criteria
@@ -94,6 +94,58 @@ def install() -> None:
     _installed = True
 
 
+# ── Names ───────────────────────────────────────────────────────────────────
+#
+# A name is unique in its workspace, so a lookup by name without a workspace
+# may find several rows. It takes the Default workspace's (code that runs
+# without one runs on the platform key), and otherwise none: guessing could
+# hand one workspace's password or database to another.
+
+def own_row(rows: Iterable[Any]) -> Optional[Any]:
+    """The row a lookup by name means, out of every row it found."""
+    rows = list(rows)
+    if len(rows) <= 1:
+        return rows[0] if rows else None
+    ws = current_workspace_id() or _default_workspace_id
+    mine = [r for r in rows if r.workspace_id == ws]
+    if len(mine) == 1:
+        return mine[0]
+    logger.warning("%s '%s' exists in %d workspaces and none is current: not used",
+                   type(rows[0]).__name__, getattr(rows[0], "name", "?"), len(rows))
+    return None
+
+
+def row_beside(rows: Iterable[Any], workspace_id: Optional[str]) -> Optional[Any]:
+    """The row of ``workspace_id``: the one that belongs with another row already read."""
+    rows = list(rows)
+    same = [r for r in rows if r.workspace_id == workspace_id]
+    if same:
+        return same[0]
+    return own_row(rows) if workspace_id is None else None
+
+
+def find_named(db, model, name: str) -> Optional[Any]:
+    return own_row(db.query(model).filter(model.name == name).all())
+
+
+def by_name(rows: Iterable[Any]) -> dict[str, Any]:
+    """``{name: row}``, one row per name (:func:`own_row`)."""
+    groups: dict[str, list] = {}
+    for row in rows:
+        groups.setdefault(row.name, []).append(row)
+    picked = {name: own_row(found) for name, found in groups.items()}
+    return {name: row for name, row in picked.items() if row is not None}
+
+
+def owned_here(row: Any) -> bool:
+    """Whether a new row would share ``row``'s workspace, and so clash with its name."""
+    return row.workspace_id in (current_workspace_id() or _default_workspace_id, None)
+
+
+def name_taken(db, model, name: str) -> bool:
+    return any(owned_here(r) for r in db.query(model).filter(model.name == name).all())
+
+
 # ── Migration ───────────────────────────────────────────────────────────────
 
 def ensure_columns(default_workspace: Optional[str]) -> dict[str, int]:
@@ -124,6 +176,52 @@ def ensure_columns(default_workspace: Optional[str]) -> dict[str, int]:
                 if result.rowcount:
                     summary[table] = result.rowcount
     return summary
+
+
+#: Tables whose names were first unique across the whole platform.
+_NAMED_TABLES = ("vault_secrets", "database_connections", "database_queries")
+
+
+def ensure_names_per_workspace(bind=None) -> list[str]:
+    """Replace the platform-wide unique index on ``name`` with one on
+    ``(workspace_id, name)``: with the old one a workspace could not use a name
+    another had taken, and could not see why. Returns the tables changed.
+
+    Idempotent, and safe when the API and the workers start together. The new
+    index is made before the old one goes, so names are never unguarded; it
+    cannot fail on existing rows, whose names were unique platform-wide. Run it
+    after :func:`ensure_columns`, which gives every row its workspace."""
+    from app.database import engine as main_engine
+
+    engine = bind if bind is not None else main_engine
+    if engine is None:
+        return []
+    changed: list[str] = []
+    for table in _NAMED_TABLES:
+        try:
+            inspector = inspect(engine)
+            if not inspector.has_table(table):
+                continue   # create_all makes it right
+            indexes = inspector.get_indexes(table)
+            platform_wide = [i["name"] for i in indexes if i.get("unique") and i["column_names"] == ["name"]]
+            statements = []
+            if not any(i.get("unique") and i["column_names"] == ["workspace_id", "name"] for i in indexes):
+                statements.append(f'CREATE UNIQUE INDEX IF NOT EXISTS "uq_{table}_workspace_name" '
+                                  f'ON "{table}" (workspace_id, name)')
+            statements += [f'DROP INDEX IF EXISTS "{name}"' for name in platform_wide]
+            if not any(not i.get("unique") and i["column_names"] == ["name"] for i in indexes):
+                statements.append(f'CREATE INDEX IF NOT EXISTS "ix_{table}_name" ON "{table}" (name)')
+            if not statements:
+                continue
+            with engine.begin() as conn:
+                for statement in statements:
+                    conn.execute(text(statement))
+            changed.append(table)
+        except Exception as e:  # noqa: BLE001 — the app still starts; a clash is reported when it happens
+            logger.error("Names in %s are still unique across workspaces: %s", table, e)
+    if changed:
+        logger.info("Names are now unique per workspace in: %s", ", ".join(changed))
+    return changed
 
 
 def count_rows(workspace_id: str) -> dict[str, int]:

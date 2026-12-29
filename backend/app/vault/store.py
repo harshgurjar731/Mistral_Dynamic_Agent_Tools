@@ -18,6 +18,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 from urllib.parse import urlparse
 
+from sqlalchemy.exc import IntegrityError
+
+from app.auth import scoping
 from app.database import SessionLocal
 from app.vault import crypto
 from app.vault.models import VaultAuditEvent, VaultSecret, VaultSecretVersion
@@ -230,7 +233,7 @@ def purge_audit() -> int:
 
 def _find(db, ref: str) -> Optional[VaultSecret]:
     return (db.query(VaultSecret).filter(VaultSecret.id == ref).first()
-            or db.query(VaultSecret).filter(VaultSecret.name == ref).first())
+            or scoping.find_named(db, VaultSecret, ref))
 
 
 def list_secrets() -> list[dict]:
@@ -328,8 +331,9 @@ def create_secret(*, name: str, value: str, label: str = "", kind: str = "api_ke
     sensitive = KINDS[kind]["sensitive"] if sensitive is None else bool(sensitive)
     db = _session()
     try:
-        if db.query(VaultSecret).filter(VaultSecret.name == name).first():
-            raise VaultError(f"An entry named {name} already exists — change its value instead.")
+        taken = f"An entry named {name} already exists — change its value instead."
+        if scoping.name_taken(db, VaultSecret, name):
+            raise VaultError(taken)
         entry_id = uuid.uuid4().hex
         row = VaultSecret(
             id=entry_id, name=name, label=(label or "").strip()[:120] or name.replace("_", " ").title(),
@@ -346,7 +350,11 @@ def create_secret(*, name: str, value: str, label: str = "", kind: str = "api_ke
         db.add(row)
         _audit(db, "create", row, actor=actor,
                detail=f"created from {row.origin}" + (f" ({row.origin_ref})" if row.origin_ref else ""))
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as e:   # another request saved the name since the check
+            db.rollback()
+            raise VaultError(taken) from e
         db.refresh(row)
         return _to_dict(row)
     finally:
@@ -559,7 +567,7 @@ def resolve(names: Iterable[str], *, consumer: str, actor: str = "system") -> Re
     audit_use = bool(_setting("VAULT_AUDIT_USE", True))
     try:
         now = _now()
-        rows = {r.name: r for r in db.query(VaultSecret).filter(VaultSecret.name.in_(wanted)).all()}
+        rows = scoping.by_name(db.query(VaultSecret).filter(VaultSecret.name.in_(wanted)).all())
         for name in wanted:
             row = rows.get(name)
             if row is None:
@@ -610,8 +618,7 @@ def status(names: Iterable[str], consumer: Optional[str] = None) -> dict[str, di
     try:
         now = _now()
         try:
-            rows = {r.name: r for r in
-                    db.query(VaultSecret).filter(VaultSecret.name.in_(wanted)).all()}
+            rows = scoping.by_name(db.query(VaultSecret).filter(VaultSecret.name.in_(wanted)).all())
         except Exception as e:  # noqa: BLE001 — a check must not fail because the vault did
             logger.warning("Vault status unavailable: %s", e)
             return {n: {"exists": False, "usable": False, "reason": "unavailable"} for n in wanted}

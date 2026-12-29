@@ -17,6 +17,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Iterable, Optional
 
+from sqlalchemy.exc import IntegrityError
+
+from app.auth import scoping
+from app.auth.context import acting_for
 from app.database import SessionLocal
 from app.db_connections import engines
 from app.db_connections.engines import ConnectionParts, EngineError
@@ -73,7 +77,8 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
 def to_dict(row: DatabaseConnection, *, with_schema: bool = False) -> dict:
     snapshot = _loads(row.schema_snapshot, [])
     out = {
-        "id": row.id, "name": row.name, "label": row.label, "description": row.description or "",
+        "id": row.id, "workspace_id": row.workspace_id, "name": row.name,
+        "label": row.label, "description": row.description or "",
         "engine": row.engine, "engine_label": engines.ENGINES.get(row.engine, {}).get("label", row.engine),
         "host": row.host or "", "port": row.port, "database": row.database or "",
         "username": row.username or "", "schema_name": row.schema_name or "",
@@ -95,7 +100,7 @@ def to_dict(row: DatabaseConnection, *, with_schema: bool = False) -> dict:
 def _find(db, ref: str) -> Optional[DatabaseConnection]:
     ref = str(ref or "").strip()
     return (db.query(DatabaseConnection).filter(DatabaseConnection.id == ref).first()
-            or db.query(DatabaseConnection).filter(DatabaseConnection.name == normalise_name(ref)).first())
+            or scoping.find_named(db, DatabaseConnection, normalise_name(ref)))
 
 
 def list_connections() -> list[dict]:
@@ -201,7 +206,7 @@ def create(data: dict, *, actor: str = "user", origin: str = "settings",
                                "save it untested if only the deployed worker can reach it.")
     db = _session()
     try:
-        if _find(db, name) is not None:
+        if scoping.name_taken(db, DatabaseConnection, name):
             raise DatabaseConnectionError(f"A connection named {name} already exists.")
     finally:
         db.close()
@@ -242,20 +247,22 @@ def create(data: dict, *, actor: str = "user", origin: str = "settings",
         db.commit()
         db.refresh(row)
         return to_dict(row)
-    except Exception:
+    except Exception as e:
         db.rollback()
         # The row failed: do not leave its URL orphaned in the vault.
         try:
             vault.delete_secret(secret["id"], actor=actor)
         except Exception:  # noqa: BLE001
             pass
+        if isinstance(e, IntegrityError):   # another request saved the name since the check
+            raise DatabaseConnectionError(f"A connection named {name} already exists.") from e
         raise
     finally:
         db.close()
 
 
 def _current_password(row: DatabaseConnection) -> str:
-    url = url_for(row.name, consumer="settings:database-connections", actor="user") or ""
+    url = url_for(row.id, consumer="settings:database-connections", actor="user") or ""
     try:
         return engines.parse_url(url).password if url else ""
     except EngineError:
@@ -292,7 +299,8 @@ def update(ref: str, data: dict, *, actor: str = "user") -> dict:
             merged["password"] = data.get("password") or _current_password(row)
             url = url_from_form(merged)
             parts = engines.parse_url(url)
-            vault.set_value(row.secret_name, url, actor=actor)
+            with acting_for(row.workspace_id):
+                vault.set_value(row.secret_name, url, actor=actor)
             row.engine, row.host, row.port = parts.engine, parts.host or None, parts.port
             row.database, row.username = parts.database or None, parts.username or None
             row.ssl_mode, row.options = parts.ssl_mode or None, json.dumps(parts.options or {})
@@ -323,7 +331,8 @@ def delete(ref: str, *, actor: str = "user", keep_secret: bool = False) -> dict:
         db.close()
     if not keep_secret:
         try:
-            vault.delete_secret(out["secret_name"], actor=actor)
+            with acting_for(out["workspace_id"]):
+                vault.delete_secret(out["secret_name"], actor=actor)
         except Exception as e:  # noqa: BLE001 — the connection is gone either way
             logger.info("Vault entry %s not deleted: %s", out["secret_name"], e)
     return out
@@ -336,7 +345,8 @@ def url_for(name: str, *, consumer: str, actor: str = "system") -> Optional[str]
     try:
         from app.vault import store as vault
 
-        resolved = vault.resolve([secret_name], consumer=consumer, actor=actor)
+        with acting_for((row or {}).get("workspace_id")):
+            resolved = vault.resolve([secret_name], consumer=consumer, actor=actor)
         if resolved.values.get(secret_name):
             return resolved.values[secret_name]
     except Exception as e:  # noqa: BLE001 — fall through to the environment
@@ -347,7 +357,7 @@ def url_for(name: str, *, consumer: str, actor: str = "system") -> Optional[str]
 def test_saved(ref: str) -> dict:
     """Test a saved connection and refresh its schema snapshot."""
     info = get(ref)
-    url = url_for(info["name"], consumer="settings:database-connections", actor="user")
+    url = url_for(info["id"], consumer="settings:database-connections", actor="user")
     if not url:
         result = {"ok": False, "error": f"{info['secret_name']} is not in the vault or the environment."}
     else:

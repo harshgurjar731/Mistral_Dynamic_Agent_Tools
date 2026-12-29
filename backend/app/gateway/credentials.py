@@ -19,6 +19,7 @@ import threading
 import time
 from typing import Optional
 
+from app.auth.context import acting_for
 from app.gateway.adapters.base import Secret
 
 logger = logging.getLogger(__name__)
@@ -39,12 +40,21 @@ def _env_fallback() -> bool:
     return bool(getattr(settings, "VAULT_ENV_FALLBACK", True))
 
 
+def _owner(conn) -> Optional[str]:
+    return getattr(conn, "workspace_id", None)
+
+
+def _key(conn, workspace_id: Optional[str]) -> tuple:
+    """Two workspaces may name their entries alike: without a caller's workspace, the connection's."""
+    return (workspace_id or _owner(conn), conn.secret_name)
+
+
 def resolve(conn, *, workspace_id: Optional[str], actor: str) -> tuple[Optional[Secret], str]:
     """``(secret, "")``, or ``(None, why)`` naming the vault entry and what to do."""
     name = conn.secret_name
     if not name:
         return None, f"Connection {conn.name} names no vault entry."
-    key = (workspace_id, name)
+    key = _key(conn, workspace_id)
     now = time.monotonic()
     with _lock:
         hit = _cache.get(key)
@@ -55,7 +65,8 @@ def resolve(conn, *, workspace_id: Optional[str], actor: str) -> tuple[Optional[
     try:
         from app.vault import store as vault
 
-        resolved = vault.resolve([name], consumer=f"gateway:{conn.name}", actor=actor)
+        with acting_for(_owner(conn)):
+            resolved = vault.resolve([name], consumer=f"gateway:{conn.name}", actor=actor)
         value = resolved.values.get(name)
         problem = resolved.problems.get(name, problem)
     except Exception as e:  # noqa: BLE001 — fall through to the environment
@@ -78,7 +89,7 @@ def resolve(conn, *, workspace_id: Optional[str], actor: str) -> tuple[Optional[
 
 def drop(conn, *, workspace_id: Optional[str]) -> None:
     with _lock:
-        _cache.pop((workspace_id, conn.secret_name), None)
+        _cache.pop(_key(conn, workspace_id), None)
 
 
 def clear() -> None:

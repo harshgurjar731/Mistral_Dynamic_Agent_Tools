@@ -100,6 +100,24 @@ def use_workspace(workspace_id: Optional[str]) -> Iterator[None]:
 
 
 @contextmanager
+def acting_for(workspace_id: Optional[str]) -> Iterator[None]:
+    """Fill in the workspace when code runs without one: the owner of a row it
+    just read, so that what the row names (its vault entry, its connection) is
+    looked up beside it and not in another workspace that uses the same name.
+    Never overrides a current workspace; None changes nothing."""
+    if not workspace_id or current_workspace_id():
+        yield
+        return
+    t1 = _workspace.set(workspace_id)
+    t2 = _unscoped.set(False)
+    try:
+        yield
+    finally:
+        _unscoped.reset(t2)
+        _workspace.reset(t1)
+
+
+@contextmanager
 def unscoped() -> Iterator[None]:
     """See every workspace's rows. For the auth store and admin maintenance only."""
     token = _unscoped.set(True)

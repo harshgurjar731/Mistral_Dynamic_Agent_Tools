@@ -26,6 +26,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from app.auth import scoping
 from app.database import SessionLocal
 from app.gateway.models import GatewayConnection, GatewayOperation, GatewayOperationVersion
 
@@ -74,6 +75,8 @@ class OperationInfo:
     workflow_name: str = ""
     step_id: str = ""
     legacy_query_name: str = ""
+    #: The workspace that owns it: its connection is looked up there.
+    workspace_id: Optional[str] = None
 
     @property
     def writes(self) -> bool:
@@ -108,11 +111,12 @@ def ref_for_query(connection: str, query_name: str) -> str:
     return f"{connection}.{op_name_for_query(query_name)}"
 
 
-def _engine_of(db, connection: str) -> str:
+def _engine_of(db, connection: str, workspace_id: Optional[str]) -> str:
     from app.db_connections.models import DatabaseConnection
 
-    row = db.query(DatabaseConnection.engine).filter(DatabaseConnection.name == connection).first()
-    return (row[0] if row else "") or "postgresql"
+    row = scoping.row_beside(db.query(DatabaseConnection).filter(DatabaseConnection.name == connection).all(),
+                             workspace_id)
+    return (row.engine if row else "") or "postgresql"
 
 
 def _statement_facts(sql: str, engine: str) -> tuple[str, str]:
@@ -174,7 +178,8 @@ def _info(row: GatewayOperation) -> OperationInfo:
         idempotency=row.idempotency or "ledger", probe=row.probe or "",
         compensation=row.compensation or "", version=row.version or 1,
         status=row.status or "active", workflow_name=row.workflow_name or "",
-        step_id=row.step_id or "", legacy_query_name=row.legacy_query_name or "")
+        step_id=row.step_id or "", legacy_query_name=row.legacy_query_name or "",
+        workspace_id=row.workspace_id)
 
 
 def sync_legacy_row(db, query) -> bool:
@@ -185,7 +190,7 @@ def sync_legacy_row(db, query) -> bool:
     row = (db.query(GatewayOperation)
            .filter(GatewayOperation.workspace_id == query.workspace_id,
                    GatewayOperation.legacy_query_name == query.name).first())
-    engine = _engine_of(db, query.connection_name)
+    engine = _engine_of(db, query.connection_name, query.workspace_id)
     effect, idempotency = _statement_facts(query.sql, engine)
     if query.mode == "write":
         effect = "write"
@@ -238,38 +243,46 @@ def _adapter_builtin(connection: str, name: str) -> Optional[OperationInfo]:
     """A built-in of a non-SQL connection (web ``fetch``, files ``read`` …), or None."""
     from app.gateway import adapters, connections
 
-    row = None
     db = SessionLocal()
     try:
-        row = db.query(GatewayConnection.adapter).filter(GatewayConnection.name == connection).first()
+        row = scoping.find_named(db, GatewayConnection, connection)
+        kind = row.adapter if row is not None else None
     finally:
         db.close()
-    if row is None or row[0] in (None, "sql"):
+    if kind in (None, "sql"):
         return None
-    adapter = adapters.get(row[0])
+    adapter = adapters.get(kind)
     conn = connections.get(connection)
     if adapter is None or conn is None:
         return None
     return next((op for op in adapter.builtin_operations(conn) if op.name == name), None)
 
 
+def _mirrors(db, query_name: str) -> list[GatewayOperation]:
+    return db.query(GatewayOperation).filter(GatewayOperation.legacy_query_name == query_name).all()
+
+
 def _from_query_name(db, name: str) -> Optional[OperationInfo]:
     from app.db_connections.models import DatabaseQuery
 
-    query = db.query(DatabaseQuery).filter(DatabaseQuery.name == name).first()
+    queries = db.query(DatabaseQuery).filter(DatabaseQuery.name == name).all()
+    query = scoping.own_row(queries)
     if query is None:
-        row = db.query(GatewayOperation).filter(GatewayOperation.legacy_query_name == name).first()
+        if queries:
+            return None   # in several workspaces, and none is current
+        row = scoping.own_row(_mirrors(db, name))
         if row is not None and row.status != "missing":
             row.status = "missing"
             db.commit()
         return None
+    owner = query.workspace_id
     if sync_legacy_row(db, query):
         try:
             db.commit()
         except Exception as e:  # noqa: BLE001 — two lookups raced; read back the winner
             db.rollback()
             logger.info("Operation mirror of %s not saved: %s", name, e)
-    row = db.query(GatewayOperation).filter(GatewayOperation.legacy_query_name == name).first()
+    row = scoping.row_beside(_mirrors(db, name), owner)
     return _info(row) if row is not None else None
 
 
@@ -289,7 +302,7 @@ def resolve(ref: str) -> Optional[OperationInfo]:
         if "." not in ref:
             return None
         connection, name = ref.split(".", 1)
-        row = db.query(GatewayOperation).filter(GatewayOperation.ref == ref).first()
+        row = scoping.own_row(db.query(GatewayOperation).filter(GatewayOperation.ref == ref).all())
         if row is None:
             other = _adapter_builtin(connection, name)
             if other is not None:
@@ -342,7 +355,8 @@ def update(ref: str, *, idempotency: Optional[str] = None, probe: Optional[str] 
             raise ValueError("A probe is one read statement (SELECT) telling whether the write happened.")
     db = SessionLocal()
     try:
-        row = db.query(GatewayOperation).filter(GatewayOperation.ref == op.ref).first()
+        row = scoping.row_beside(db.query(GatewayOperation).filter(GatewayOperation.ref == op.ref).all(),
+                                 op.workspace_id)
         if idempotency is not None:
             row.idempotency = idempotency
         if probe is not None:

@@ -86,6 +86,7 @@ def prepare_auth() -> dict:
     roles = store.ensure_system_roles()
     default_ws = store.ensure_default_workspace()
     migrated = scoping.ensure_columns(default_ws)
+    scoping.ensure_names_per_workspace()
     admin = store.ensure_bootstrap_admin()
     purged = store.purge_expired()
     summary = {"roles_updated": roles, "default_workspace": default_ws,

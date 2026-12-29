@@ -1,6 +1,6 @@
 """The database connections' tables. No password or URL is ever stored here."""
 
-from sqlalchemy import Column, DateTime, Integer, String, Text
+from sqlalchemy import Column, DateTime, Index, Integer, String, Text
 from sqlalchemy.sql import func
 
 from app.database import Base
@@ -8,12 +8,14 @@ from app.database import Base
 
 class DatabaseConnection(Base):
     __tablename__ = "database_connections"
+    #: A name is unique in its workspace, not across them (scoping.ensure_names_per_workspace).
+    __table_args__ = (Index("uq_database_connections_workspace_name", "workspace_id", "name", unique=True),)
     #: The workspace that owns the row (app.auth.scoping).
     workspace_id = Column(String, nullable=True, index=True)
 
     id = Column(String, primary_key=True)                      # uuid4 hex
     #: What builds, tools and steps call it: UPPER_SNAKE_CASE, e.g. CLAIMS_DB.
-    name = Column(String, nullable=False, unique=True, index=True)
+    name = Column(String, nullable=False, index=True)
     label = Column(String, nullable=False)
     description = Column(Text, nullable=True)
     #: postgresql | mysql | mariadb | mssql | sqlite — see engines.ENGINES
@@ -52,11 +54,12 @@ class DatabaseQuery(Base):
     """A saved, parameterised statement a workflow step runs as its activity."""
 
     __tablename__ = "database_queries"
+    __table_args__ = (Index("uq_database_queries_workspace_name", "workspace_id", "name", unique=True),)
     workspace_id = Column(String, nullable=True, index=True)
 
     id = Column(String, primary_key=True)
     #: The step's tool name: ``dbq_<snake_case>`` (queries.PREFIX).
-    name = Column(String, nullable=False, unique=True, index=True)
+    name = Column(String, nullable=False, index=True)
     description = Column(Text, nullable=False, default="")
     connection_name = Column(String, nullable=False, index=True)
     #: The statement, with named ``:parameters``.

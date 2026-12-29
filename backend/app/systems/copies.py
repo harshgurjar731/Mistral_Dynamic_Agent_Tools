@@ -14,8 +14,9 @@ Strategies:
                     ``SYSTEMS_COPY_DIR``.
 ``template_clone``  PostgreSQL: needs ``SYSTEMS_COPY_SERVER_URL``, a PostgreSQL
                     server the platform owns (a user allowed to CREATE DATABASE).
-                    The source is loaded once per source fingerprint into a
-                    snapshot database ``snap_<connection>_<fp>`` — tables,
+                    The source is loaded once per workspace and source
+                    fingerprint into a snapshot database
+                    ``snap_<digest>_<connection>`` — tables,
                     keys, CHECK constraints and rows, sequences set past the
                     largest ids — and each copy is ``CREATE DATABASE copy_<id>
                     TEMPLATE snap_…``, which takes a moment however large the data.
@@ -279,8 +280,16 @@ def container_server(engine: str) -> str:
         return url
 
 
-def _safe_name(text: str) -> str:
-    return re.sub(r"[^a-z0-9_]", "_", text.lower())[:40]
+def _snapshot_name(conn, fingerprint: str) -> str:
+    """One snapshot per workspace, connection and schema. Two workspaces may give
+    their connections the same name, over databases with the same tables: the
+    digest keeps one's rows out of the other's copies. At most 44 characters,
+    what ``_load_snapshot`` keeps of it when it names a subset."""
+    import hashlib
+
+    identity = "|".join((conn.workspace_id or "", conn.name, fingerprint or "unknown"))
+    digest = hashlib.sha256(identity.encode()).hexdigest()[:12]
+    return f"snap_{digest}_{re.sub(r'[^a-z0-9_]', '_', conn.name.lower())[:26]}"
 
 
 #: Snapshot builds and clones in this process, one at a time per snapshot: scenarios
@@ -454,7 +463,7 @@ def _template_clone(conn, url: str, copy_id: str, fingerprint: str, *, server: O
     from app.gateway import adapters
 
     source_engine = adapters.get("sql")._engine(conn, url)
-    snapshot = f"snap_{_safe_name(conn.name)}_{(fingerprint or 'unknown')[:10]}"
+    snapshot = _snapshot_name(conn, fingerprint)
     target = f"copy_{copy_id}"
     with _snapshot_lock(snapshot):
         manifest = _load_snapshot(source_engine, snapshot, str(conn.config.get("schema_name") or "") or None,

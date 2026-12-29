@@ -17,6 +17,8 @@ import re
 import uuid
 from typing import Any, Optional
 
+from app.auth import scoping
+from app.auth.context import acting_for
 from app.database import SessionLocal
 from app.db_connections import engines
 from app.db_connections.engines import EngineError
@@ -141,7 +143,7 @@ def _input_schema(sql: str, given: Optional[dict]) -> dict:
 
 
 def to_dict(row: DatabaseQuery) -> dict:
-    return {"id": row.id, "name": row.name, "description": row.description,
+    return {"id": row.id, "workspace_id": row.workspace_id, "name": row.name, "description": row.description,
             "connection_name": row.connection_name, "sql": row.sql, "mode": row.mode,
             "input_schema": _loads(row.input_schema), "output_schema": _loads(row.output_schema),
             "returns": row.returns, "param_map": _loads(row.param_map),
@@ -252,7 +254,8 @@ def save(*, name_hint: str, connection_name: str, sql: str, description: str = "
     base = PREFIX + _snake(name_hint)
     db = SessionLocal()
     try:
-        existing = db.query(DatabaseQuery).filter(DatabaseQuery.name.like(f"{base}%")).all()
+        existing = [r for r in db.query(DatabaseQuery).filter(DatabaseQuery.name.like(f"{base}%")).all()
+                    if scoping.owned_here(r)]
         for row in existing:
             if row.sql.strip() == sql.strip() and row.connection_name == conn["name"] and \
                     _loads(row.input_schema) == schema_in and _loads(row.output_schema) == schema_out and \
@@ -284,7 +287,7 @@ def get(name: str) -> Optional[dict]:
         return None
     db = SessionLocal()
     try:
-        row = db.query(DatabaseQuery).filter(DatabaseQuery.name == str(name or "").split("@", 1)[0]).first()
+        row = scoping.find_named(db, DatabaseQuery, str(name or "").split("@", 1)[0])
         return to_dict(row) if row else None
     finally:
         db.close()
@@ -306,7 +309,7 @@ def update(name: str, *, sql: Optional[str] = None, description: Optional[str] =
     """Edit a saved query by hand (the Databases page). The input schema follows the SQL."""
     db = SessionLocal()
     try:
-        row = db.query(DatabaseQuery).filter(DatabaseQuery.name == name).first()
+        row = scoping.find_named(db, DatabaseQuery, name)
         if row is None:
             raise LookupError(f"No query activity '{name}'.")
         if sql is not None and sql.strip() != row.sql:
@@ -343,9 +346,12 @@ def update(name: str, *, sql: Optional[str] = None, description: Optional[str] =
 def delete(name: str) -> bool:
     db = SessionLocal()
     try:
-        n = db.query(DatabaseQuery).filter(DatabaseQuery.name == name).delete()
+        row = scoping.find_named(db, DatabaseQuery, name)
+        if row is None:
+            return False
+        db.delete(row)
         db.commit()
-        return bool(n)
+        return True
     finally:
         db.close()
 
@@ -654,13 +660,15 @@ def _execute_direct(name: str, arguments: dict) -> str:
     if missing:
         return json.dumps({"status": "error", "error_type": "validation_error",
                            "message": "Missing parameter(s): " + ", ".join(missing)})
-    url = store.url_for(q["connection_name"], consumer=f"database_query:{q['name']}")
+    # Its own workspace's connection, when this runs without a workspace.
+    with acting_for(q.get("workspace_id")):
+        url = store.url_for(q["connection_name"], consumer=f"database_query:{q['name']}")
+        conn = store.find(q["connection_name"]) or {}
     if not url:
         return json.dumps({"status": "error", "error_type": "configuration_error",
                            "message": f"Database {q['connection_name']} is not connected: add "
                                       f"{store.secret_name_for(q['connection_name'])} to the vault "
                                       f"(Databases page) or to the environment."})
-    conn = store.find(q["connection_name"]) or {}
     # A package without the connection row: the query's own mode decides.
     allow_write = q["mode"] == "write" and conn.get("access", "read_write") == "read_write"
     try:

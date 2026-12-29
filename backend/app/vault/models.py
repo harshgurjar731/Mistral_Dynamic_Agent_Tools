@@ -1,6 +1,6 @@
 """The vault's tables: entries, their previous values, and the audit log."""
 
-from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, Text
 from sqlalchemy.sql import func
 
 from app.database import Base
@@ -8,12 +8,14 @@ from app.database import Base
 
 class VaultSecret(Base):
     __tablename__ = "vault_secrets"
+    #: Two workspaces may each have an OPENWEATHER_API_KEY (scoping.ensure_names_per_workspace).
+    __table_args__ = (Index("uq_vault_secrets_workspace_name", "workspace_id", "name", unique=True),)
     #: The workspace that owns the row (app.auth.scoping).
     workspace_id = Column(String, nullable=True, index=True)
 
     id = Column(String, primary_key=True)                     # uuid4 hex
     #: The name code asks for: ``kwargs["_secrets"]["OPENWEATHER_API_KEY"]``.
-    name = Column(String, nullable=False, unique=True, index=True)
+    name = Column(String, nullable=False, index=True)
     label = Column(String, nullable=False)
     #: api_key | token | password | username | url | connection_string |
     #: client_id | client_secret | certificate | config | other — see store.KINDS

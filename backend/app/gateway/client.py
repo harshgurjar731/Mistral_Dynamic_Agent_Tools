@@ -31,6 +31,7 @@ import time
 import uuid
 from typing import Any, Optional
 
+from app.auth.context import acting_for
 from app.gateway import adapters, audit, connections, credentials, idempotency, limits, modes, operations, policy
 from app.gateway.context import CallContext, Mode
 from app.gateway.envelope import AdapterResult, GatewayUsageError, error, from_result, success
@@ -156,8 +157,9 @@ def _run(ref, args, ctx: CallContext, state: dict, finish, *, a_digest: str, ide
         state.update(op_version=op.version)
 
     # 2. The connection and its adapter.
-    conn = connections.get(op.connection) or connections.implicit(
-        op.connection, access="read_write" if op.writes else "read_only")
+    with acting_for(op.workspace_id):
+        conn = connections.get(op.connection) or connections.implicit(
+            op.connection, access="read_write" if op.writes else "read_only")
     if conn.status == "disabled":
         return finish(error("configuration_error", f"Connection {conn.name} is disabled."))
     adapter = adapters.get(conn.adapter)
