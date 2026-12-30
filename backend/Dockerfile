@@ -57,7 +57,7 @@ RUN pip install -r requirements.txt cryptography \
        fi
 
 # The runner's files (entrypoint, ports SDK, execution core) are copied into
-# backend/runner by deploy/azure/deploy.sh before the build: packages ship them
+# backend/runner by deploy/common/deploy.sh before the build: packages ship them
 # (workflow_packager._runner_files) and runner_client finds them there.
 COPY . .
 

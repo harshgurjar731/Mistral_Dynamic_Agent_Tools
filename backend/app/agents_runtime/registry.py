@@ -98,7 +98,7 @@ def choose(agent: RuntimeAgent, step_config: Optional[dict] = None, *, attachmen
         from app.agents_runtime import providers
 
         reasons: list[str] = []
-        if source != "step" and providers.by_completion(provider):
+        if providers.keyless(provider) or source != "step" and providers.by_completion(provider):
             reasons.append(f"its {provider} model is called as a chat completion")
         if not get(SDK).available():
             reasons.append("the Mistral Agents SDK (mistralai-agents) is not installed here")

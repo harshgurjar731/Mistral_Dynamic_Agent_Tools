@@ -520,3 +520,189 @@ def test_only_admins_can_change_providers():
 
     assert permissions.match("POST", "/settings/providers").access == permissions.ADMIN
     assert permissions.match("GET", "/settings/providers/x/usage").access == permissions.ADMIN
+
+
+# ── Google Cloud: the VM's service account instead of a key ─────────────────
+
+SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+
+
+class Google:
+    """The VM's metadata address and Vertex AI, at the HTTP layer."""
+
+    def __init__(self):
+        self.sent, self.tokens, self.answers = [], 0, []
+        self.metadata = {"instance/service-accounts/default/email": "vm@p-1.iam.gserviceaccount.com",
+                         "instance/service-accounts/default/scopes": SCOPE, "project/project-id": "p-1"}
+        self.flavor, self.expires = "Google", 3599
+
+    def reply(self, request):
+        import httpx
+
+        if request.url.host == "169.254.169.254":
+            assert request.headers["metadata-flavor"] == "Google"
+            path = request.url.path.removeprefix("/computeMetadata/v1/")
+            if path.endswith("/token"):
+                self.tokens += 1
+                text = json.dumps({"access_token": f"ya29.token-{self.tokens}", "expires_in": self.expires})
+            else:
+                text = self.metadata.get(path)
+            return httpx.Response(200 if text else 404, text=text or "", request=request,
+                                  headers={"metadata-flavor": self.flavor})
+        self.sent.append(request)
+        status, body = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(body, str):
+            return httpx.Response(status, text=body, request=request, headers={"content-type": "text/event-stream"})
+        return httpx.Response(status, json=body, request=request)
+
+
+@pytest.fixture()
+def google(monkeypatch):
+    import httpx
+
+    g = Google()
+
+    async def areply(self, request):
+        return g.reply(request)
+
+    monkeypatch.delenv("GCE_METADATA_HOST", raising=False)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda self, request: g.reply(request))
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", areply)
+    adapter._token.update(value="", until=0.0)
+    yield g
+    adapter._token.update(value="", until=0.0)
+
+
+def vertex(where="/global", **kw):
+    return connect(where, kind="vertex", name="Google Cloud", models=["google/gemini-2.5-flash"], key="", **kw)
+
+
+VERTEX_BASE = "https://aiplatform.googleapis.com/v1/projects/p-1/locations/global/endpoints/openapi"
+ASK = {"model": "google-cloud:google/gemini-2.5-flash", "messages": [{"role": "user", "content": "x"}]}
+
+
+def test_google_cloud_is_called_as_the_vms_service_account(google):
+    row = vertex()
+    assert row["base_url"] == VERTEX_BASE and row["key_ciphertext"] is None
+    google.answers = [OPENAI_OK]
+    assert client().chat.complete(**ASK).choices[0].message.content == "hi"
+    asyncio.run(client().chat.complete_async(**ASK))
+    assert [str(r.url) for r in google.sent] == [VERTEX_BASE + "/chat/completions"] * 2
+    assert {r.headers["authorization"] for r in google.sent} == {"Bearer ya29.token-1"} and google.tokens == 1
+    assert json.loads(google.sent[0].content)["model"] == "google/gemini-2.5-flash"
+
+
+def test_an_expiring_token_is_read_again(google):
+    vertex()
+    google.answers, google.expires = [OPENAI_OK], 30
+    client().chat.complete(**ASK)
+    client().chat.complete(**ASK)
+    first, second = (r.headers["authorization"] for r in google.sent)
+    assert first != second and second == f"Bearer ya29.token-{google.tokens}"
+
+
+@pytest.mark.parametrize("url", ["https://evil.example/v1", "http://aiplatform.googleapis.com/v1/projects/p/locations/global/endpoints/openapi",
+                                 "https://aiplatform.googleapis.com.evil.example/v1/projects/p/locations/global/endpoints/openapi",
+                                 "https://evil.example/x-aiplatform.googleapis.com/v1/projects/p/locations/l/endpoints/openapi",
+                                 VERTEX_BASE + "\n"])
+def test_the_token_goes_to_google_only(google, url):
+    import httpx
+
+    target = adapter.Target(slug="g", kind="vertex", base_url=url, key="", model="google/gemini-2.5-flash")
+    answer = adapter.send(httpx.Request("POST", "https://x/v1/chat/completions", json=ASK), target, google.reply)
+    assert answer.status_code == 400 and google.sent == [] and google.tokens == 0
+    if not url.endswith("\n"):  # the form trims it
+        with pytest.raises(kinds.ProviderError):
+            kinds.normalise_base_url("vertex", url)
+
+
+def test_project_and_location_make_the_address(google):
+    url = kinds.normalise_base_url("vertex", "other-project/europe-west4")
+    assert url == ("https://europe-west4-aiplatform.googleapis.com/v1/projects/other-project/locations/"
+                   "europe-west4/endpoints/openapi")
+    assert kinds.normalise_base_url("vertex", url) == url and kinds.normalise_base_url("vertex", "") == VERTEX_BASE
+
+
+@pytest.mark.parametrize("break_it", [lambda g: g.metadata.clear(), lambda g: setattr(g, "flavor", "Other")])
+def test_off_google_cloud_the_form_says_why(google, api, break_it):
+    break_it(google)
+    out = api.get("/settings/providers/google-identity").json()
+    assert out["available"] is False and "no Google service account" in out["message"]
+    said = api.post("/settings/providers/models", json={"kind": "vertex"})
+    assert said.status_code == 400 and "no Google service account" in said.json()["detail"]
+
+
+def test_the_form_connects_google_cloud_without_a_key(google, api):
+    assert api.get("/settings/providers/google-identity").json() == {
+        "available": True, "email": "vm@p-1.iam.gserviceaccount.com", "project": "p-1", "message": ""}
+    names = ["gemini-2.5-pro", "gemini-2.0-flash-001", "gemini-live-2.5-flash", "gemini-embedding-001",
+             "gemini-2.5-flash-image", "imagen-4.0-generate-001", "text-embedding-005"]
+    models = [{"name": f"publishers/google/models/{n}"} for n in names]
+    google.answers = [(200, {"publisherModels": models[:3], "nextPageToken": "n"}), (200, {"publisherModels": models[3:]})]
+    found = api.post("/settings/providers/models", json={"kind": "vertex", "base_url": "/global"}).json()["models"]
+    assert [(m["id"], m["capabilities"]["reasoning"]) for m in found] == [
+        ("google/gemini-2.0-flash-001", False), ("google/gemini-2.5-pro", True)]
+    assert dict(google.sent[1].url.params)["pageToken"] == "n"
+    google.answers = [OPENAI_OK]
+    ask = {"kind": "vertex", "base_url": "/global", "model": "google/gemini-2.5-pro"}
+    assert api.post("/settings/providers/test", json=ask).json()["ok"] is True
+    made = api.post("/settings/providers", json={"kind": "vertex", "base_url": "/global", "name": "Google Cloud",
+                                                 "key": "ignored-key-123", "models": found, "all_workspaces": True}).json()
+    assert made["slug"] == "google-cloud" and made["has_key"] is False
+    assert api.put(f"/settings/providers/{made['id']}", json={"key": "ignored-key-123"}).json()["has_key"] is False
+
+
+@pytest.mark.parametrize("message,said", [
+    ("Request had insufficient authentication scopes.", "access scope"),
+    ("Vertex AI API has not been used in project 1 before or it is disabled.", "Turn on the Vertex AI API"),
+    ("Permission 'aiplatform.endpoints.predict' denied on resource", "Vertex AI User")])
+def test_a_refusal_says_what_to_change_in_google_cloud(google, api, message, said):
+    google.answers = [(403, [{"error": {"code": 403, "message": message + " ya29.token-1", "status": "PERMISSION_DENIED"}}])]
+    out = api.post("/settings/providers/test", json={"kind": "vertex", "model": "google/gemini-2.5-pro"}).json()
+    assert out["ok"] is False and said in out["message"] and "ya29" not in out["message"]
+    out = api.post("/settings/providers/models", json={"kind": "vertex"})
+    assert out.status_code == 400 and said in out.json()["detail"]
+
+
+def test_a_missing_scope_is_seen_before_any_call(google, api):
+    google.metadata["instance/service-accounts/default/scopes"] = "https://www.googleapis.com/auth/logging.write"
+    out = api.get("/settings/providers/google-identity").json()
+    assert out["available"] is True and "access scope" in out["message"]
+
+
+def test_parallel_calls_without_an_index_stay_apart(google):
+    vertex()
+
+    def call(call_id, arguments, **more):
+        return {"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"id": call_id, "function": {"name": "add", "arguments": arguments}, **more}]}}]}
+
+    google.answers = [(200, sse(call("c-1", '{"a": 1}'), call("c-2", '{"a": 2}', index=0), call("c-3", '{"a": 3}'),
+                                {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}, "[DONE]"))]
+    calls = [c for e in client().chat.stream(**ASK, tools=TOOLS) for c in e.data.choices[0].delta.tool_calls or []]
+    assert [c.function.arguments for c in calls] == ['{"a": 1}', '{"a": 2}', '{"a": 3}']
+
+
+def test_the_other_modules_need_no_key_either(google):
+    from app.agents_runtime.base import RuntimeUnavailable
+    from app.services import workflow_packager as wp
+    from app.services.workflow_engine.models import DeploymentAgentSpec
+
+    vertex()
+    assert store.targets()["google-cloud"] == {"kind": "vertex", "base_url": VERTEX_BASE, "key": "",
+                                               "label": "Google Cloud"}
+    assert google.tokens == 0  # the Tool Service reads its own token
+    agent = DeploymentAgentSpec(source_agent_id="a", name="A", model=ASK["model"], instructions="",
+                                provider="google-cloud")
+    (sent,) = wp._model_providers([agent])
+    assert sent["needs_key"] is False and wp._provider_fields([sent]) == []
+    store.install(sent["slug"], kind=sent["kind"], name=sent["name"], base_url=sent["base_url"], models=sent["models"])
+    assert providers.keyless("google-cloud") and providers.by_completion("google-cloud")
+    with pytest.raises(RuntimeUnavailable, match="service account"):
+        providers.key_env_var("google-cloud")
+
+
+def test_only_admins_see_the_service_account():
+    from app.auth import permissions
+
+    assert permissions.match("GET", "/settings/providers/google-identity").access == permissions.ADMIN

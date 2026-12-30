@@ -6,7 +6,8 @@ export interface ProviderKind {
   id: string;
   name: string;
   base_url: string;
-  key: "required" | "optional";
+  /** none: it signs in as the service account of the VM the app runs on. */
+  key: "required" | "optional" | "none";
   /** The admin enters the address; otherwise it is the provider's own. */
   ask_url: boolean;
   /** Its model list says what each model can do. */
@@ -66,6 +67,15 @@ export interface ProviderSave {
   approve_for_agents: boolean;
 }
 
+/** The service account of the VM the app runs on. */
+export interface GoogleIdentity {
+  available: boolean;
+  email: string | null;
+  project: string | null;
+  /** What to change before it can be used; empty when nothing. */
+  message: string;
+}
+
 interface UsedModel {
   model: string;
   /** null: the platform. */
@@ -83,6 +93,7 @@ export const modelProvidersApi = {
       /** The rule that limits which models agents run on, if one is on. */
       approval_rule: string | null;
     }>(ROOT),
+  googleIdentity: () => get<GoogleIdentity>(`${ROOT}/google-identity`),
   /** The models a key can call, with their details. Saves nothing. */
   models: (access: ProviderAccess) =>
     post<{ models: ProviderModel[]; base_url: string }>(`${ROOT}/models`, access),

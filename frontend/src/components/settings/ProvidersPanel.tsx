@@ -187,7 +187,11 @@ function ProviderRow({
             <p className="mt-0.5 text-xs text-muted-foreground">
               <span className="text-foreground">{who}</span>
               <span className="mx-1.5">·</span>
-              {p.has_key ? `Key ${p.key_hint}` : "No key"}
+              {p.kind === "vertex"
+                ? "VM service account"
+                : p.has_key
+                  ? `Key ${p.key_hint}`
+                  : "No key"}
               <span className="mx-1.5">·</span>
               Read {formatWhen(p.checked_at ? Date.parse(p.checked_at) / 1000 : null)}
             </p>

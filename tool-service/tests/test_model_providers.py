@@ -68,3 +68,20 @@ def test_a_job_keeps_the_callers_providers_and_hides_their_keys():
     job = _Job(id="1", spec_hash="h", name="n", purpose="p", providers=ACME)
     assert "sk-acme" not in repr(job)
     assert provider_transport.adapter.requested_model(b'{"model":"acme:m-1"}') == "acme:m-1"
+
+
+def test_google_cloud_is_called_with_the_vms_own_token(sent, monkeypatch):
+    adapter = provider_transport.adapter
+    base = "https://aiplatform.googleapis.com/v1/projects/p-1/locations/global/endpoints/openapi"
+    found = {"google-cloud": {"kind": "vertex", "base_url": base, "key": "", "label": "Google Cloud"}}
+    monkeypatch.setattr(adapter, "google_metadata", lambda path: '{"access_token": "ya29.t", "expires_in": 3599}')
+    monkeypatch.setitem(adapter._token, "until", 0.0)
+    with workspace_key.use_api_key("ws-key", None, "ws", found):
+        _ask("google-cloud:google/gemini-2.5-flash")
+    assert sent[0].headers["authorization"] == "Bearer ya29.t" and str(sent[0].url) == base + "/chat/completions"
+    # A caller cannot have the token sent anywhere else.
+    found["google-cloud"]["base_url"] = "https://evil.example/v1"
+    with workspace_key.use_api_key("ws-key", None, "ws", found), pytest.raises(Exception, match="Vertex AI address"):
+        _ask("google-cloud:google/gemini-2.5-flash")
+    assert len(sent) == 1
+    adapter._token.update(value="", until=0.0)

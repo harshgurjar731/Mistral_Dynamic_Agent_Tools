@@ -1,5 +1,5 @@
 import { type ReactNode, useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CircleCheck, Download, Loader2, Plus, Search, X } from "lucide-react";
 import { errorMessage, QK } from "@/api";
 import {
@@ -72,6 +72,17 @@ export function ProviderDialog({
   const [ids, setIds] = useState(() => new Set(provider ? provider.workspace_ids : startWith));
   const [approve, setApprove] = useState(true);
   const kind = kinds.find((k) => k.id === kindId);
+  const keyless = kind?.key === "none";
+  const saved = provider?.base_url?.match(/\/projects\/([^/]+)\/locations\/([^/]+)\//);
+  const [project, setProject] = useState(saved?.[1] ?? "");
+  const [location, setLocation] = useState(saved?.[2] ?? "global");
+  const identity = useQuery({
+    enabled: keyless,
+    queryKey: [...QK.modelProviders(), "google-identity"],
+    queryFn: modelProvidersApi.googleIdentity,
+  });
+  // Google Cloud is reached by project and location; the server makes the address of them.
+  const address = keyless ? `${project.trim()}/${location.trim()}` : baseUrl;
   const approved = new Set(
     provider?.models.map((m) => m.id).filter((id) => !provider.unapproved?.includes(id)),
   );
@@ -80,19 +91,21 @@ export function ProviderDialog({
   const access: ProviderAccess = {
     ...(provider ? { provider_id: provider.id } : {}),
     kind: kindId,
-    base_url: baseUrl,
+    base_url: address,
     key,
   };
   const reachable =
     kind &&
     (!kind.ask_url || baseUrl.trim()) &&
-    (kind.key === "optional" || key.trim() || provider?.has_key);
+    (kind.key !== "required" || key.trim() || provider?.has_key);
 
   const read = useMutation({
     mutationFn: () => modelProvidersApi.models(access),
     onSuccess: ({ models }) => {
       if (!models.length)
-        toast.success("The key works", { description: "Add your models by name below." });
+        toast.success(keyless ? "Google Cloud answered" : "The key works", {
+          description: "Add your models by name below.",
+        });
       // What was entered by hand stays as entered.
       setListed((old) => {
         const manual = old.filter((m) => m.source === "manual");
@@ -109,7 +122,7 @@ export function ProviderDialog({
     mutationFn: () => {
       const body = {
         name: name.trim(),
-        base_url: baseUrl,
+        base_url: address,
         key,
         models: listed.filter((m) => chosen.has(m.id)),
         all_workspaces: everywhere,
@@ -185,7 +198,7 @@ export function ProviderDialog({
               <div
                 role="radiogroup"
                 aria-label="Provider"
-                className="grid grid-cols-2 gap-2 sm:grid-cols-5"
+                className="grid grid-cols-2 gap-2 sm:grid-cols-3"
               >
                 {kinds.map((k) => (
                   <button
@@ -218,21 +231,61 @@ export function ProviderDialog({
                       onChange={(e) => setName(e.target.value)}
                     />
                   </Field>
-                  <Field
-                    label={kind.key === "optional" ? "API key (if it needs one)" : "API key"}
-                    id="provider-key"
-                  >
-                    <Input
+                  {keyless ? null : (
+                    <Field
+                      label={kind.key === "optional" ? "API key (if it needs one)" : "API key"}
                       id="provider-key"
-                      type="password"
-                      autoComplete="new-password"
-                      value={key}
-                      placeholder={
-                        provider?.has_key ? `Saved (${provider.key_hint}). Empty keeps it` : ""
-                      }
-                      onChange={(e) => setKey(e.target.value)}
-                    />
-                  </Field>
+                    >
+                      <Input
+                        id="provider-key"
+                        type="password"
+                        autoComplete="new-password"
+                        value={key}
+                        placeholder={
+                          provider?.has_key ? `Saved (${provider.key_hint}). Empty keeps it` : ""
+                        }
+                        onChange={(e) => setKey(e.target.value)}
+                      />
+                    </Field>
+                  )}
+                  {keyless ? (
+                    <>
+                      <Field label="Location" id="provider-location">
+                        <Input
+                          id="provider-location"
+                          value={location}
+                          placeholder="global"
+                          onChange={(e) => setLocation(e.target.value)}
+                        />
+                      </Field>
+                      <Field label="Project ID" id="provider-project" className="sm:col-span-2">
+                        <Input
+                          id="provider-project"
+                          value={project}
+                          placeholder={identity.data?.project ?? "The VM's own project"}
+                          onChange={(e) => setProject(e.target.value)}
+                        />
+                      </Field>
+                      <div className="sm:col-span-2">
+                        {identity.isPending ? (
+                          <p className="text-xs text-muted-foreground">
+                            Looking for the VM&apos;s service account…
+                          </p>
+                        ) : null}
+                        {identity.data?.available ? (
+                          <p className="text-xs break-all text-muted-foreground">
+                            Signs in as{" "}
+                            <span className="text-foreground">{identity.data.email}</span>
+                          </p>
+                        ) : null}
+                        {identity.error || identity.data?.message ? (
+                          <Problem>
+                            {identity.error ? errorMessage(identity.error) : identity.data?.message}
+                          </Problem>
+                        ) : null}
+                      </div>
+                    </>
+                  ) : null}
                   {kind.ask_url ? (
                     <Field label="Base URL" id="provider-url" className="sm:col-span-2">
                       <Input

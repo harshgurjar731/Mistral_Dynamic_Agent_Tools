@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import re
 from typing import Any, Optional
@@ -9,9 +10,10 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.model_providers.adapter import auth_headers
+from app.model_providers.adapter import (VERTEX, VERTEX_URL, Unsupported, auth_headers, google_hint,
+                                         google_metadata)
 
-#: ``key``: required | optional. ``url``: fixed by the provider, or for the admin to enter.
+#: ``key``: required | optional | none. ``url``: fixed by the provider, or for the admin to enter.
 KINDS: list[dict] = [
     {"id": "openai", "name": "OpenAI", "base_url": "https://api.openai.com/v1", "key": "required",
      "ask_url": False, "lists_details": False, "url_hint": "", "note": ""},
@@ -20,6 +22,10 @@ KINDS: list[dict] = [
     {"id": "google", "name": "Google Gemini",
      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "key": "required",
      "ask_url": False, "lists_details": True, "url_hint": "", "note": ""},
+    {"id": VERTEX, "name": "Google Cloud", "base_url": "", "key": "none", "ask_url": False,
+     "lists_details": False, "url_hint": "",
+     "note": "Gemini models on Vertex AI, called as the service account of the Google Cloud VM this runs on. "
+             "There is no key to create or enter."},
     {"id": "azure", "name": "Azure OpenAI", "base_url": "", "key": "required", "ask_url": True,
      "lists_details": False, "url_hint": "https://my-resource.openai.azure.com/openai/v1",
      "note": "Azure calls a model by the name of your deployment. Add each deployment by name."},
@@ -44,6 +50,8 @@ class ProviderError(ValueError):
 def normalise_base_url(kind: str, url: Optional[str]) -> str:
     """The base URL as stored. Plain http only for a private address: the key travels in every request."""
     url = (url or "").strip().strip("\"'").rstrip("/")
+    if kind == VERTEX:
+        return _vertex_url(url)
     if not url:
         url = BY_ID[kind]["base_url"]
     if not url:
@@ -58,6 +66,38 @@ def normalise_base_url(kind: str, url: Optional[str]) -> str:
     for ending in ("/chat/completions", "/v1/messages", "/models"):
         url = url.removesuffix(ending)
     return url.removesuffix("/v1") if kind == "anthropic" else url
+
+
+def _vertex_url(where: str) -> str:
+    """``where``: an address stored before, or ``project/location`` as the form sends it.
+    No project: the VM's own. No location: ``global``."""
+    if VERTEX_URL.fullmatch(where):
+        return where
+    project, _, location = where.rpartition("/")
+    location = location.strip().lower() or "global"
+    try:
+        project = project.strip() or google_metadata("project/project-id")
+    except Unsupported as e:
+        raise ProviderError(f"Enter the project: {e}.") from e
+    host = "aiplatform" if location == "global" else f"{location}-aiplatform"
+    url = f"https://{host}.googleapis.com/v1/projects/{project}/locations/{location}/endpoints/openapi"
+    if not VERTEX_URL.fullmatch(url):
+        raise ProviderError("Enter the project ID (such as my-project-123) and a location (such as global "
+                            "or us-central1).")
+    return url
+
+
+def google_identity() -> dict:
+    """The service account this machine signs in to Google Cloud with, for the form."""
+    try:
+        email = google_metadata("instance/service-accounts/default/email")
+        scopes = google_metadata("instance/service-accounts/default/scopes").split()
+        project = google_metadata("project/project-id")
+    except Unsupported as e:
+        return {"available": False, "email": None, "project": None, "message": f"{str(e)[0].upper()}{str(e)[1:]}."}
+    allowed = "https://www.googleapis.com/auth/cloud-platform" in scopes
+    return {"available": True, "email": email, "project": project,
+            "message": "" if allowed else google_hint("scope_insufficient")}
 
 
 def _private(host: str) -> bool:
@@ -125,6 +165,16 @@ def _from_google(m: dict) -> Optional[dict]:
             "source": "provider", "capabilities": {**_guess(name), "reasoning": bool(m.get("thinking"))}}
 
 
+def _from_vertex(m: dict) -> Optional[dict]:
+    """Google's list has names only, and models of every sort: the Gemini chat models are kept."""
+    name = str(m.get("name") or "").rsplit("/", 1)[-1]
+    version = re.match(r"gemini-(\d+(?:\.\d+)?)-", name)
+    if not version or re.search(r"live|native-audio", name):
+        return None
+    return {"id": f"google/{name}", "source": "assumed",
+            "capabilities": {**_guess(name), "reasoning": float(version.group(1)) >= 2.5}}
+
+
 def _from_openai(m: dict) -> dict:
     """OpenAI's own list has names only; OpenRouter, Groq, Together and vLLM add details."""
     name = m["id"]
@@ -154,6 +204,8 @@ async def list_models(kind: str, base_url: str, key: str) -> list[dict]:
             params: dict[str, Any] = {"pageSize": 1000}
             data = await _get(http, url, {"x-goog-api-key": key}, params)
             raw = [c for c in (_from_google(m) for m in data.get("models") or []) if c]
+        elif kind == VERTEX:
+            raw = [c for c in (_from_vertex(m) for m in await _vertex_models(http, base_url)) if c]
         elif kind == "anthropic":
             params = {"limit": 1000}
             while True:
@@ -175,6 +227,40 @@ async def list_models(kind: str, base_url: str, key: str) -> list[dict]:
             continue
         out.setdefault(card["id"], card)
     return sorted(out.values(), key=lambda c: c["id"])
+
+
+async def _vertex_models(http: httpx.AsyncClient, base_url: str) -> list[dict]:
+    """Every model Google publishes on Vertex AI. The list is the same for every project."""
+    where = VERTEX_URL.fullmatch(base_url)
+    if where is None:
+        raise ProviderError("That is not a Vertex AI address.")
+    try:
+        headers = await asyncio.to_thread(auth_headers, VERTEX, "")
+    except Unsupported as e:
+        raise ProviderError(f"{str(e)[0].upper()}{str(e)[1:]}.") from e
+    found: list[dict] = []
+    params: dict[str, Any] = {"pageSize": 200}
+    for _ in range(20):
+        try:
+            response = await http.get("https://aiplatform.googleapis.com/v1beta1/publishers/google/models",
+                                      headers=headers, params=params)
+        except httpx.HTTPError as e:
+            raise ProviderError(f"Vertex AI could not be reached ({type(e).__name__}).") from e
+        if response.status_code == 403 and "quota project" in response.text and "x-goog-user-project" not in headers:
+            headers["x-goog-user-project"] = where.group(1)
+            continue
+        if response.status_code != 200:
+            why = google_hint(response.text) or f"Vertex AI answered {response.status_code}."
+            raise ProviderError(f"{why} You can also add models by name, such as google/gemini-2.5-flash.")
+        try:
+            data = response.json()
+        except ValueError as e:
+            raise ProviderError("Vertex AI did not answer with a model list.") from e
+        found += [m for m in data.get("publisherModels") or [] if isinstance(m, dict)]
+        if not data.get("nextPageToken"):
+            break
+        params = {"pageSize": 200, "pageToken": data["nextPageToken"]}
+    return found
 
 
 async def _get(http: httpx.AsyncClient, url: str, headers: dict, params: dict) -> dict:

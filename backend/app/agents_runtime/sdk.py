@@ -155,7 +155,7 @@ class SdkRuntime:
 
             alt = None if tools_run else providers.fallback_model(
                 providers.join_model(agent.provider or MISTRAL, agent.model))
-            if not alt:
+            if not alt or providers.keyless(providers.split_model(alt)[0]):
                 raise
             provider, model = providers.split_model(alt)
             logger.warning("Step '%s' — %s:%s failed (%s); the fallback %s answers",

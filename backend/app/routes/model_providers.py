@@ -112,6 +112,8 @@ def _access(body: Access) -> tuple[str, str, str]:
     if kind not in kinds.BY_ID:
         raise ProviderError("Choose a provider.")
     url = kinds.normalise_base_url(kind, body.base_url or (row["base_url"] if row else ""))
+    if kinds.BY_ID[kind]["key"] == "none":
+        return kind, url, ""
     key = body.key.strip()
     if row and not key and row["key_ciphertext"]:
         if url != row["base_url"]:
@@ -133,6 +135,12 @@ async def list_providers(request: Request):
     providers = await run_in_threadpool(lambda: [_view(r, admin) for r in rows])
     rule = await run_in_threadpool(approval.rule_name) if admin else None
     return {"kinds": kinds.KINDS, "providers": providers, "workspaces": workspaces, "approval_rule": rule}
+
+
+@router.get("/google-identity")
+async def google_identity():
+    """The service account of the VM this runs on, which Google Cloud models are called as."""
+    return await run_in_threadpool(kinds.google_identity)
 
 
 @router.post("/models")

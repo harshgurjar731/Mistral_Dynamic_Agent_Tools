@@ -142,5 +142,5 @@ mistral_dynamic_solution_md_files/
 agent_serve/
 
 # The runner's files, copied into the backend's build context by
-# deploy/azure/deploy.sh (the source is runner/).
+# deploy/common/deploy.sh (the source is runner/).
 backend/runner/

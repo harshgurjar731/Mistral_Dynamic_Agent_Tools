@@ -1,4 +1,4 @@
-# Full production stack for a single VM (e.g. Azure).
+# Full production stack for a single VM (Azure or Google Cloud).
 #
 # Besides the app: "runner" runs generated code, one gVisor container per call
 # (design §5), on the internal network "runner-net" whose only other member is
@@ -121,8 +121,8 @@ services:
       start_period: 30s
 
   # Runs generated code: one container per call from the runner-base image,
-  # through the host's Docker, under gVisor (runsc — deploy/azure/vm-setup.sh
-  # installs it). Step containers join runner-net only: no internet, and the
+  # through the host's Docker, under gVisor (runsc — vm-setup.sh installs
+  # it). Step containers join runner-net only: no internet, and the
   # backend's gateway as the one service they can reach.
   runner:
     build:
@@ -163,7 +163,7 @@ services:
     image: neo4j:5-community
     restart: unless-stopped
     # Browser/Bolt stay on the VM's loopback — reach them with an SSH tunnel:
-    #   ssh -L 7474:localhost:7474 -L 7687:localhost:7687 azureuser@<vm>
+    #   ssh -L 7474:localhost:7474 -L 7687:localhost:7687 <user>@<vm>
     ports:
       - "127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474"
       - "127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687"

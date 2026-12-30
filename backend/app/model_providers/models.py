@@ -16,7 +16,8 @@ class ModelProvider(Base):
     kind = Column(String, nullable=False)                        # see kinds.KINDS
     name = Column(String, nullable=False)
     base_url = Column(String, nullable=False)
-    #: Encrypted with the vault's master key. None: the service needs none.
+    #: Encrypted with the vault's master key. None: the service needs none,
+    #: or signs in as the VM's service account (kind "vertex").
     key_ciphertext = Column(Text, nullable=True)
     key_version = Column(Integer, nullable=False, default=1)
     key_hint = Column(String, nullable=True)                     # "••••3f9a"

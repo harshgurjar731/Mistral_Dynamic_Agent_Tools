@@ -14,6 +14,10 @@ Two wire formats cover the providers offered:
 * every other kind: the Chat Completions format (OpenAI, Azure OpenAI, Google
   Gemini's compatible endpoint, OpenRouter, Groq, vLLM, Ollama…).
 
+One kind has no key: ``vertex`` (Google Cloud) signs in as the service account
+of the VM this runs on, with a short-lived token read from the VM's metadata
+address when a call needs it (:func:`google_token`).
+
 Models differ in the parameters they accept. A 400 that names one is answered by
 sending the request again without it (:meth:`Exchange.adjust`), and the model is
 remembered, so the detour is taken once.
@@ -25,9 +29,11 @@ This file is used by two services and must stay the same in both:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -43,6 +49,10 @@ logger = logging.getLogger(__name__)
 CHAT_PATH = "/v1/chat/completions"
 ANTHROPIC = "anthropic"
 ANTHROPIC_VERSION = "2023-06-01"
+VERTEX = "vertex"
+#: The only addresses a service account's token is sent to.
+VERTEX_URL = re.compile(r"https://(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com/v1/projects/([a-z0-9.:-]+)"
+                        r"/locations/([a-z0-9-]+)/endpoints/openapi")
 #: Anthropic needs an output limit on every call; used when the caller sets none.
 DEFAULT_MAX_TOKENS = 16_000
 MAX_ADJUSTMENTS = 5
@@ -55,7 +65,7 @@ class Target:
     """Where one model of another provider is called, and with what."""
 
     slug: str                 # the prefix in "slug:model"
-    kind: str                 # anthropic | openai | azure | google | openai_compatible
+    kind: str                 # anthropic | openai | azure | google | vertex | openai_compatible
     base_url: str
     key: str
     model: str                # the provider's own name for it
@@ -73,7 +83,62 @@ def requested_model(content: bytes) -> str:
     return json.loads(b'"' + match.group(1) + b'"') if match else ""
 
 
+class Unsupported(ValueError):
+    """The request asks for something this provider cannot do."""
+
+
+# ── Google Cloud: the VM's service account ──────────────────────────────────
+
+_NO_IDENTITY = ("this machine has no Google service account. It works on a Google Cloud VM "
+                "that has a service account attached")
+_token: dict[str, Any] = {"value": "", "until": 0.0}
+_token_lock = threading.Lock()
+
+
+def google_metadata(path: str) -> str:
+    """One value from the VM's metadata address, which answers only inside a Google VM."""
+    host = os.environ.get("GCE_METADATA_HOST") or "169.254.169.254"
+    try:
+        response = httpx.get(f"http://{host}/computeMetadata/v1/{path}", headers={"Metadata-Flavor": "Google"},
+                             timeout=3.0, trust_env=False)
+    except httpx.HTTPError as e:
+        raise Unsupported(_NO_IDENTITY) from e
+    # Other clouds answer on the same address; only Google sends this header back.
+    if response.status_code != 200 or response.headers.get("metadata-flavor") != "Google":
+        raise Unsupported(_NO_IDENTITY)
+    return response.text.strip()
+
+
+def google_token() -> str:
+    """An access token of the VM's service account, read again shortly before it expires."""
+    with _token_lock:
+        if time.monotonic() < _token["until"]:
+            return _token["value"]
+        try:
+            data = json.loads(google_metadata("instance/service-accounts/default/token"))
+            value, seconds = str(data["access_token"]), float(data["expires_in"])
+        except (ValueError, KeyError, TypeError) as e:
+            raise e if isinstance(e, Unsupported) else Unsupported(_NO_IDENTITY) from e
+        _token.update(value=value, until=time.monotonic() + seconds - 60)
+        return value
+
+
+def google_hint(text: str) -> str:
+    """What to change in Google Cloud after a refusal; "" when the answer does not say."""
+    low = text.lower()
+    if "insufficient authentication scopes" in low or "scope_insufficient" in low:
+        return ("The VM's access scopes do not include Vertex AI: stop the VM, set its access scope to "
+                "'Allow full access to all Cloud APIs', and start it again.")
+    if "service_disabled" in low or "has not been used in project" in low:
+        return "Turn on the Vertex AI API (aiplatform.googleapis.com) in the project."
+    if "permission_denied" in low or "permission" in low and "denied" in low:
+        return "Give the VM's service account the role 'Vertex AI User' in the project."
+    return ""
+
+
 def auth_headers(kind: str, key: str) -> dict[str, str]:
+    if kind == VERTEX:
+        return {"Authorization": f"Bearer {google_token()}"}
     if kind == ANTHROPIC:
         return {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION}
     if not key:
@@ -122,10 +187,6 @@ def _tool_call(raw: dict) -> dict:
 
 #: (base URL, model) → body fields to leave out, or to rename.
 _learned: dict[tuple[str, str], dict[str, Optional[str]]] = {}
-
-
-class Unsupported(ValueError):
-    """The request asks for something this provider cannot do."""
 
 
 def _text_of(content: Any) -> str:
@@ -190,6 +251,10 @@ class Exchange:
         self.source = body
         self.stream = bool(body.get("stream"))
         self.json = (body.get("response_format") or {}).get("type") in ("json_object", "json_schema")
+        if target.kind == VERTEX:
+            if not VERTEX_URL.fullmatch(target.base_url):
+                raise Unsupported("the address is not a Vertex AI address")
+            google_token()  # none here: refused before anything is sent
         if body.get("guardrails"):
             # Never dropped in silence: they are there to stop something.
             raise Unsupported("Mistral guardrails run only on Mistral models. Remove them from the "
@@ -464,7 +529,10 @@ class Exchange:
         message = str(message)
         if self.target.key:
             message = message.replace(self.target.key, "[key]")
-        message = re.sub(r"\b(sk|key)-[\w*-]{6,}", "[key]", message)[:600]
+        message = re.sub(r"\b(sk|key)-[\w*-]{6,}|\bya29\.[\w.-]+", "[key]", message)[:600]
+        hint = google_hint(text) if self.target.kind == VERTEX and status == 403 else ""
+        if hint:
+            message = f"{hint} Google said: {message}"
         if status == 529:  # Anthropic's "overloaded"
             status = 503
         return status, {"object": "error", "type": "provider_error", "code": status,
@@ -579,6 +647,7 @@ class StreamReader:
         self.id = uuid.uuid4().hex
         self.created = int(time.time())
         self.calls: "OrderedDict[int, dict]" = OrderedDict()
+        self.slots: dict[int, int] = {}
         self.usage: dict = {}
         self.finish: Optional[str] = None
         self.done = False
@@ -624,8 +693,8 @@ class StreamReader:
             if delta.get("content"):
                 out += self._event({"content": _text_of(delta["content"])})
             for part in delta.get("tool_calls") or []:
-                call = self.calls.setdefault(part.get("index") or 0, {"function": {"name": "", "arguments": ""}})
                 fn = part.get("function") or {}
+                call = self._call(part.get("index") or 0, part.get("id"), fn.get("name"))
                 call["id"] = part.get("id") or call.get("id")
                 call["extra_content"] = part.get("extra_content") or call.get("extra_content")
                 call["function"]["name"] += fn.get("name") or ""
@@ -633,6 +702,15 @@ class StreamReader:
             if choice.get("finish_reason"):
                 self.finish = _finish(choice["finish_reason"])
         return out
+
+    def _call(self, index: int, call_id: Any, name: Any) -> dict:
+        """The call a fragment belongs to. Gemini gives parallel calls no index: a
+        fragment that names a function under a new id starts another call."""
+        slot = self.slots.setdefault(index, index)
+        old = self.calls.get(slot)
+        if old and name and old["function"]["name"] and call_id != old.get("id"):
+            slot = self.slots[index] = max(self.calls) + 1
+        return self.calls.setdefault(slot, {"function": {"name": "", "arguments": ""}})
 
     def _anthropic(self, event: dict) -> bytes:
         kind = event.get("type")
@@ -754,7 +832,9 @@ def send(request: httpx.Request, target: Target,
 async def asend(request: httpx.Request, target: Target,
                 forward: Callable[[httpx.Request], Awaitable[httpx.Response]]) -> httpx.Response:
     """:func:`send`, awaited."""
-    exchange, early = _prepare(request, target)
+    # Off the event loop where preparing may read a token.
+    exchange, early = (await asyncio.to_thread(_prepare, request, target) if target.kind == VERTEX
+                       else _prepare(request, target))
     if exchange is None:
         return early  # type: ignore[return-value]
     for attempt in range(MAX_ADJUSTMENTS + 1):

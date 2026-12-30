@@ -79,6 +79,15 @@ def by_completion(provider: Optional[str]) -> bool:
     return store.connection(provider) is not None or not sdk_installed()
 
 
+def keyless(provider: Optional[str]) -> bool:
+    """Its connection signs in as the VM's service account: there is no key to hand to the
+    Agents SDK, only a token that expires within the hour. Its agents run as completions."""
+    from app.model_providers import adapter, store
+
+    row = store.connection((provider or MISTRAL).lower())
+    return row is not None and row["kind"] == adapter.VERTEX
+
+
 def usable(model: Optional[str]) -> bool:
     """The caller's workspace can call ``model`` (a Mistral model always counts as usable)."""
     from app.model_providers import store
@@ -165,6 +174,9 @@ def key_env_var(provider: str) -> str:
     from app.model_providers import store
 
     row = store.connection(provider)
+    if row and keyless(provider):
+        raise RuntimeUnavailable(f"{row['name']} has no key: it signs in as the VM's service account, which the "
+                                 "Agents SDK cannot do. Its agents run in the backend")
     if row:
         # A service that needs no key still gets a value: the SDK asks for one.
         return _export(provider, store.key_of(row) or "none")

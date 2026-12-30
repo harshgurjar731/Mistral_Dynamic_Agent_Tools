@@ -336,6 +336,8 @@ def create(*, kind: str, name: str, base_url: Optional[str], key: str, models: l
         raise ProviderError("Choose a provider.")
     if kinds.BY_ID[kind]["key"] == "required" and not key.strip():
         raise ProviderError("Enter the API key.")
+    if kinds.BY_ID[kind]["key"] == "none":
+        key = ""
     name = _clean_name(name)
     with _session() as db:
         p = ModelProvider(id=uuid.uuid4().hex, kind=kind, name=name, key_version=1, enabled=True,
@@ -377,6 +379,8 @@ def update(provider_id: str, *, name: Optional[str] = None, base_url: Optional[s
         p = db.get(ModelProvider, provider_id)
         if p is None:
             raise KeyError(provider_id)
+        if kinds.BY_ID.get(p.kind, {}).get("key") == "none":
+            key = None
         if name is not None:
             p.name = _clean_name(name)
         if base_url is not None:

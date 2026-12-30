@@ -4,7 +4,7 @@
 # SITE_ADDRESS (deploy/.env):
 #   :80                 plain HTTP on the VM's IP (default)
 #   app.example.com     automatic HTTPS via Let's Encrypt (DNS must point at the
-#                       VM and ports 80 + 443 must be open in the NSG)
+#                       VM and ports 80 + 443 must be open in the cloud firewall)
 
 {$SITE_ADDRESS::80} {
 	encode gzip zstd

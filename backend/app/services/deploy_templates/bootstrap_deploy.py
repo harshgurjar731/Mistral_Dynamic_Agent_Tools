@@ -237,7 +237,8 @@ def install_model_providers() -> None:
         try:
             store.install(p["slug"], kind=p["kind"], name=p["name"], base_url=p["base_url"],
                           models=p["models"], key=key)
-            print(f"  [models] {p['name']} connected")
+            print(f"  [models] {p['name']} connected"
+                  + (" (as this VM's Google service account)" if p["kind"] == "vertex" else ""))
         except Exception as e:  # noqa: BLE001 — the other agents still run
             print(f"  WARNING: {p['name']} could not be connected ({type(e).__name__}: {e})")
 
