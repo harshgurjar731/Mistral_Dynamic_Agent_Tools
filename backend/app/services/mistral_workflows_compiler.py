@@ -119,6 +119,8 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
         "from pydantic import BaseModel",
         "import mistralai.workflows as workflows",
         "from mistralai.workflows import workflow",
+        # Ends the run. Any other error in workflow code is retried forever instead.
+        "from temporalio.exceptions import ApplicationError",
     ]
 
     if connector_slots:
@@ -304,29 +306,32 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
         "        self._reviews: Dict[str, Any] = {}",
         "        self._pending_review: Optional[str] = None",
         "",
-        "    @workflows.workflow.signal",
+        # With parentheses: signal() and query() return the decorator. Written without
+        # them the handler is dropped, and a decision never reaches the waiting run.
+        # reviews.py looks for this line to know that a published module can be told.
+        "    @workflows.workflow.signal()",
         "    def review_decision(self, payload: Dict[str, Any]) -> None:",
         "        \"\"\"A person's decision on a human review step.\"\"\"",
         "        self._reviews[str(payload.get(\"step_id\"))] = payload",
         "",
-        "    @workflows.workflow.query",
+        "    @workflows.workflow.query()",
         "    def get_pending_review(self) -> Optional[str]:",
         "        \"\"\"The human review step this execution is waiting on, if any.\"\"\"",
         "        return self._pending_review",
         "",
         "    # ── Signals (async fire-and-forget from UI / le Chat) ──────────",
-        "    @workflows.workflow.signal",
+        "    @workflows.workflow.signal()",
         "    def user_message(self, message: str) -> None:",
         "        \"\"\"Receive a user message signal during execution.\"\"\"",
         "        self._user_signals.append(message)",
         "",
         "    # ── Queries (sync state reads for live progress polling) ────────",
-        "    @workflows.workflow.query",
+        "    @workflows.workflow.query()",
         "    def get_progress(self) -> List[str]:",
         "        \"\"\"Return the list of completed step IDs so far.\"\"\"",
         "        return self._progress",
         "",
-        "    @workflows.workflow.query",
+        "    @workflows.workflow.query()",
         "    def get_last_result(self) -> Any:",
         "        \"\"\"Return the output of the last completed step.\"\"\"",
         "        return self._last_result",
@@ -433,7 +438,7 @@ def compile_workflow_to_python(workflow_def: WorkflowDefinition) -> str:
                 "                    _decision = \"approve\"",
                 "                if _decision in " + ("(\"timed_out\",)" if goes_on_when_rejected(step.config)
                                                       else "(\"reject\", \"timed_out\")") + ":",
-                f"                    raise RuntimeError(f\"Human review {step.id}: {{_decision}} — \" + str(_review.get(\"comment\") or \"\"))",
+                f"                    raise ApplicationError(f\"Human review {step.id}: {{_decision}} — \" + str(_review.get(\"comment\") or \"\"), non_retryable=True)",
                 "                output = review_step_output(",
                 f"                    _decision, record={_lit((step.config or {}).get('output_record'))},",
                 "                    decided_by=_review.get(\"decided_by\"), comment=_review.get(\"comment\"),",

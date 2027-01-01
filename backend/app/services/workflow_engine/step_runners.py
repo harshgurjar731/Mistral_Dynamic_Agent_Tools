@@ -1097,7 +1097,8 @@ def open_mistral_review(step: WorkflowStep, variables: dict) -> dict:
     if _sampled_out(config):
         return {"skip": True, "sla_seconds": sla, "on_timeout": "approve"}
     review = reviews.open_review(
-        execution_id=execution_id, step_id=step.id, workflow_name=config.get("workflow_name"),
+        execution_id=execution_id, step_id=step.id,
+        workflow_name=config.get("workflow_name") or info.get("workflow_type"),
         engine="mistral", title=config.get("title") or step.description or f"Review: {step.id}",
         instructions=config.get("instructions") or "", reviewer_role=config.get("reviewer_role") or "",
         payload=payload, editable=config.get("editable") or [], sla_seconds=sla)
