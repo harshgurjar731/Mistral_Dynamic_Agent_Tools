@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -33,6 +34,16 @@ from app.database import Base, SessionLocal
 logger = logging.getLogger(__name__)
 
 DECISIONS = ("approve", "edit", "reject")
+
+#: How a compiled module declares its signal handlers (mistral_workflows_compiler).
+_HANDLER_MARKER = "@workflows.workflow.signal()"
+
+_PUBLISH_AGAIN = ("This workflow was published before a decision could reach a running workflow. Publish it "
+                  "again, wait until it shows as published, then decide: this run then carries on.")
+
+
+class DecisionNotDelivered(RuntimeError):
+    """The waiting run could not be told. The review is still open."""
 
 
 class HumanReview(Base):
@@ -154,6 +165,46 @@ def _settle(review_id: int, status: str, *, comment: str = "", edits: Optional[d
         db.close()
 
 
+def _reopen(review_id: int) -> None:
+    """Undo a decision the waiting run never received, so it can be made again."""
+    db = SessionLocal()
+    try:
+        row = db.query(HumanReview).filter(HumanReview.id == review_id).first()
+        if row is not None:
+            row.status = "pending"
+            row.comment = row.edits = row.decided_by = row.decided_at = None
+            db.commit()
+    finally:
+        db.close()
+
+
+async def _check_can_be_told(review: dict) -> None:
+    """Refuse a decision for a module without signal handlers. Mistral accepts the
+    signal and nothing reads it; once it is in the run's history, publishing again
+    cannot save the run either."""
+    from app.config import settings
+    from app.services.workflow_engine import executions
+
+    name = review["workflow_name"]
+    if not name:
+        try:
+            detail = await executions.fetch_execution(review["execution_id"], with_steps=False)
+            name = detail.workflow_name if detail else None
+        except Exception as e:
+            logger.debug("Workflow of execution %s not found: %s", review["execution_id"], e)
+    if not name:
+        return
+    path = os.path.join(os.path.abspath(os.path.join(os.getcwd(), settings.MISTRAL_WORKFLOWS_DIR)),
+                        f"workflow_{name}.py")
+    try:
+        with open(path, encoding="utf-8") as f:
+            code = f.read()
+    except OSError:
+        return  # published elsewhere: not visible here
+    if _HANDLER_MARKER not in code:
+        raise DecisionNotDelivered(_PUBLISH_AGAIN)
+
+
 async def decide(review_id: int, decision: str, *, comment: str = "", edits: Optional[dict] = None,
                  decided_by: str = "") -> dict:
     """Record a decision and release whatever is waiting on it."""
@@ -168,6 +219,8 @@ async def decide(review_id: int, decision: str, *, comment: str = "", edits: Opt
         if unknown:
             raise ValueError(f"These fields may not be edited: {', '.join(unknown)}.")
     status = {"approve": "approved", "edit": "edited", "reject": "rejected"}[decision]
+    if review["engine"] == "mistral" and review["status"] == "pending":
+        await _check_can_be_told(review)
     settled = _settle(review_id, status, comment=comment, edits=edits, decided_by=decided_by)
 
     if settled["engine"] == "monitor":
@@ -175,9 +228,14 @@ async def decide(review_id: int, decision: str, *, comment: str = "", edits: Opt
     if settled["engine"] == "mistral":
         from app.services.workflow_engine.executions import send_signal
 
-        delivered = await send_signal(settled["execution_id"], "review_decision", {
+        # Keyed by the handler's parameter name: the SDK refuses any other shape.
+        delivered = await send_signal(settled["execution_id"], "review_decision", {"payload": {
             "step_id": settled["step_id"], "decision": decision, "comment": comment,
-            "edits": edits or {}, "decided_by": decided_by})
+            "edits": edits or {}, "decided_by": decided_by}})
+        if not delivered.get("delivered"):
+            _reopen(review_id)
+            raise DecisionNotDelivered("The decision could not be sent to the waiting run, so it was not saved. "
+                                       f"Try again. Mistral said: {delivered.get('detail') or 'no reason given'}")
         settled["signal"] = delivered
     else:
         event = _waiters.get((settled["execution_id"], settled["step_id"]))

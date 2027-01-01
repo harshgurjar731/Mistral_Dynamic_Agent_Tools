@@ -48,5 +48,7 @@ async def decide(review_id: int, body: DecisionBody):
         raise HTTPException(status_code=404, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    except reviews.DecisionNotDelivered as e:
+        raise HTTPException(status_code=502, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
